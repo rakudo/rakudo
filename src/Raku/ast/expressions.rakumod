@@ -3674,14 +3674,15 @@ class RakuAST::ApplyListInfix
   does RakuAST::BeginTime
 {
     has RakuAST::Infixish $.infix;
-    has List $!operands;
-    has List $!adverbs;
+    has List              $!operands;
+    has List              $!adverbs;
 
     method new(RakuAST::Infixish :$infix!, List :$operands!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ApplyListInfix, '$!infix', $infix);
-        nqp::bindattr($obj, RakuAST::ApplyListInfix, '$!operands', my $list := []);
-        nqp::bindattr($obj, RakuAST::ApplyListInfix, '$!adverbs', []);
+        nqp::bindattr($obj,RakuAST::ApplyListInfix,'$!infix', $infix);
+        nqp::bindattr($obj,RakuAST::ApplyListInfix,'$!operands',my $list := []);
+        nqp::bindattr($obj,RakuAST::ApplyListInfix,'$!adverbs',[]);
+
         for self.IMPL-UNWRAP-LIST($operands) {
             if nqp::istype($_, RakuAST::ColonPairs) {
                 for $_.colonpairs {
@@ -3706,20 +3707,6 @@ class RakuAST::ApplyListInfix
     }
 
     method operator() { $!infix }
-    method IMPL-OPERAND-PRIMES(int $index) { $!infix.IMPL-OPERAND-PRIMES($index) }
-
-    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my @operands;
-        for $!operands {
-            @operands.push($_.IMPL-TO-QAST($context));
-        }
-        for $!adverbs {
-            my $arg := $_.IMPL-VALUE-QAST($context);
-            $arg.named($_.named-arg-name);
-            @operands.push($arg);
-        }
-        $!infix.IMPL-LIST-INFIX-QAST: $context, @operands;
-    }
 
     method visit-children(Code $visitor) {
         $visitor($!infix);
@@ -3732,19 +3719,38 @@ class RakuAST::ApplyListInfix
         $!infix.IMPL-APPLY-SINK-TO-OPERANDS($!operands, $is-sunk);
     }
 
+    method IMPL-OPERAND-PRIMES(int $index) {
+        $!infix.IMPL-OPERAND-PRIMES($index)
+    }
+
+    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+        my @operands;
+        for $!operands {
+            @operands.push($_.IMPL-TO-QAST($context));
+        }
+        for $!adverbs {
+            my $arg := $_.IMPL-VALUE-QAST($context);
+            $arg.named($_.named-arg-name);
+            @operands.push($arg);
+        }
+        $!infix.IMPL-LIST-INFIX-QAST($context, @operands)
+    }
+
     method IMPL-IS-LIST-LITERAL() {
         my $infix := $!infix.IMPL-UNBRACKETED;
-        nqp::istype($infix, RakuAST::Infix) && $infix.operator eq ',';
+        nqp::istype($infix,RakuAST::Infix) && $infix.operator eq ','
     }
 
     method IMPL-IS-CONSTANT() {
-        unless self.IMPL-IS-LIST-LITERAL {
-            return False;
+        if self.IMPL-IS-LIST-LITERAL {
+            for $!operands {
+                return False unless $_.IMPL-IS-CONSTANT;
+            }
+            True
         }
-        for $!operands {
-            return False unless $_.IMPL-IS-CONSTANT;
+        else {
+            False
         }
-        True
     }
 
     method IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS() {
@@ -3752,59 +3758,81 @@ class RakuAST::ApplyListInfix
         !self.IMPL-IS-LIST-LITERAL
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-MAYBE-PRIME($resolver, $context);
 
-        if nqp::istype($!infix.IMPL-UNBRACKETED, RakuAST::Feed) {
+        if nqp::istype($!infix.IMPL-UNBRACKETED,RakuAST::Feed) {
             for self.IMPL-FEED-STAGES {
-                $_.set-feed-stage if nqp::istype($_, RakuAST::Call);
+                $_.set-feed-stage if nqp::istype($_,RakuAST::Call);
             }
-            $_.IMPL-MARK-PACKAGES-IN-HIDDEN-BLOCK for self.IMPL-UNWRAP-LIST($!operands);
+            $_.IMPL-MARK-PACKAGES-IN-HIDDEN-BLOCK
+              for self.IMPL-UNWRAP-LIST($!operands);
         }
 
-        $!infix.IMPL-THUNK-ARGUMENTS($resolver, $context, |self.IMPL-UNWRAP-LIST($!operands));
+        $!infix.IMPL-THUNK-ARGUMENTS(
+          $resolver, $context, |self.IMPL-UNWRAP-LIST($!operands)
+        );
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $infix := $!infix.IMPL-UNBRACKETED;
-        if nqp::elems($!adverbs)
-          && nqp::istype($infix, RakuAST::Infix)
+
+        self.add-sorry(
+          $resolver.build-exception('X::Syntax::Adverb',
+            :what('&infix'
+                     ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
+                 )
+          )
+        ) if nqp::elems($!adverbs)
+          && nqp::istype($infix,RakuAST::Infix)
           && ($infix.short-circuit
                 || nqp::chars($infix.properties.thunky)
-                || $infix.properties.chain) {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Syntax::Adverb',
-                what => '&infix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($infix.operator);
-        }
+                || $infix.properties.chain);
 
         my @operands := self.IMPL-UNWRAP-LIST($!operands);
-        my int $first := $!infix.IMPL-FIRST-TESTED-OPERAND(nqp::elems(@operands));
-        self.IMPL-CHECK-FIRST-TESTED-WHATEVER($resolver, $!infix, @operands[$first])
-          if $first >= 0;
+        my int $first := $!infix.IMPL-FIRST-TESTED-OPERAND(
+          nqp::elems(@operands)
+        );
+        self.IMPL-CHECK-FIRST-TESTED-WHATEVER(
+          $resolver, $!infix, @operands[$first]
+        ) if $first >= 0;
 
-        if nqp::istype($infix, RakuAST::Feed) {
-            for self.IMPL-FEED-STAGES {
-                my $stage := $_;
-                if nqp::istype($stage, RakuAST::Var) && $stage.sigil eq '&' {
+        if nqp::istype($infix,RakuAST::Feed) {
+            for self.IMPL-FEED-STAGES -> $stage {
+                if nqp::istype($stage,RakuAST::Var)
+                  && $stage.sigil eq '&' {
                     self.add-sorry(
-                        $resolver.build-exception: 'X::AdHoc', :payload(
-                            "A feed may not sink values into a code object.\n"
-                                ~ "Did you mean a call like '"
-                                ~ self.IMPL-FEED-CODE-OBJECT-NAME($stage)
-                                ~ "()' instead?"));
+                      $resolver.build-exception('X::AdHoc',
+                        :payload(
+                          "A feed may not sink values into a code object.\n"
+                            ~ "Did you mean a call like '"
+                            ~ self.IMPL-FEED-CODE-OBJECT-NAME($stage)
+                            ~ "()' instead?"
+                        )
+                      )
+                    );
                 }
                 elsif !self.IMPL-IS-VALID-FEED-STAGE($stage) {
-                    my str $error := "Only routine calls or variables that can '.append' may appear on either side\nof feed operators.";
+
                     # `my @x = ...` / `our @x = ...` gets legacy's
                     # "shaped arrays" wording even without a declared
                     # shape; other scopes get the generic message.
-                    if nqp::istype($stage, RakuAST::VarDeclaration::Simple)
-                      && $stage.sigil eq '@'
-                      && ($stage.scope eq 'my' || $stage.scope eq 'our') {
-                        $error := "Cannot feed into shaped arrays, as one cannot '.append' to them.";
-                    }
+                    my str $payload := nqp::istype(
+                      $stage,RakuAST::VarDeclaration::Simple
+                    ) && $stage.sigil eq '@'
+                      && ($stage.scope eq 'my' || $stage.scope eq 'our')
+                      ?? "Cannot feed into shaped arrays, as one cannot '.append' to them."
+                      !! "Only routine calls or variables that can '.append' may appear on either side\nof feed operators.";
+
                     self.add-sorry(
-                        $resolver.build-exception: 'X::AdHoc', :payload($error));
+                      $resolver.build-exception('X::AdHoc', :$payload)
+                    );
                 }
             }
         }
@@ -3823,7 +3851,7 @@ class RakuAST::ApplyListInfix
     # takes its source from the front; a leftward feed (`<==`, `<<==`)
     # from the back, so its operands are reversed into flow order first.
     method IMPL-FEED-STAGES() {
-        my $op := $!infix.IMPL-UNBRACKETED.operator;
+        my str $op := $!infix.IMPL-UNBRACKETED.operator;
         my @stages;
         if $op eq '==>' || $op eq '==>>' {
             for $!operands { @stages.push($_) }
@@ -3836,40 +3864,49 @@ class RakuAST::ApplyListInfix
     }
 
     method IMPL-IS-VALID-FEED-STAGE($stage) {
-        return 1 if nqp::istype($stage, RakuAST::Call);
-        return 1 if nqp::istype($stage, RakuAST::Var);
+        if nqp::istype($stage,RakuAST::Call)
+          || nqp::istype($stage,RakuAST::Var) {
+            1
+        }
+
         # An invoked term, hyper or not, compiles to a call that takes the
         # fed value as its last argument, as a named call does.
-        if nqp::istype($stage, RakuAST::ApplyPostfix) {
+        elsif nqp::istype($stage,RakuAST::ApplyPostfix) {
             my $postfix := $stage.postfix;
             $postfix := $postfix.postfix
-              if nqp::istype($postfix, RakuAST::MetaPostfix::Hyper);
-            return 1 if nqp::istype($postfix, RakuAST::Call::Term);
+              if nqp::istype($postfix,RakuAST::MetaPostfix::Hyper);
+            nqp::istype($postfix, RakuAST::Call::Term);
         }
+
         # `my @a <== source`: a bare declaration acts as the Var.
         # An initializer (`my @a = grep(...)`) or a shape
         # (`my @a[5]`) makes it a complex expression that legacy
         # correctly rejects, so we reject too.
-        if nqp::istype($stage, RakuAST::VarDeclaration::Simple) {
-            return 1 unless $stage.initializer || $stage.shape;
+        elsif nqp::istype($stage,RakuAST::VarDeclaration::Simple) {
+            !($stage.initializer || $stage.shape)
         }
-        0
+        else {
+            0
+        }
     }
 
     method IMPL-FEED-CODE-OBJECT-NAME($stage) {
-        return $stage.desigilname.canonicalize
-          if nqp::istype($stage, RakuAST::Var::Lexical);
-        return $stage.name.canonicalize
-          if nqp::istype($stage, RakuAST::Var::Package);
-        nqp::can($stage, 'name') ?? ~$stage.name !! ''
+        nqp::istype($stage,RakuAST::Var::Lexical)
+          ?? $stage.desigilname.canonicalize
+          !! nqp::istype($stage,RakuAST::Var::Package)
+            ?? $stage.name.canonicalize
+            !! nqp::can($stage,'name')
+              ?? ~$stage.name
+              !! ''
     }
 
     # The interpreter passes no adverbs, so an application with one is
     # compiled.
     method IMPL-CAN-INTERPRET() {
-        self.IMPL-PRIMED-CAN-INTERPRET
-          || !nqp::elems($!adverbs)
-            && $!infix.IMPL-CAN-INTERPRET-OPERANDS(self.IMPL-UNWRAP-LIST($!operands))
+        self.IMPL-PRIMED-CAN-INTERPRET || !nqp::elems($!adverbs)
+          && $!infix.IMPL-CAN-INTERPRET-OPERANDS(
+               self.IMPL-UNWRAP-LIST($!operands)
+             )
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
@@ -3881,7 +3918,9 @@ class RakuAST::ApplyListInfix
     }
 
     method IMPL-FRAME-OPERANDS() {
-        $!infix.IMPL-COMPILES-OPERANDS ?? self.IMPL-UNWRAP-LIST($!operands) !! []
+        $!infix.IMPL-COMPILES-OPERANDS
+          ?? self.IMPL-UNWRAP-LIST($!operands)
+          !! []
     }
 }
 
@@ -3893,15 +3932,20 @@ class RakuAST::DottyInfixish
   is RakuAST::Node
   does RakuAST::OperatorProperties
 {
-    method default-operator-properties() { ... }
+    method default-operator-properties() {
+        OperatorProperties.infix(self.operator)
+    }
 
     method new() { nqp::create(self) }
 
     method IMPL-PRIMES() { 0 }
 
-    method IMPL-THUNK-ARGUMENTS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context,
-                                RakuAST::Expression *@operands, Bool :$meta) {
-    }
+    method IMPL-THUNK-ARGUMENTS(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+             RakuAST::Expression *@operands,
+                            Bool :$meta
+    ) { }
 }
 
 # The `.` dotty infix.
@@ -3909,16 +3953,15 @@ class RakuAST::DottyInfix::Call
   is RakuAST::DottyInfixish
 {
 
-    method IMPL-DOTTY-INFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $lhs-qast,
-            RakuAST::Postfixish $rhs-ast) {
+    method IMPL-DOTTY-INFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $lhs-qast,
+             RakuAST::Postfixish $rhs-ast
+    ) {
         $rhs-ast.IMPL-POSTFIX-QAST($context, $lhs-qast)
     }
 
     method operator() { '.' }
-
-    method default-operator-properties() {
-        OperatorProperties.infix('.')
-    }
 }
 
 # The `.=` dotty infix.
@@ -3931,25 +3974,27 @@ class RakuAST::DottyInfix::CallAssign
 
     method operator() { '.=' }
 
-    method default-operator-properties() {
-        OperatorProperties.infix('.=')
-    }
-
     method IMPL-SET-INLINE() {
-        nqp::bindattr_i(self, RakuAST::DottyInfix::CallAssign, '$!inline', 1)
+        nqp::bindattr_i(self,RakuAST::DottyInfix::CallAssign,'$!inline',1)
     }
 
-    method IMPL-DOTTY-INFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $lhs-qast,
-            RakuAST::Postfixish $rhs-ast) {
+    method IMPL-DOTTY-INFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $lhs-qast,
+             RakuAST::Postfixish $rhs-ast
+    ) {
         my $call := $rhs-ast.IMPL-POSTFIX-QAST($context, $lhs-qast);
         my $target := $call.shift;
-        $call.unshift(QAST::SVal.new(:value($call.name))) if $call.name || !$call.list;
+        $call.unshift(QAST::SVal.new(:value($call.name)))
+          if $call.name || !$call.list;
         $call.unshift($target);
         $call.name('dispatch:<.=>');
         $call.op('callmethod');
         $call.nosink(1);
-        return $call unless $!inline;
-        self.IMPL-INLINE-DOT-ASSIGN($call)
+
+        $!inline
+          ?? self.IMPL-INLINE-DOT-ASSIGN($call)
+          !! $call
     }
 }
 
@@ -3966,9 +4011,9 @@ class RakuAST::ApplyDottyInfix
     method new(RakuAST::DottyInfixish :$infix!, RakuAST::Expression :$left!,
             RakuAST::Postfixish :$right!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ApplyDottyInfix, '$!infix', $infix);
-        nqp::bindattr($obj, RakuAST::ApplyDottyInfix, '$!left', $left);
-        nqp::bindattr($obj, RakuAST::ApplyDottyInfix, '$!right', $right);
+        nqp::bindattr($obj,RakuAST::ApplyDottyInfix,'$!infix',$infix);
+        nqp::bindattr($obj,RakuAST::ApplyDottyInfix,'$!left', $left);
+        nqp::bindattr($obj,RakuAST::ApplyDottyInfix,'$!right',$right);
         $obj
     }
 
@@ -3980,22 +4025,26 @@ class RakuAST::ApplyDottyInfix
     method properties() { $!infix.properties }
 
     method needs-sink-call() {
-        nqp::istype($!infix, RakuAST::DottyInfix::CallAssign) ?? False !! True
-    }
-
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-    }
-
-    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        $!infix.IMPL-DOTTY-INFIX-QAST: $context,
-            $!left.IMPL-TO-QAST($context),
-            $!right
+        nqp::not_i(nqp::istype($!infix, RakuAST::DottyInfix::CallAssign))
     }
 
     method visit-children(Code $visitor) {
         $visitor($!left);
         $visitor($!infix);
         $visitor($!right);
+    }
+
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) { }
+
+    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+        $!infix.IMPL-DOTTY-INFIX-QAST(
+          $context,
+          $!left.IMPL-TO-QAST($context),
+          $!right
+        )
     }
 }
 
@@ -4024,11 +4073,12 @@ class RakuAST::Prefixish
         nqp::die('IMPL-OPERATOR not implemented on ' ~ self.HOW.name(self));
     }
 
-    method IMPL-HOP-PREFIX() {
-        self.IMPL-OPERATOR
-    }
+    method IMPL-HOP-PREFIX() { self.IMPL-OPERATOR }
 
-    method IMPL-ADD-COLONPAIRS-TO-OP(RakuAST::IMPL::QASTContext $context, Mu $op) {
+    method IMPL-ADD-COLONPAIRS-TO-OP(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $op
+    ) {
         for $!colonpairs {
             my $val-ast := $_.named-arg-value.IMPL-TO-QAST($context);
             $val-ast.named($_.named-arg-name);
@@ -4049,6 +4099,11 @@ class RakuAST::Prefix
 {
     has str $.operator;
 
+    # Set by the optimize pass when the resolved operator's lexical is bound
+    # once, so the callee lookup can be compiled as a static one the VM
+    # resolves a single time.
+    has int $!callstatic;
+
     method new(str $operator) {
         my $obj := nqp::create(self);
         nqp::bindattr_s($obj, RakuAST::Prefix, '$!operator', $operator);
@@ -4067,29 +4122,26 @@ class RakuAST::Prefix
         nqp::not_i(nqp::existskey(NP,$!operator))
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $resolved := $resolver.resolve-prefix($!operator);
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
         Nil
     }
 
     # Second chance to resolve operators in the setting
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless self.is-resolved {
             my $resolved := $resolver.resolve-prefix($!operator);
-            if $resolved {
-                self.set-resolution($resolved);
-            }
+            self.set-resolution($resolved) if $resolved;
         }
         True
     }
-
-    # Set by the optimize pass when the resolved operator's lexical is bound
-    # once, so the callee lookup can be compiled as a static one the VM
-    # resolves a single time.
-    has int $!callstatic;
 
     method IMPL-SET-CALLSTATIC(int $on) {
         nqp::bindattr_i(self, RakuAST::Prefix, '$!callstatic', $on)
@@ -4097,27 +4149,28 @@ class RakuAST::Prefix
 
     method IMPL-CALL-OP() { $!callstatic ?? 'callstatic' !! 'call' }
 
-    method IMPL-PREFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name;
-        if self.is-resolved || !$*COMPILING_CORE_SETTING {
-            $name := self.resolution.lexical-name;
-        }
-        else {
-            $name := '&prefix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($!operator);
-        }
-        my $op := QAST::Op.new( :op($!callstatic ?? 'callstatic' !! 'call'), :$name, $operand-qast );
+    method IMPL-PREFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operand-qast
+    ) {
+        my str $name := self.is-resolved || !$*COMPILING_CORE_SETTING
+          ?? self.resolution.lexical-name
+          !! '&prefix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($!operator);
+
+        my $op := QAST::Op.new(:op($!callstatic ?? 'callstatic' !! 'call'),
+          :$name,
+          $operand-qast
+        );
+
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
         self.IMPL-SIMPLIFY-REF-ARGS($op)
     }
 
     method IMPL-HOP-PREFIX-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $name := self.resolution.lexical-name;
-        QAST::Var.new( :scope('lexical'), :$name )
+        QAST::Var.new(:name(self.resolution.lexical-name), :scope<lexical>)
     }
 
-    method IMPL-OPERATOR() {
-        self.resolution.compile-time-value
-    }
+    method IMPL-OPERATOR() { self.resolution.compile-time-value }
 
     method IMPL-CAN-INTERPRET() { self.is-resolved }
 
@@ -4126,8 +4179,9 @@ class RakuAST::Prefix
     }
 }
 
-# prefix:<||> generates a prefix:<|> call but is treated differently by a surrounding
-# postcircumfix:<[ ]> which itself turns into postcircumfix:<[; ]>
+# prefix:<||> generates a prefix:<|> call but is treated differently
+# by a surrounding postcircumfix:<[ ]> which itself turns into
+# postcircumfix:<[; ]>
 class RakuAST::Prefix::Multislice
   is RakuAST::Prefix
 {
@@ -4153,33 +4207,32 @@ class RakuAST::MetaPrefix::Hyper
         $obj
     }
 
+    method visit-children(Code $visitor) { $visitor($!prefix) }
+    method properties() { $!prefix.properties }
+
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [ RakuAST::Type::Setting.from-identifier('&METAOP_HYPER_PREFIX') ]
     }
 
     method IMPL-HOP-INFIX() {
         self.get-implicit-lookups[0].resolution.compile-time-value()(
-            self.prefix.IMPL-HOP-PREFIX
+          self.prefix.IMPL-HOP-PREFIX
         )
     }
 
-    method IMPL-PREFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $op := QAST::Op.new:
-            :op('call'),
-            QAST::Op.new(
-                :op('callstatic'), :name('&METAOP_HYPER_PREFIX'),
-                $!prefix.IMPL-HOP-PREFIX-QAST($context)
-            ),
-            $operand-qast;
+    method IMPL-PREFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operand-qast
+    ) {
+        my $op := QAST::Op.new(:op<call>,
+          QAST::Op.new(:op<callstatic>, :name<&METAOP_HYPER_PREFIX>,
+            $!prefix.IMPL-HOP-PREFIX-QAST($context)
+          ),
+          $operand-qast
+        );
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
         $op
     }
-
-    method visit-children(Code $visitor) {
-        $visitor($!prefix);
-    }
-
-    method properties() { $!prefix.properties }
 }
 
 #-------------------------------------------------------------------------------
@@ -4233,17 +4286,24 @@ class RakuAST::ApplyPrefix
 
     method IMPL-NATIVE-INCDEC-SET() { $!native-incdec }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-MAYBE-PRIME($resolver, $context);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-CHECK-SUNK($resolver);
-
         self.IMPL-RECORD-NATIVE-RETURN-TYPE($resolver);
     }
 
-    method IMPL-SUNK-OPERATOR-USELESS() { self.IMPL-SUNK-OPERATOR-PURE(self.prefix) }
+    method IMPL-SUNK-OPERATOR-USELESS() {
+        self.IMPL-SUNK-OPERATOR-PURE(self.prefix)
+    }
 
     # Record the native return type when the operator settles on a single
     # candidate, so a native-typed target coerces with the matching unbox
@@ -4278,6 +4338,12 @@ class RakuAST::ApplyPrefix
           !! Mu
     }
 
+    method visit-children(Code $visitor) {
+        $visitor($!prefix);
+        $visitor($!operand);
+    }
+    method propagate-sink(Bool $is-sunk) { $!operand.apply-sink(False) }
+
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         if $!native-incdec {
             self.IMPL-NATIVE-INCDEC-QAST($context);
@@ -4301,35 +4367,33 @@ class RakuAST::ApplyPrefix
     method IMPL-NATIVE-INCDEC-QAST(RakuAST::IMPL::QASTContext $context) {
         my int $is-int := $!native-incdec == 1;
         my str $assign := $is-int ?? 'assign_i' !! 'assign_n';
-        my str $add    := $is-int ?? 'add_i'    !! 'add_n';
-        my str $sub    := $is-int ?? 'sub_i'    !! 'sub_n';
-        my int $is-dec := $!prefix.operator eq '--';
+        my str $op := $!prefix.operator eq '--'
+          ?? $is-int ?? 'sub_i' !! 'sub_n'
+          !! $is-int ?? 'add_i' !! 'add_n';
+
         my $var     := self.IMPL-NATIVE-STEP-TARGET-QAST($context, $!operand);
         my $returns := $var.returns;
-        my $one     := $is-int ?? QAST::IVal.new(:value(1)) !! QAST::NVal.new(:value(1.0));
 
-        my $step := QAST::Op.new: :op($is-dec ?? $sub !! $add), :$returns, $var, $one;
-        QAST::Op.new: :op($assign), :$returns, $var, $step
+        QAST::Op.new(:op($assign), :$returns,
+          $var,
+          QAST::Op.new(:$op, :$returns,
+            $var,
+            $is-int
+              ?? QAST::IVal.new(:value(1))
+              !! QAST::NVal.new(:value(1.0))
+          )
+        )
     }
 
     method IMPL-CAN-INTERPRET() {
-        self.IMPL-PRIMED-CAN-INTERPRET
-          || $!operand.IMPL-CAN-INTERPRET && $!prefix.IMPL-CAN-INTERPRET
+        self.IMPL-PRIMED-CAN-INTERPRET || $!operand.IMPL-CAN-INTERPRET
+          && $!prefix.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        return self.IMPL-PRIMED-INTERPRET($ctx) if self.IMPL-PRIMED-CAN-INTERPRET;
-        my $op := $!prefix.IMPL-INTERPRET($ctx);
-        $op($!operand.IMPL-INTERPRET($ctx))
-    }
-
-    method visit-children(Code $visitor) {
-        $visitor($!prefix);
-        $visitor($!operand);
-    }
-
-    method propagate-sink(Bool $is-sunk) {
-        $!operand.apply-sink(False);
+        self.IMPL-PRIMED-CAN-INTERPRET
+          ?? self.IMPL-PRIMED-INTERPRET($ctx)
+          !! $!prefix.IMPL-INTERPRET($ctx)($!operand.IMPL-INTERPRET($ctx))
     }
 }
 

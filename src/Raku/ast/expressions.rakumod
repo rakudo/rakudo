@@ -2957,23 +2957,25 @@ class RakuAST::MetaInfix::Hyper
     has Bool $.dwim-left;
     has Bool $.dwim-right;
 
-    method new(RakuAST::Infixish :$infix!, Bool :$dwim-left, Bool :$dwim-right) {
+    method new(
+      RakuAST::Infixish :$infix!,
+                   Bool :$dwim-left,
+                   Bool :$dwim-right
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::MetaInfix::Hyper, '$!infix', $infix);
-        nqp::bindattr($obj, RakuAST::MetaInfix::Hyper, '$!dwim-left',
-            $dwim-left ?? True !! False);
-        nqp::bindattr($obj, RakuAST::MetaInfix::Hyper, '$!dwim-right',
-            $dwim-right ?? True !! False);
+        nqp::bindattr($obj,RakuAST::MetaInfix::Hyper,'$!infix',$infix);
+        nqp::bindattr($obj,RakuAST::MetaInfix::Hyper,'$!dwim-left',
+          $dwim-left ?? True !! False
+        );
+        nqp::bindattr($obj,RakuAST::MetaInfix::Hyper,'$!dwim-right',
+          $dwim-right ?? True !! False
+        );
         $obj
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!infix);
-    }
-
     method properties() { $!infix.properties }
-
     method reducer-name() { $!infix.reducer-name }
+    method visit-children(Code $visitor) { $visitor($!infix); }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [ RakuAST::Type::Setting.from-identifier('&METAOP_HYPER') ]
@@ -2983,16 +2985,23 @@ class RakuAST::MetaInfix::Hyper
         self.get-implicit-lookups[0].resolution.compile-time-value
     }
 
-    method IMPL-INFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $left-qast, Mu $right-qast) {
-        QAST::Op.new:
-            :op('call'),
-            self.IMPL-HOP-INFIX-QAST($context),
-            $left-qast,
-            $right-qast
+    method IMPL-INFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $left-qast,
+                              Mu $right-qast
+    ) {
+        QAST::Op.new(:op<call>,
+          self.IMPL-HOP-INFIX-QAST($context),
+          $left-qast,
+          $right-qast
+        )
     }
 
-    method IMPL-LIST-INFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operands) {
-        my $op := QAST::Op.new( :op('call'), self.IMPL-HOP-INFIX-QAST($context) );
+    method IMPL-LIST-INFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operands
+    ) {
+        my $op := QAST::Op.new(:op<call>, self.IMPL-HOP-INFIX-QAST($context));
         for $operands {
             $op.push($_);
         }
@@ -3003,8 +3012,7 @@ class RakuAST::MetaInfix::Hyper
         nqp::ifnull(
           self.IMPL-CONSTANT-HOP-INFIX-QAST($context, $!infix),
           nqp::stmts(
-            (my $call := QAST::Op.new(:op<callstatic>,
-              :name<&METAOP_HYPER>,
+            (my $call := QAST::Op.new(:op<callstatic>, :name<&METAOP_HYPER>,
               $!infix.IMPL-HOP-INFIX-QAST($context)
             )),
             nqp::if(
@@ -3022,9 +3030,9 @@ class RakuAST::MetaInfix::Hyper
 
     method IMPL-HOP-INFIX() {
         self.get-implicit-lookups[0].resolution.compile-time-value()(
-            self.infix.IMPL-HOP-INFIX,
-            :dwim-left($!dwim-left),
-            :dwim-right($!dwim-right)
+          self.infix.IMPL-HOP-INFIX,
+          :dwim-left($!dwim-left),
+          :dwim-right($!dwim-right)
         )
     }
 
@@ -3056,21 +3064,24 @@ role RakuAST::WhateverApplicable
     has Mu $!first-tested-worry;
 
     method IMPL-MUST-NOT-PRIME() {
-        nqp::bindattr_i(self, RakuAST::WhateverApplicable, '$!must-not-prime', 1);
+        nqp::bindattr_i(self,RakuAST::WhateverApplicable,'$!must-not-prime',1);
     }
 
     # Set when the operator holding this expression calls its WhateverCode,
     # as andthen does, rather than taking the WhateverCode as a value.
     method IMPL-SET-PRIME-CALLED() {
-        nqp::bindattr_i(self, RakuAST::WhateverApplicable, '$!prime-called', 1);
+        nqp::bindattr_i(self,RakuAST::WhateverApplicable,'$!prime-called',1);
     }
 
     # A primed expression evaluates to its WhateverCode and nothing else, so
     # a sunk one is a useless use unless the operator holding it calls it.
     method IMPL-CHECK-SUNK(RakuAST::Resolver $resolver) {
-        self.add-sunk-worry($resolver, self.origin ?? self.origin.Str !! self.DEPARSE)
-          if self.sunk
-          && (!$!prime-called && self.IMPL-PRIMED || self.IMPL-SUNK-OPERATOR-USELESS);
+        self.add-sunk-worry(
+          $resolver, self.origin ?? self.origin.Str !! self.DEPARSE
+        ) if self.sunk
+          && (!$!prime-called && self.IMPL-PRIMED
+               || self.IMPL-SUNK-OPERATOR-USELESS
+             )
     }
 
     # Whether the operator computes a value and nothing else, so that a sunk
@@ -3078,22 +3089,25 @@ role RakuAST::WhateverApplicable
     method IMPL-SUNK-OPERATOR-USELESS() { False }
 
     method IMPL-PRIME(@params) {
-        my $expr := self.origin ?? self.origin.Str !! self.DEPARSE;
+        my str $expr := self.origin ?? self.origin.Str !! self.DEPARSE;
         my $thunk := $!hyperwhatever
-            ?? RakuAST::HyperPrimeThunk.new($expr, @params)
-            !! RakuAST::PrimeThunk.new($expr, @params);
+          ?? RakuAST::HyperPrimeThunk.new($expr, @params)
+          !! RakuAST::PrimeThunk.new($expr, @params);
         self.wrap-with-thunk($thunk);
         $thunk
     }
 
-    method IMPL-MAYBE-PRIME(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-MAYBE-PRIME(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         if self.IMPL-SHOULD-PRIME {
             my $args := self.IMPL-REPLACE-PRIME-OPERANDS;
-            if $!hyperwhatever && nqp::elems($args) > 1 {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::HyperWhatever::Multiple';
-            }
-            self.IMPL-PRIME($args).to-begin-time($resolver, $context);
+            $!hyperwhatever && nqp::elems($args) > 1
+              ?? self.add-sorry(
+                   $resolver.build-exception('X::HyperWhatever::Multiple')
+                 )
+              !! self.IMPL-PRIME($args).to-begin-time($resolver, $context)
         }
     }
 
@@ -3104,29 +3118,41 @@ role RakuAST::WhateverApplicable
       RakuAST::Infixish $infix,
                      Mu $first
     ) {
-        return Nil if nqp::isconcrete($!first-tested-worry);
-        my $operand := self.IMPL-UNWRAP-PARENS($first);
-        my str $what := nqp::istype($operand, RakuAST::Term::Whatever)
-          ?? 'Whatever'
-          !! $operand.IMPL-PRIMED ?? 'WhateverCode' !! '';
-        if $what {
-            my $base := $infix.IMPL-UNBRACKETED;
-            $base := $base.infix.IMPL-UNBRACKETED
-              while nqp::istype($base, RakuAST::MetaInfix);
-            my $worry := $resolver.build-exception:
-              'X::Whatever::ShortCircuit',
-              :$what,
-              :operator($base.operator);
-            self.add-worry($worry);
-            $operand.IMPL-LOCATE-EXCEPTION($worry, :at-start);
-            nqp::bindattr(self, RakuAST::WhateverApplicable, '$!first-tested-worry', $worry);
+        if nqp::isconcrete($!first-tested-worry) {
+            Nil
+        }
+        else {
+            my $operand := self.IMPL-UNWRAP-PARENS($first);
+            my str $what := nqp::istype($operand,RakuAST::Term::Whatever)
+              ?? 'Whatever'
+              !! $operand.IMPL-PRIMED
+                ?? 'WhateverCode'
+                !! '';
+            if $what {
+                my $base := $infix.IMPL-UNBRACKETED;
+                $base := $base.infix.IMPL-UNBRACKETED
+                  while nqp::istype($base, RakuAST::MetaInfix);
+                my $worry := $resolver.build-exception(
+                  'X::Whatever::ShortCircuit',
+                  :$what,
+                  :operator($base.operator)
+                );
+                self.add-worry($worry);
+                $operand.IMPL-LOCATE-EXCEPTION($worry, :at-start);
+                nqp::bindattr(self,
+                  RakuAST::WhateverApplicable,'$!first-tested-worry',$worry
+                );
+            }
         }
     }
 
     # A sorry about the code holding this expression covers the worry.
     method IMPL-SUPERSEDE-FIRST-TESTED-WORRY() {
-        self.IMPL-DROP-WORRY($!first-tested-worry) if nqp::isconcrete($!first-tested-worry);
-        nqp::bindattr(self, RakuAST::WhateverApplicable, '$!first-tested-worry', True);
+        self.IMPL-DROP-WORRY($!first-tested-worry)
+          if nqp::isconcrete($!first-tested-worry);
+        nqp::bindattr(self,RakuAST::WhateverApplicable,'$!first-tested-worry',
+          True
+        );
     }
 
     # A primed expression's value is its WhateverCode, and a BEGIN-time
@@ -3139,49 +3165,61 @@ role RakuAST::WhateverApplicable
     # no QAST context to compile the block with, so this is gated by the
     # dynamic flag the BEGIN-time call paths set.
     method IMPL-PRIMED-CAN-INTERPRET() {
-        self.IMPL-PRIMED && self.IMPL-IN-BEGIN-TIME-CALL('$*IMPL-INTERPRET-PRIMED') ?? True !! False
+        self.IMPL-PRIMED
+          && self.IMPL-IN-BEGIN-TIME-CALL('$*IMPL-INTERPRET-PRIMED')
     }
 
     method IMPL-PRIMED-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         my $prime := self.IMPL-PRIMED;
-        $prime.IMPL-QAST-BLOCK-AHEAD-OF-UNIT($ctx.resolver, $ctx.context,
-            :blocktype<declaration_static>, :expression(self));
+        $prime.IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+          $ctx.resolver,
+          $ctx.context,
+          :blocktype<declaration_static>,
+          :expression(self)
+        );
         # A HyperWhatever maps its WhateverCode over the arguments, as the
         # compiled prime does through HYPERWHATEVER.
-        return $prime.meta-object unless nqp::istype($prime, RakuAST::HyperPrimeThunk);
-        my $hyper := $ctx.resolver.resolve-lexical-constant('&HYPERWHATEVER');
-        $hyper.compile-time-value()($prime.meta-object)
+        if nqp::istype($prime,RakuAST::HyperPrimeThunk) {
+            $ctx.resolver.resolve-lexical-constant(
+              '&HYPERWHATEVER'
+            ).compile-time-value()($prime.meta-object)
+        }
+        else {
+            $prime.meta-object
+        }
     }
 
-    method IMPL-IS-XX() {
-        False
-    }
+    method IMPL-IS-XX() { False }
 
     # The WhateverCode in a parenthesized operand whose prime this takes over.
     # A parenthesized WhateverCode is a value to xx, so that `(* > 1) xx 3`
     # and `(* > 1) xx *.succ` both repeat `* > 1`.
     method IMPL-PARENTHESIZED-PRIMED-EXPRESSION(Mu $operand) {
-        nqp::istype($operand, RakuAST::Circumfix::Parentheses) && !self.IMPL-IS-XX
-            ?? $operand.IMPL-SINGULAR-PRIMED-EXPRESSION
-            !! Nil
+        nqp::istype($operand,RakuAST::Circumfix::Parentheses)
+          && !self.IMPL-IS-XX
+          ?? $operand.IMPL-SINGULAR-PRIMED-EXPRESSION
+          !! Nil
     }
 
     method IMPL-SHOULD-PRIME() {
-        return False if $!must-not-prime;
-        return False unless self.operator.IMPL-PRIMES;
-        return False unless self.IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS;
-
-        my @operands := self.IMPL-UNWRAP-LIST(self.operands);
-        my int $index;
-        for @operands {
-            my int $primes := self.IMPL-OPERAND-PRIMES($index++);
-            if nqp::bitand_i($primes, 1) {
-                return True if nqp::istype($_, RakuAST::Term::Whatever)
-                            || nqp::istype($_, RakuAST::Term::HyperWhatever)
-            }
-            if nqp::bitand_i($primes, 2) {
-                return True if nqp::istype($_, RakuAST::Expression) && $_.IMPL-PRIMED;
-                return True if self.IMPL-PARENTHESIZED-PRIMED-EXPRESSION($_);
+        if !$!must-not-prime
+          && self.operator.IMPL-PRIMES
+          && self.IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS {
+            my int $index;
+            for self.IMPL-UNWRAP-LIST(self.operands) {
+                my int $primes := self.IMPL-OPERAND-PRIMES($index++);
+                if nqp::bitand_i($primes,1) {
+                    return True
+                      if nqp::istype($_,RakuAST::Term::Whatever)
+                      || nqp::istype($_,RakuAST::Term::HyperWhatever)
+                }
+                if nqp::bitand_i($primes,2) {
+                    return True
+                      if nqp::istype($_,RakuAST::Expression)
+                      && $_.IMPL-PRIMED;
+                    return True
+                      if self.IMPL-PARENTHESIZED-PRIMED-EXPRESSION($_);
+                }
             }
         }
         False
@@ -3193,33 +3231,40 @@ role RakuAST::WhateverApplicable
         my int $index;
         my @operands := self.IMPL-UNWRAP-LIST(self.operands);
         for @operands {
-            my $operand := $_;
             my int $primes := self.IMPL-OPERAND-PRIMES($index);
             if nqp::bitand_i($primes, 1)
-            && (nqp::istype($_, RakuAST::Term::Whatever) || nqp::istype($_, RakuAST::Term::HyperWhatever)) {
+              && (nqp::istype($_, RakuAST::Term::Whatever)
+                   || nqp::istype($_, RakuAST::Term::HyperWhatever)) {
                 my $argument := RakuAST::WhateverCode::Argument.new;
                 if nqp::istype($_, RakuAST::Term::HyperWhatever) {
-                    nqp::bindattr_i(self, RakuAST::WhateverApplicable, '$!hyperwhatever', 1);
+                    nqp::bindattr_i(self,
+                      RakuAST::WhateverApplicable,'$!hyperwhatever',1
+                    );
                     $argument.set-hyper;
                 }
                 @operands[$index] := $argument;
             }
 
-            # If we can prime WhateverCodes, unprime them first, i.e. move the thunk up to this node
-            if nqp::bitand_i($primes, 2) {
+            # If we can prime WhateverCodes, unprime them first,
+            # i.e. move the thunk up to this node
+            if nqp::bitand_i($primes,2) {
                 if $_.IMPL-PRIMED {
                     $_.IMPL-UNPRIME;
                 }
-                elsif (my $expression := self.IMPL-PARENTHESIZED-PRIMED-EXPRESSION($_)) {
+                elsif my $expression :=
+                        self.IMPL-PARENTHESIZED-PRIMED-EXPRESSION($_) {
                     $expression.IMPL-UNPRIME;
                 }
             }
 
-            ++$index; # it needs to count every time so that we write into the appropriate slot in @operands
+            # it needs to count every time so that we write into the
+            # appropriate slot in @operands
+            ++$index;
         }
         self.set-operands(@operands);
 
-        my int $primes-whatevercode := nqp::bitand_i(self.operator.IMPL-PRIMES, 2);
+        my int $primes-whatevercode :=
+          nqp::bitand_i(self.operator.IMPL-PRIMES,2);
 
         # Re-number WhateverCode arguments
         my int $args;
@@ -3227,28 +3272,33 @@ role RakuAST::WhateverApplicable
         my $visitor := -> $n {
             if nqp::istype($n, RakuAST::WhateverCode::Argument) {
                 ++$args;
-                $n.set-name(RakuAST::Name.from-identifier("_whatever_arg_$args"));
+                $n.set-name(
+                  RakuAST::Name.from-identifier("_whatever_arg_$args")
+                );
                 nqp::push(@args, $n);
             }
 
             # Continue traversal if node is not any of the priming boundaries
-            ! (nqp::istype($n, RakuAST::Block)
-                || nqp::istype($n, RakuAST::Postcircumfix::ArrayIndex)
-                || nqp::istype($n, RakuAST::Call)
-                || nqp::istype($n, RakuAST::VarDeclaration::Simple)
-                # An applicable node bounds the search when this operator primes
-                # no WhateverCode, or when it primed on its own and so keeps its
-                # own parameters.
-                || (nqp::istype($n, RakuAST::WhateverApplicable)
-                      && (!$primes-whatevercode || $n.IMPL-PRIMED)))
+            !(nqp::istype($n, RakuAST::Block)
+               || nqp::istype($n, RakuAST::Postcircumfix::ArrayIndex)
+               || nqp::istype($n, RakuAST::Call)
+               || nqp::istype($n, RakuAST::VarDeclaration::Simple)
+               # An applicable node bounds the search when this operator primes
+               # no WhateverCode, or when it primed on its own and so keeps its
+               # own parameters.
+               || (nqp::istype($n, RakuAST::WhateverApplicable)
+                     && (!$primes-whatevercode || $n.IMPL-PRIMED))
+            )
         };
         self.visit-dfs($visitor, :strict);
 
-        # Return WhateverCode arguments as they will be used to construct the signature
+        # Return WhateverCode arguments as they will be used to construct
+        # the signature
         @args
     }
 
-    # Override this to ask questions about the self when it comes to the should-prime question
+    # Override this to ask questions about the self when it comes to
+    # the should-prime question
     method IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS { True }
 }
 
@@ -3261,7 +3311,7 @@ class RakuAST::ApplyInfix
 {
     has RakuAST::Infixish $.infix;
     has RakuAST::ArgList  $.args;
-    has Mu $!native-return-type;
+    has Mu                $!native-return-type;
 
     method new(
       RakuAST::Infixish   :$infix!,
@@ -3283,11 +3333,11 @@ class RakuAST::ApplyInfix
         $obj
     }
 
-    method left() { $!args.arg-at-pos(0) }
+    method left()  { $!args.arg-at-pos(0) }
     method right() { $!args.arg-at-pos(1) }
     method set-operands(@operands) {
-        $!args.set-arg-at-pos(0, @operands[0]);
-        $!args.set-arg-at-pos(1, @operands[1]);
+        $!args.set-arg-at-pos(0, nqp::atpos(@operands,0));
+        $!args.set-arg-at-pos(1, nqp::atpos(@operands,1));
     }
 
     method add-colonpair(RakuAST::ColonPair $pair) {
@@ -3295,22 +3345,50 @@ class RakuAST::ApplyInfix
         Nil
     }
     method colonpairs() {
+        my $args := $!args;
         my @colonpairs;
         my int $i := 2;
-        while nqp::isconcrete($!args.arg-at-pos($i)) {
-            @colonpairs.push($!args.arg-at-pos($i++));
+        while nqp::isconcrete($args.arg-at-pos($i)) {
+            @colonpairs.push($args.arg-at-pos($i++));
         }
         @colonpairs
     }
 
-    method operands() { $!args.IMPL-UNWRAP-LIST($!args.args) }
+    method operands() { self.IMPL-UNWRAP-LIST($!args.args) }
     method operator() { $!infix }
-    method IMPL-OPERAND-PRIMES(int $index) { $!infix.IMPL-OPERAND-PRIMES($index) }
+    method IMPL-OPERAND-PRIMES(int $index) {
+        $!infix.IMPL-OPERAND-PRIMES($index)
+    }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method return-type() {
+        nqp::objprimspec($!native-return-type)
+          ?? $!native-return-type
+          !! Mu
+    }
+
+    method visit-children(Code $visitor) {
+        $visitor($!infix);
+        $visitor($!args)
+    }
+
+    method propagate-sink(Bool $is-sunk) {
+        my $operands := $!args.IMPL-UNWRAP-LIST($!args.args);
+        $!infix.IMPL-APPLY-SINK-TO-OPERANDS($operands, $is-sunk);
+    }
+
+    method needs-sink-call(--> Bool) {
+        ?$!infix.is-pure || ?$!infix.IMPL-RESULT-NEEDS-ITERATION
+    }
+
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-MAYBE-PRIME($resolver, $context);
 
-        $!infix.IMPL-THUNK-ARGUMENTS($resolver, $context, self.left, self.right);
+        $!infix.IMPL-THUNK-ARGUMENTS(
+          $resolver, $context, self.left, self.right
+        );
     }
 
     method PERFORM-CHECK(
@@ -3324,18 +3402,23 @@ class RakuAST::ApplyInfix
         # A meta-op that keeps the operator's properties declines the
         # adverb as the plain application does.
         my $base := $infix;
-        $base := $base.infix.IMPL-UNBRACKETED while nqp::istype($base, RakuAST::MetaInfix);
-        if nqp::elems(self.colonpairs)
-          && nqp::istype($base, RakuAST::Infix)
-          && (nqp::chars($infix.properties.thunky) || $infix.properties.chain) {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Syntax::Adverb',
-                what => '&infix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($base.operator);
-        }
+        $base := $base.infix.IMPL-UNBRACKETED
+          while nqp::istype($base,RakuAST::MetaInfix);
+
+        self.add-sorry(
+          $resolver.build-exception('X::Syntax::Adverb',
+            :what('&infix'
+                    ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($base.operator)
+                 )
+          )
+        ) if nqp::elems(self.colonpairs)
+          && nqp::istype($base,RakuAST::Infix)
+          && (nqp::chars($infix.properties.thunky) || $infix.properties.chain);
 
         my int $first := $!infix.IMPL-FIRST-TESTED-OPERAND(2);
-        self.IMPL-CHECK-FIRST-TESTED-WHATEVER($resolver, $!infix, $first ?? $right !! $left)
-          if $first >= 0;
+        self.IMPL-CHECK-FIRST-TESTED-WHATEVER(
+          $resolver, $!infix, $first ?? $right !! $left
+        ) if $first >= 0;
 
         my constant WORRISOME-RANGE := nqp::hash(
           '..', 1,
@@ -3345,117 +3428,134 @@ class RakuAST::ApplyInfix
         );
 
         # handle op=
-        if nqp::istype($infix, RakuAST::MetaInfix::Assign)
-          && nqp::istype($infix.infix, RakuAST::Infix) {
+        if nqp::istype($infix,RakuAST::MetaInfix::Assign)
+          && nqp::istype($infix.infix,RakuAST::Infix) {
             my str $operator := $infix.infix.operator;
             if $operator eq ',' || $operator eq 'xx' {
-                my $sigil := (try $left.sigil) // '';
-                if $sigil eq '$' || $sigil eq '@' {
-                    self.add-worry:
-                      $resolver.build-exception:
-                        'X::AdHoc',
-                        payload => "Using $operator on a "
-                          ~ ($sigil eq '$' ?? 'scalar' !! 'array')
-                          ~ " is probably NOT what you want, as it will create\n"
-                          ~ "a self-referential structure with little meaning";
-                }
+                my str $sigil := (try $left.sigil) // '';
+                self.add-worry(
+                  $resolver.build-exception('X::AdHoc',
+                    :payload("Using $operator on a "
+                      ~ ($sigil eq '$' ?? 'scalar' !! 'array')
+                      ~ " is probably NOT what you want, as it will create\n"
+                      ~ "a self-referential structure with little meaning"
+                    )
+                  )
+                ) if $sigil eq '$' || $sigil eq '@';
             }
         }
 
-        elsif nqp::istype($infix, RakuAST::MetaInfix::Reverse) && nqp::istype($infix.infix, RakuAST::Infix) {
-            if nqp::existskey(WORRISOME-RANGE, $infix.infix.operator)
-              && nqp::istype($left, RakuAST::ApplyPrefix) {
-                if $left.prefix.operator eq '|' {
-                    self.add-worry:
-                      $resolver.build-exception:
-                        'X::Worry::Precedence::Range',
-                        action    => "apply a Slip flattener to",
-                        precursor => 1;
+        elsif nqp::istype($infix,RakuAST::MetaInfix::Reverse)
+          && nqp::istype($infix.infix,RakuAST::Infix) {
+            if nqp::existskey(WORRISOME-RANGE,$infix.infix.operator)
+              && nqp::istype($left,RakuAST::ApplyPrefix) {
+                my str $operator := $left.prefix.operator;
+
+                if $operator eq '|' {
+                    self.add-worry(
+                      $resolver.build-exception('X::Worry::Precedence::Range',
+                        :action("apply a Slip flattener to"),
+                        :precursor(1)
+                      )
+                    );
                 }
-                if $left.prefix.operator eq '~' {
-                    self.add-worry:
-                      $resolver.build-exception:
-                        'X::Worry::Precedence::Range',
-                        action    => "stringify",
-                        precursor => 1;
+                elsif $operator eq '~' {
+                    self.add-worry(
+                      $resolver.build-exception('X::Worry::Precedence::Range',
+                        :action<stringify>,
+                        :precursor(1)
+                      )
+                    )
                 }
             }
         }
 
         # a "normal" infix op
-        elsif nqp::istype($infix, RakuAST::Infix) {
-            my str $infix-op := $infix.operator;
-            if ($infix-op eq ':=' || $infix-op eq '≔') && !$left.can-be-bound-to {
-                self.add-sorry: $left.build-bind-exception($resolver);
+        elsif nqp::istype($infix,RakuAST::Infix) {
+            my str $operator := $infix.operator;
+
+            if ($operator eq ':=' || $operator eq '≔')
+              && !$left.can-be-bound-to {
+                self.add-sorry($left.build-bind-exception($resolver));
+            }
+            elsif $operator eq '~~' && $left.IMPL-PRIMED {
+                self.add-worry(
+                  $resolver.build-exception('X::WhateverCode::SmartMatch::LHS')
+                );
             }
 
-            if $infix-op eq '~~' && $left.IMPL-PRIMED {
-                self.add-worry:
-                  $resolver.build-exception:
-                    'X::WhateverCode::SmartMatch::LHS';
-            }
+            if nqp::existskey(WORRISOME-RANGE,$operator)
+              && nqp::istype($left,RakuAST::ApplyPrefix) {
+                my str $operator := $left.prefix.operator;
 
-            if nqp::existskey(WORRISOME-RANGE, $infix-op)
-              && nqp::istype($left, RakuAST::ApplyPrefix) {
-                my $prefix-op := $left.prefix.operator;
-                if $prefix-op eq '|' {
-                    self.add-worry:
-                      $resolver.build-exception:
-                        'X::Worry::Precedence::Range',
-                        action    => "apply a Slip flattener to",
-                        precursor => 1;
+                if $operator eq '|' {
+                    self.add-worry(
+                      $resolver.build-exception('X::Worry::Precedence::Range',
+                        :action("apply a Slip flattener to"),
+                        :precursor(1)
+                      )
+                    );
                 }
-                if $prefix-op eq '~' {
-                    self.add-worry:
-                      $resolver.build-exception:
-                        'X::Worry::Precedence::Range',
-                        action    => "stringify",
-                        precursor => 1;
+                elsif $operator eq '~' {
+                    self.add-worry(
+                      $resolver.build-exception('X::Worry::Precedence::Range',
+                        :action<stringify>,
+                        :precursor(1)
+                      )
+                    );
                 }
             }
 
-            my $type := self.left.return-type;
-            if nqp::istype($infix, RakuAST::Assignment) {
-                if !nqp::istype(self.left, RakuAST::Literal) && !nqp::eqaddr($type, Mu)
-                    # Subset type checking can have side effects, so don't do that at compile time.
-                    && !nqp::istype($type.HOW, Perl6::Metamodel::SubsetHOW)
-                    # An attribute read answers its declared type for the
-                    # optimize pass, while an assignment to one keeps its
-                    # run time check.
-                    && !nqp::istype(self.left, RakuAST::Var::Attribute)
-                {
-                    my $right := self.right;
-                    if nqp::istype($right,RakuAST::Literal) {
-                        my int $primspec := nqp::objprimspec($type);
-                        if $primspec {
-                            $type := $type.HOW.mro($type)[1];
-                        }
+            my $type := $left.return-type;
+            if nqp::istype($infix,RakuAST::Assignment) {
+                if !nqp::istype(self.left,RakuAST::Literal)
+                  && !nqp::eqaddr($type, Mu)
 
+                  # Subset type checking can have side effects, so don't
+                  # do that at compile time.
+                  && !nqp::istype($type.HOW,Perl6::Metamodel::SubsetHOW)
+
+                  # An attribute read answers its declared type for the
+                  # optimize pass, while an assignment to one keeps its
+                  # run time check.
+                  && !nqp::istype($left,RakuAST::Var::Attribute) {
+                    if nqp::istype(self.right,RakuAST::Literal) {
+                        my int $native := nqp::objprimspec($type);
+                        $type := $type.HOW.mro($type)[1] if $native;
                         my $value := $right.compile-time-value;
-                        if !nqp::istype($value, $type)
-                          && nqp::istype($type, $resolver.type-from-setting('Numeric')) {
-                            self.add-sorry:
-                              $resolver.build-exception:
-                                'X::Syntax::Number::LiteralType',
-                                :vartype($type),
-                                :$value,
-                                :varname(nqp::istype(self.left, RakuAST::Var::Lexical)
-                                    ?? self.left.name !! ''),
-                                :native($primspec);
-                        }
+
+                        self.add-sorry(
+                          $resolver.build-exception(
+                            'X::Syntax::Number::LiteralType',
+                            :vartype($type),
+                            :$value,
+                            :varname(nqp::istype($left,RakuAST::Var::Lexical)
+                               ?? $left.name
+                               !! ''
+                            ),
+                            :$native
+                          )
+                        ) if !nqp::istype($value,$type)
+                          && nqp::istype(
+                               $type,
+                               $resolver.type-from-setting('Numeric')
+                             );
                     }
                 }
 
-                if nqp::istype(self.left, RakuAST::Var::Lexical) && self.left.is-resolved
-                    && nqp::istype((my $target := self.left.resolution), RakuAST::ParameterTarget::Var)
-                    && $target.declaration && $target.declaration.is-ro
-                    && nqp::objprimspec($target.declaration.return-type)
-                {
-                    self.add-sorry:
-                      $resolver.build-exception:
-                        'X::Assignment::RO::Comp',
-                        :variable(self.left.name);
-                }
+                self.add-sorry(
+                  $resolver.build-exception('X::Assignment::RO::Comp',
+                    :variable($left.name)
+                  )
+                ) if nqp::istype($left,RakuAST::Var::Lexical)
+                  && $left.is-resolved
+                  && nqp::istype(
+                       (my $target := $left.resolution),
+                       RakuAST::ParameterTarget::Var
+                     )
+                  && $target.declaration
+                  && $target.declaration.is-ro
+                  && nqp::objprimspec($target.declaration.return-type);
             }
         }
 
@@ -3509,62 +3609,48 @@ class RakuAST::ApplyInfix
         Nil
     }
 
-    method return-type() {
-        nqp::objprimspec($!native-return-type)
-          ?? $!native-return-type
-          !! Mu
-    }
-
     # An assignment to a native variable yields the value it stored, so as
     # an argument it carries the variable's native type.
     method IMPL-STATIC-ARG-TYPE() {
         my $type := self.return-type;
-        return $type unless $type =:= Mu;
-        if nqp::istype($!infix, RakuAST::Infix) && $!infix.operator eq '='
-            && self.IMPL-NATIVE-LEXICAL-PRIMSPEC(self.left) {
+
+        if nqp::eqaddr($type,Mu)
+          && nqp::istype($!infix,RakuAST::Infix)
+          && $!infix.operator eq '='
+          && self.IMPL-NATIVE-LEXICAL-PRIMSPEC(self.left) {
             my $declaration := self.left.resolution;
             $declaration := $declaration.declaration
-                if nqp::istype($declaration, RakuAST::ParameterTarget::Var);
-            return $declaration.return-type;
+              if nqp::istype($declaration,RakuAST::ParameterTarget::Var);
+            $declaration.return-type
         }
-        Mu
+        else {
+            $type  # can also be Mu
+        }
     }
 
     method IMPL-IS-XX() {
         (my $operator := self.operator.IMPL-UNBRACKETED)
-        && nqp::istype($operator, RakuAST::Infix)
-        && $operator.operator eq 'xx'
-        ?? True !! False
+          && nqp::istype($operator,RakuAST::Infix)
+          && $operator.operator eq 'xx'
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $adverb := $!args.arg-at-pos(2) // RakuAST::ColonPairish;
-        my $qast := $!infix.IMPL-INFIX-COMPILE($context, self.left, self.right, :$adverb);
+        my $qast := $!infix.IMPL-INFIX-COMPILE(
+          $context, self.left, self.right, :$adverb
+        );
         nqp::objprimspec($!native-return-type)
-          && nqp::istype($qast, QAST::Op)
+          && nqp::istype($qast,QAST::Op)
           && ($qast.op eq 'call' || $qast.op eq 'callstatic')
           ?? $!infix.IMPL-NATIVE-RETURN-WANT($qast, $!native-return-type)
           !! $qast
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!infix);
-        $visitor($!args)
-    }
-
-    method propagate-sink(Bool $is-sunk) {
-        my $operands := $!args.IMPL-UNWRAP-LIST($!args.args);
-        $!infix.IMPL-APPLY-SINK-TO-OPERANDS($operands, $is-sunk);
-    }
-
-    method needs-sink-call(--> Bool) { ?$!infix.is-pure || ?$!infix.IMPL-RESULT-NEEDS-ITERATION }
-
     # The interpreter passes no adverbs, so an application with one is
     # compiled.
     method IMPL-CAN-INTERPRET() {
-        self.IMPL-PRIMED-CAN-INTERPRET
-          || !nqp::elems(self.colonpairs)
-            && $!infix.IMPL-CAN-INTERPRET-OPERANDS([self.left, self.right])
+        self.IMPL-PRIMED-CAN-INTERPRET || !nqp::elems(self.colonpairs)
+          && $!infix.IMPL-CAN-INTERPRET-OPERANDS([self.left, self.right])
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {

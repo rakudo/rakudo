@@ -741,6 +741,20 @@ my class Str does Stringy { # declared in BOOTSTRAP
           for @needles;
         $index == 0x07fffffff ?? Nil !! $index
     }
+    multi method index(Str:D: @needles, Int:D $pos --> Int:D) {
+        if nqp::isbig_I(nqp::decont($pos)) || nqp::islt_i($pos,0) {
+            self!fail-oor($pos)
+        }
+        else {
+            my int $i;
+            my $index = 0x07fffffff; # max uint value
+            $index = $i
+              if ($i = nqp::index(self,.Str,$pos)) > -1
+              && $i < $index
+              for @needles;
+            $index == 0x07fffffff ?? Nil !! $index
+        }
+    }
 
     # helper method for failing with out of range exception
     method !fail-oor($got) {
@@ -768,6 +782,19 @@ my class Str does Stringy { # declared in BOOTSTRAP
           if ($i = nqp::rindex(self,.Str)) > $index
           for @needles;
         $index == -1 ?? Nil !! $index
+    }
+    multi method rindex(Str:D: @needles, Int:D $pos --> Int:D) {
+        if nqp::isbig_I(nqp::decont($pos)) || nqp::islt_i($pos,0) {
+            self!fail-oor($pos)
+        }
+        else {
+            my int $i;
+            my int $index = -1;
+            $index = $i
+              if ($i = nqp::rindex(self,.Str,$pos)) > $index
+              for @needles;
+            $index == -1 ?? Nil !! $index
+        }
     }
 
     method pred(Str:D: --> Str:D) {

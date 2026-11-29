@@ -5397,23 +5397,26 @@ class RakuAST::ApplyPostfix
     # a temporary.
     method IMPL-NATIVE-INCDEC-QAST(RakuAST::IMPL::QASTContext $context) {
         my int $is-int := $!native-incdec == 1;
-        my str $assign := $is-int ?? 'assign_i' !! 'assign_n';
-        my str $add    := $is-int ?? 'add_i'    !! 'add_n';
-        my str $sub    := $is-int ?? 'sub_i'    !! 'sub_n';
         my int $is-dec := $!postfix.operator eq '--';
+        my str $suffix := $is-int ?? '_i' !! '_n';
+
         my $var     := self.IMPL-NATIVE-STEP-TARGET-QAST($context, $!operand);
         my $returns := $var.returns;
-        my $one     := $is-int ?? QAST::IVal.new(:value(1)) !! QAST::NVal.new(:value(1.0));
+        my $one     := $is-int
+          ?? QAST::IVal.new(:value(1))
+          !! QAST::NVal.new(:value(1.0));
 
-        my $step := QAST::Op.new: :op($is-dec ?? $sub !! $add), :$returns, $var, $one;
-        my $store := QAST::Op.new: :op($assign), :$returns, $var, $step;
+        my $store := QAST::Op.new(:op("assign$suffix"), :$returns,
+          $var,
+          QAST::Op.new(:op(($is-dec ?? 'sub' !! 'add') ~ $suffix),
+            :$returns, $var, $one
+          )
+        );
         self.sunk
-            ?? $store
-            !! QAST::Op.new(:op($is-dec ?? $add !! $sub), :$returns, $store, $one)
-    }
-
-    method IMPL-BIND-QAST(RakuAST::IMPL::QASTContext $context, QAST::Node $source-qast) {
-        $!postfix.IMPL-BIND-POSTFIX-QAST($context, $!operand, $source-qast)
+          ?? $store
+          !! QAST::Op.new(:op(($is-dec ?? 'add' !! 'sub') ~ $suffix),
+               :$returns, $store, $one
+             )
     }
 
     method visit-children(Code $visitor) {
@@ -5421,10 +5424,18 @@ class RakuAST::ApplyPostfix
         $visitor($!postfix);
     }
 
+    method IMPL-BIND-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                      QAST::Node $qast
+    ) {
+        $!postfix.IMPL-BIND-POSTFIX-QAST($context, $!operand, $qast)
+    }
+
     method IMPL-CAN-INTERPRET() {
         self.IMPL-PRIMED-CAN-INTERPRET
-          || $!operand.IMPL-CAN-INTERPRET && $!postfix.IMPL-CAN-INTERPRET
-            && !self.IMPL-CALLS-CALLFRAME
+          || $!operand.IMPL-CAN-INTERPRET
+          && $!postfix.IMPL-CAN-INTERPRET
+          && !self.IMPL-CALLS-CALLFRAME
     }
 
     # Whether this calls callframe or CallFrame.new, which find a frame by
@@ -5437,16 +5448,21 @@ class RakuAST::ApplyPostfix
               || nqp::istype($!postfix, RakuAST::Call::Method)
                 && $!postfix.name.canonicalize eq 'new'
                 && $!operand.IMPL-RESOLVES-TO-SETTING('CallFrame'))
-          ?? True
-          !! False
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        return self.IMPL-PRIMED-INTERPRET($ctx) if self.IMPL-PRIMED-CAN-INTERPRET;
-        my $result := $!postfix.IMPL-INTERPRET($ctx, -> { $!operand.IMPL-INTERPRET($ctx) });
-        nqp::istype($!postfix, RakuAST::Call::Methodish) && $!postfix.IMPL-HLLIZE-RESULT
-            ?? nqp::hllizefor($result, 'Raku')
-            !! $result
+        if self.IMPL-PRIMED-CAN-INTERPRET {
+            self.IMPL-PRIMED-INTERPRET($ctx)
+        }
+        else {
+            my $result := $!postfix.IMPL-INTERPRET(
+              $ctx, -> { $!operand.IMPL-INTERPRET($ctx) }
+            );
+            nqp::istype($!postfix,RakuAST::Call::Methodish)
+              && $!postfix.IMPL-HLLIZE-RESULT
+              ?? nqp::hllizefor($result, 'Raku')
+              !! $result
+        }
     }
 }
 
@@ -5465,23 +5481,10 @@ class RakuAST::Ternary
     method new(RakuAST::Expression :$condition!, RakuAST::Expression :$then!,
             RakuAST::Expression :$else!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Ternary, '$!condition', $condition);
-        nqp::bindattr($obj, RakuAST::Ternary, '$!then', $then);
-        nqp::bindattr($obj, RakuAST::Ternary, '$!else', $else);
+        nqp::bindattr($obj,RakuAST::Ternary,'$!condition',$condition);
+        nqp::bindattr($obj,RakuAST::Ternary,'$!then',$then);
+        nqp::bindattr($obj,RakuAST::Ternary,'$!else',$else);
         $obj
-    }
-
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        # Avoid worries about sink context
-    }
-
-    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new(
-            :op('if'),
-            $!condition.IMPL-TO-QAST($context),
-            $!then.IMPL-TO-QAST($context),
-            $!else.IMPL-TO-QAST($context),
-        )
     }
 
     method visit-children(Code $visitor) {
@@ -5500,6 +5503,21 @@ class RakuAST::Ternary
         $!else.apply-sink($is-sunk);
     }
 
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # Avoid worries about sink context
+    }
+
+    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+        QAST::Op.new(:op<if>,
+          $!condition.IMPL-TO-QAST($context),
+          $!then.IMPL-TO-QAST($context),
+          $!else.IMPL-TO-QAST($context)
+        )
+    }
+
     # An evaluation at BEGIN time runs only the branch the condition picks,
     # as the compiled conditional does. A branch such as a WhateverCode comes
     # out as the value it is, beside a condition that needs compiling.
@@ -5511,16 +5529,19 @@ class RakuAST::Ternary
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         self.IMPL-INTERPRET-OR-COMPILE($ctx, -> {
-            nqp::istrue(self.IMPL-INTERPRET-OPERAND($ctx, $!condition))
-              ?? self.IMPL-INTERPRET-OPERAND($ctx, $!then)
-              !! self.IMPL-INTERPRET-OPERAND($ctx, $!else)
+            self.IMPL-INTERPRET-OPERAND($ctx,
+              self.IMPL-INTERPRET-OPERAND($ctx, $!condition)
+                ?? $!then
+                !! $!else
+            )
         })
     }
 
     method IMPL-FRAME-OPERANDS() { [$!condition, $!then, $!else] }
 }
 
-# A for loop. Is here because it inherits from Term, so it must be defined after that.
+# A for loop. Is here because it inherits from Term, so it must be defined
+# after that.
 class RakuAST::Statement::For
   is RakuAST::Statement
   is RakuAST::Term
@@ -5546,10 +5567,6 @@ class RakuAST::Statement::For
     # source to a native counting loop.
     has int $!can-lower-range;
 
-    method IMPL-SET-CAN-LOWER-RANGE(int $on) {
-        nqp::bindattr_i(self, RakuAST::Statement::For, '$!can-lower-range', $on)
-    }
-
     method new(
       RakuAST::Expression :$source!,
            RakuAST::Block :$body!,
@@ -5561,7 +5578,9 @@ class RakuAST::Statement::For
         nqp::bindattr($obj, RakuAST::Statement::For, '$!source', $source);
         nqp::bindattr($obj, RakuAST::Statement::For, '$!body', $body);
         nqp::bindattr($obj, RakuAST::Statement::For, '$!otherwise', $otherwise);
-        nqp::bindattr_s($obj, RakuAST::Statement::For, '$!mode', $mode || 'serial');
+        nqp::bindattr_s($obj,RakuAST::Statement::For,'$!mode',
+          $mode || 'serial'
+        );
         $obj.set-labels($labels);
         $obj
     }
@@ -5576,10 +5595,6 @@ class RakuAST::Statement::For
         Nil
     }
 
-    method IMPL-DISCARD-RESULT() {
-        self.is-block-statement || self.sunk
-    }
-
     method propagate-sink(Bool $is-sunk) {
         $!source.apply-sink(False);
         $!body.apply-sink(self.IMPL-DISCARD-RESULT ?? True !! False);
@@ -5589,7 +5604,25 @@ class RakuAST::Statement::For
         $!body.set-implicit-topic(True, :required);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method visit-children(Code $visitor) {
+        $visitor($!source);
+        $visitor($!body);
+        $visitor($!otherwise) if nqp::isconcrete($!otherwise);
+        self.visit-labels($visitor);
+    }
+
+    method IMPL-DISCARD-RESULT() {
+        self.is-block-statement || self.sunk
+    }
+
+    method IMPL-SET-CAN-LOWER-RANGE(int $on) {
+        nqp::bindattr_i(self, RakuAST::Statement::For, '$!can-lower-range', $on)
+    }
+
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 
@@ -5618,67 +5651,64 @@ class RakuAST::Statement::For
             $after-mode := self.IMPL-DISCARD-RESULT ?? 'sink' !! 'eager';
         }
 
-        my @labels := self.IMPL-UNWRAP-LIST(self.labels);
+        my $label := nqp::ifnull(
+          nqp::atpos(self.IMPL-UNWRAP-LIST(self.labels),0),
+          RakuAST::Label
+        );
 
         # A sunk serial for loop with a simple enough body iterates its
         # source directly rather than delegating to its map method.
         if $mode eq 'serial' && $after-mode eq 'sink'
-            && self.IMPL-CAN-USE-STATEMENT-FORM($!body) {
+          && self.IMPL-CAN-USE-STATEMENT-FORM($!body) {
             my @lookups := self.get-implicit-lookups;
-            my $Nil := @lookups[1].resolution.compile-time-value;
-            my int $flatten := $!body.IMPL-FLATTEN-APPROVED;
-            my $flatten-body := $flatten ?? $!body !! Mu;
-            my $body-qast := $flatten ?? Mu !! $!body.IMPL-TO-QAST($context);
+            my $Nil := nqp::atpos(@lookups,1).resolution.compile-time-value;
 
-            # An integer range or sequence source the optimize pass approved becomes a
-            # native counting loop, unless a bound turns out not to be a
-            # native-friendly integer.
+            my int $flatten  := $!body.IMPL-FLATTEN-APPROVED;
+            my $flatten-body := $flatten ?? $!body !! Mu;
+            my $body-qast    := $flatten ?? Mu !! $!body.IMPL-TO-QAST($context);
+
+            # An integer range or sequence source the optimize pass
+            # approved becomes a native counting loop, unless a bound
+            # turns out not to be a native-friendly integer.
             if $!can-lower-range
-                && nqp::elems(@labels) == 0
-                && !$!body.has-any-phasers {
-                my $range-qast := self.IMPL-TO-QAST-RANGE(
-                    $context, $!source, $body-qast, $Nil, :flatten-body($flatten-body));
-                return $range-qast unless $range-qast =:= Mu;
+              && nqp::not_i(nqp::isconcrete($label))
+              && !$!body.has-any-phasers {
+                my $qast := self.IMPL-TO-QAST-RANGE(
+                  $context, $!source, $body-qast, $Nil, :$flatten-body
+                );
+                return $qast unless nqp::eqaddr($qast,Mu);
             }
 
-            return self.IMPL-TO-QAST-STATEMENT(
+            self.IMPL-TO-QAST-STATEMENT(
               $context,
               $!source.IMPL-TO-QAST($context),
               $body-qast,
-              @labels ?? @labels[0] !! RakuAST::Label,
-              @lookups[0].resolution.compile-time-value,
+              $label,
+              nqp::atpos(@lookups,0).resolution.compile-time-value,
               $Nil,
-              :flatten-body($flatten-body)
+              :$flatten-body
             );
         }
 
         # Delegate to the for loop compilation helper (which we pass various
         # attributes to in order to make it callable for the statement modifier
         # form also).
-        my $qast := self.IMPL-FOR-QAST(
-          $context,
-          $mode,
-          $after-mode,
-          $!source.IMPL-TO-QAST($context),
-          $!body.IMPL-TO-QAST($context),
-          @labels ?? @labels[0] !! RakuAST::Label
-        );
+        else {
+            my $qast := self.IMPL-FOR-QAST(
+              $context,
+              $mode,
+              $after-mode,
+              $!source.IMPL-TO-QAST($context),
+              $!body.IMPL-TO-QAST($context),
+              $label
+            );
 
-        $!otherwise
-          ?? QAST::Op.new(:op<unless>,
-               $qast,
-               QAST::Op.new(:op<call>,
-                 $!otherwise.IMPL-TO-QAST($context)
-               )
-             )
-          !! $qast
-    }
-
-
-    method visit-children(Code $visitor) {
-        $visitor($!source);
-        $visitor($!body);
-        $visitor($!otherwise) if nqp::isconcrete($!otherwise);
-        self.visit-labels($visitor);
+            $!otherwise
+              ?? QAST::Op.new(:op<unless>,
+                   $qast,
+                   QAST::Op.new(:op<call>, $!otherwise.IMPL-TO-QAST($context))
+                 )
+              !! $qast
+        }
     }
 }

@@ -621,13 +621,17 @@ class RakuAST::Infix
         @lookups
     }
 
+    method IMPL-RESOLVE(RakuAST::Resolver $resolver) {
+        my $resolved := $resolver.resolve-infix($!operator);
+        self.set-resolution($resolved) if $resolved;
+        Nil
+    }
+
     method PERFORM-PARSE(
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        my $resolved := $resolver.resolve-infix($!operator);
-        self.set-resolution($resolved) if $resolved;
-        Nil
+        self.IMPL-RESOLVE($resolver)
     }
 
     # Second chance to resolve operators in the setting
@@ -635,10 +639,7 @@ class RakuAST::Infix
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        unless self.is-resolved {
-            my $resolved := $resolver.resolve-infix($!operator);
-            self.set-resolution($resolved) if $resolved;
-        }
+        self.IMPL-RESOLVE($resolver) unless self.is-resolved;
         True
     }
 
@@ -4122,13 +4123,17 @@ class RakuAST::Prefix
         nqp::not_i(nqp::existskey(NP,$!operator))
     }
 
+    method IMPL-RESOLVE(RakuAST::Resolver $resolver) {
+        my $resolved := $resolver.resolve-prefix($!operator);
+        self.set-resolution($resolved) if $resolved;
+        Nil
+    }
+
     method PERFORM-PARSE(
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        my $resolved := $resolver.resolve-prefix($!operator);
-        self.set-resolution($resolved) if $resolved;
-        Nil
+        self.IMPL-RESOLVE($resolver)
     }
 
     # Second chance to resolve operators in the setting
@@ -4136,10 +4141,7 @@ class RakuAST::Prefix
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        unless self.is-resolved {
-            my $resolved := $resolver.resolve-prefix($!operator);
-            self.set-resolution($resolved) if $resolved;
-        }
+        self.IMPL-RESOLVE($resolver) unless self.is-resolved;
         True
     }
 
@@ -4151,15 +4153,15 @@ class RakuAST::Prefix
 
     method IMPL-PREFIX-QAST(
       RakuAST::IMPL::QASTContext $context,
-                              Mu $operand-qast
+                              Mu $qast
     ) {
-        my str $name := self.is-resolved || !$*COMPILING_CORE_SETTING
-          ?? self.resolution.lexical-name
-          !! '&prefix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($!operator);
 
         my $op := QAST::Op.new(:op($!callstatic ?? 'callstatic' !! 'call'),
-          :$name,
-          $operand-qast
+          :name(self.is-resolved || !$*COMPILING_CORE_SETTING
+            ?? self.resolution.lexical-name
+            !! '&prefix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($!operator)
+          ),
+          $qast
         );
 
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
@@ -4433,11 +4435,12 @@ class RakuAST::Postfixish
         nqp::die('IMPL-OPERATOR not implemented on ' ~ self.HOW.name(self));
     }
 
-    method IMPL-HOP-POSTFIX() {
-        self.IMPL-OPERATOR
-    }
+    method IMPL-HOP-POSTFIX() { self.IMPL-OPERATOR }
 
-    method IMPL-ADD-COLONPAIRS-TO-OP(RakuAST::IMPL::QASTContext $context, Mu $op) {
+    method IMPL-ADD-COLONPAIRS-TO-OP(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $op
+    ) {
         for $!colonpairs {
             my $val-ast := $_.named-arg-value.IMPL-TO-QAST($context);
             $val-ast.named($_.named-arg-name);
@@ -4463,6 +4466,11 @@ class RakuAST::Postfix
 {
     has str $.operator;
 
+    # Set by the optimize pass when the resolved operator's lexical is bound
+    # once, so the callee lookup can be compiled as a static one the VM
+    # resolves a single time.
+    has int $!callstatic;
+
     method new(str :$operator!, List :$colonpairs) {
         my $obj := nqp::create(self);
         nqp::bindattr_s($obj, RakuAST::Postfix, '$!operator', $operator);
@@ -4474,58 +4482,57 @@ class RakuAST::Postfix
         OperatorProperties.postfix($!operator)
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method can-be-used-with-hyper() { True }
+
+    method IMPL-RESOLVE(RakuAST::Resolver $resolver) {
         my $resolved := $resolver.resolve-postfix($!operator);
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless self.is-resolved {
-            my $resolved := $resolver.resolve-postfix($!operator);
-            if $resolved {
-                self.set-resolution($resolved);
-            }
-        }
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-RESOLVE($resolver)
+    }
+
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-RESOLVE($resolver) unless self.is-resolved;
         True
     }
 
-    # Set by the optimize pass when the resolved operator's lexical is bound
-    # once, so the callee lookup can be compiled as a static one the VM
-    # resolves a single time.
-    has int $!callstatic;
-
     method IMPL-SET-CALLSTATIC(int $on) {
-        nqp::bindattr_i(self, RakuAST::Postfix, '$!callstatic', $on)
+        nqp::bindattr_i(self,RakuAST::Postfix,'$!callstatic',$on)
     }
 
     method IMPL-CALL-OP() { $!callstatic ?? 'callstatic' !! 'call' }
 
     method IMPL-POSTFIX-QAST(
       RakuAST::IMPL::QASTContext $context,
-                              Mu $operand-qast
+                              Mu $qast
     ) {
-        my $op := QAST::Op.new(
-          :op($!callstatic ?? 'callstatic' !! 'call'),
-          :name(self.resolution.lexical-name), $operand-qast
+        my $op := QAST::Op.new(:op($!callstatic ?? 'callstatic' !! 'call'),
+          :name(self.resolution.lexical-name),
+          $qast
         );
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
         self.IMPL-SIMPLIFY-REF-ARGS($op)
     }
 
-    method IMPL-OPERATOR() {
-        self.resolution.compile-time-value
-    }
+    method IMPL-OPERATOR() { self.resolution.compile-time-value }
 
-    method can-be-used-with-hyper() { True }
-
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        QAST::Op.new:
-            :op('callstatic'), :name('&METAOP_HYPER_POSTFIX_ARGS'),
-            $operand-qast,
-            self.resolution.IMPL-LOOKUP-QAST($context)
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        QAST::Op.new(:op<callstatic>, :name<&METAOP_HYPER_POSTFIX_ARGS>,
+          $qast,
+          self.resolution.IMPL-LOOKUP-QAST($context)
+        )
     }
 
     method IMPL-PRIMES() { 3 }
@@ -4539,6 +4546,10 @@ class RakuAST::Postfix::Literal
 {
     has Mu $!value;
 
+    # Set by the optimize pass when the resolved routine's lexical is bound
+    # once, so code generation emits a static callee lookup.
+    has int $!callstatic;
+
     method new(Mu $value) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj, RakuAST::Postfix::Literal, '$!value', $value);
@@ -4547,24 +4558,26 @@ class RakuAST::Postfix::Literal
         $obj
     }
 
-    # Set by the optimize pass when the resolved routine's lexical is bound
-    # once, so code generation emits a static callee lookup.
-    has int $!callstatic;
-
     method IMPL-SET-CALLSTATIC(int $on) {
-        nqp::bindattr_i(self, RakuAST::Postfix::Literal, '$!callstatic', $on)
+        nqp::bindattr_i(self,RakuAST::Postfix::Literal,'$!callstatic',$on)
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name := self.resolution.lexical-name;
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
         $context.ensure-sc($!value);
-        QAST::Op.new:
-            :op($!callstatic ?? 'callstatic' !! 'call'), :$name,
-            $operand-qast,
-            QAST::WVal.new( :value($!value) )
+        QAST::Op.new(:op($!callstatic ?? 'callstatic' !! 'call'),
+          :name(self.resolution.lexical-name),
+          $qast,
+          QAST::WVal.new(:value($!value))
+        )
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) { ... }
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) { ... }
 
     method can-be-used-with-hyper() { False }
 
@@ -4576,15 +4589,14 @@ class RakuAST::Postfix::Power
   is RakuAST::Postfix::Literal
 {
 
-    method properties() {
-        OperatorProperties.postfix('ⁿ')
-    }
+    method properties() { OperatorProperties.postfix('ⁿ') }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $resolved := $resolver.resolve-postfix('ⁿ');
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
         Nil
     }
 
@@ -4593,13 +4605,17 @@ class RakuAST::Postfix::Power
     # postfix routine that hypers element-wise (`(1,2,3)>>²` is `(1,4,9)`).
     method can-be-used-with-hyper() { True }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        $context.ensure-sc(self.power);
-        QAST::Op.new:
-            :op('callstatic'), :name('&METAOP_HYPER_POSTFIX_ARGS'),
-            $operand-qast,
-            QAST::WVal.new( :value(self.power) ),
-            self.resolution.IMPL-LOOKUP-QAST($context)
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $value := self.power;
+        $context.ensure-sc($value);
+        QAST::Op.new(:op<callstatic>, :name<&METAOP_HYPER_POSTFIX_ARGS>,
+          $qast,
+          QAST::WVal.new(:$value),
+          self.resolution.IMPL-LOOKUP-QAST($context)
+        )
     }
 
     method power() { nqp::getattr(self,RakuAST::Postfix::Literal,'$!value') }
@@ -4614,13 +4630,14 @@ class RakuAST::Postfix::Vulgar
         OperatorProperties.postfix('+')
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Note that we're trying to resolve it here as an infix +, because
         # that's what this actually does (and there is no &postfix:<+> sub)
         my $resolved := $resolver.resolve-infix('+');
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
         Nil
     }
 
@@ -4639,32 +4656,46 @@ class RakuAST::Postcircumfix::Index
   is RakuAST::Postcircumfix
 {
     method is-multislice(--> Bool) {
-        my $statements := self.index.code-statements;
-        nqp::elems($statements) > 1
-        || nqp::elems(self.IMPL-UNWRAP-LIST(self.index.find-nodes(RakuAST::Prefix::Multislice, :stopper(RakuAST::Code))))
+        nqp::elems(self.index.code-statements) > 1
+          || nqp::elems(self.IMPL-UNWRAP-LIST(
+               self.index.find-nodes(
+                 RakuAST::Prefix::Multislice,
+                 :stopper(RakuAST::Code)
+               )
+             ))
     }
 
     method IMPL-INDEX-QAST(RakuAST::IMPL::QASTContext $context) {
         if self.is-multislice && nqp::elems(self.index.code-statements) == 1 {
-            my $stmt := self.index.code-statements[0];
-            if nqp::istype($stmt, RakuAST::Statement::Expression)
-                && nqp::istype($stmt.expression, RakuAST::ApplyPrefix)
-                && nqp::istype($stmt.expression.prefix, RakuAST::Prefix::Multislice)
-            {
-                # cut out the || op
-                $stmt.expression.operand.IMPL-TO-QAST($context);
-            }
-            elsif nqp::istype($stmt, RakuAST::Statement::Expression)
-                && nqp::istype($stmt.expression, RakuAST::ApplyListInfix)
-                && nqp::istype($stmt.expression.infix, RakuAST::Infix)
-                && $stmt.expression.infix.operator eq ','
-                && nqp::istype((my $operand := self.IMPL-UNWRAP-LIST($stmt.expression.operands)[0]), RakuAST::ApplyPrefix)
-                && nqp::istype($operand.prefix, RakuAST::Prefix::Multislice)
-            {
-                # cut out the || op
-                my $qast := $stmt.IMPL-TO-QAST($context);
-                $qast[0] := $qast[0][0];
-                $qast
+            my $stmt := nqp::atpos(self.index.code-statements,0);
+            if nqp::istype($stmt,RakuAST::Statement::Expression) {
+                my $expression := $stmt.expression;
+                if nqp::istype($expression,RakuAST::ApplyPrefix)
+                  && nqp::istype(
+                       $expression.prefix,
+                       RakuAST::Prefix::Multislice
+                     ) {
+                    # cut out the || op
+                    $stmt.expression.operand.IMPL-TO-QAST($context)
+                }
+                elsif nqp::istype($expression,RakuAST::ApplyListInfix)
+                  && nqp::istype($expression.infix,RakuAST::Infix)
+                  && $expression.infix.operator eq ','
+                  && nqp::istype(
+                       (my $operand := nqp::atpos(
+                         self.IMPL-UNWRAP-LIST($expression.operands),0
+                       )),
+                       RakuAST::ApplyPrefix
+                     )
+                  && nqp::istype($operand.prefix,RakuAST::Prefix::Multislice) {
+                    # cut out the || op
+                    my $qast := $stmt.IMPL-TO-QAST($context);
+                    $qast[0] := $qast[0][0];
+                    $qast
+                }
+                else {
+                    $stmt.IMPL-TO-QAST($context)
+                }
             }
             else {
                 $stmt.IMPL-TO-QAST($context)
@@ -4692,32 +4723,12 @@ class RakuAST::Postcircumfix::ArrayIndex
     # bind statement targeting the declaration, found at any point of
     # the pass, makes the emission stand down entirely.
     has int $!native-spec;
-    has Mu $!native-decl;
-
-    method IMPL-SET-NATIVE-INDEX(int $spec, Mu $decl) {
-        nqp::bindattr_i(self, RakuAST::Postcircumfix::ArrayIndex, '$!native-spec', $spec);
-        nqp::bindattr(self, RakuAST::Postcircumfix::ArrayIndex, '$!native-decl', $decl);
-    }
+    has Mu  $!native-decl;
 
     # Set by the optimize pass when the setting's subscript would only
     # forward an int index to AT-POS or ASSIGN-POS, so the access calls
     # that method itself with the very arguments the subscript passes on.
     has int $!direct-pos;
-
-    method IMPL-SET-DIRECT-POS(int $on) {
-        nqp::bindattr_i(self, RakuAST::Postcircumfix::ArrayIndex, '$!direct-pos', $on);
-    }
-
-    # The index of the direct call. An operator result is taken as the
-    # object the subscript routine would have received, an Int or the
-    # Failure the operator returned, while a variable or literal stands.
-    method IMPL-DIRECT-INDEX-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $qast := self.IMPL-INDEX-QAST($context);
-        my $index := $!index.code-statements[0].expression;
-        return $qast if nqp::istype($index, RakuAST::Var)
-            || nqp::istype($index, RakuAST::IntLiteral);
-        QAST::Op.new( :op('decont'), $qast )
-    }
 
     method new(
         RakuAST::SemiList :$index!,
@@ -4725,30 +4736,21 @@ class RakuAST::Postcircumfix::ArrayIndex
                      List :$colonpairs
     ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Postcircumfix::ArrayIndex, '$!index', $index);
-        nqp::bindattr($obj, RakuAST::Postcircumfix::ArrayIndex, '$!assignee', $assignee // RakuAST::Expression);
+        nqp::bindattr($obj,RakuAST::Postcircumfix::ArrayIndex,'$!index',$index);
+        nqp::bindattr($obj,RakuAST::Postcircumfix::ArrayIndex,'$!assignee',
+          $assignee // RakuAST::Expression
+        );
         $obj.set-colonpairs($colonpairs);
         $obj
     }
 
     method set-assignee(RakuAST::Expression $assignee) {
-        nqp::bindattr(self, RakuAST::Postcircumfix::ArrayIndex, '$!assignee', $assignee);
+        nqp::bindattr(self,RakuAST::Postcircumfix::ArrayIndex,'$!assignee',
+          $assignee
+        );
     }
 
-    method can-be-bound-to() {
-        True
-    }
-
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $resolved := $resolver.resolve-lexical(
-            self.is-multislice
-                ?? '&postcircumfix:<[; ]>'
-                !! '&postcircumfix:<[ ]>');
-        if $resolved {
-            self.set-resolution($resolved);
-        }
-        Nil
-    }
+    method can-be-bound-to() { True }
 
     method default-operator-properties() {
         OperatorProperties.postcircumfix('[ ]')
@@ -4760,43 +4762,84 @@ class RakuAST::Postcircumfix::ArrayIndex
         self.visit-colonpairs($visitor);
     }
 
+    method IMPL-SET-NATIVE-INDEX(int $spec, Mu $decl) {
+        nqp::bindattr_i(self,RakuAST::Postcircumfix::ArrayIndex,
+          '$!native-spec',$spec
+        );
+        nqp::bindattr(self,RakuAST::Postcircumfix::ArrayIndex,
+          '$!native-decl',$decl
+        );
+    }
+
+    method IMPL-SET-DIRECT-POS(int $on) {
+        nqp::bindattr_i(self,RakuAST::Postcircumfix::ArrayIndex,
+          '$!direct-pos',$on
+        );
+    }
+
+    # The index of the direct call. An operator result is taken as the
+    # object the subscript routine would have received, an Int or the
+    # Failure the operator returned, while a variable or literal stands.
+    method IMPL-DIRECT-INDEX-QAST(RakuAST::IMPL::QASTContext $context) {
+        my $qast := self.IMPL-INDEX-QAST($context);
+        my $index := $!index.code-statements[0].expression;
+
+        nqp::istype($index,RakuAST::Var)
+          || nqp::istype($index,RakuAST::IntLiteral)
+          ?? $qast
+          !! QAST::Op.new(:op<decont>, $qast)
+    }
+
+    method IMPL-RESOLVE(RakuAST::Resolver $resolver) {
+        my $resolved := $resolver.resolve-lexical(self.is-multislice
+          ?? '&postcircumfix:<[; ]>'
+          !! '&postcircumfix:<[ ]>'
+        );
+        self.set-resolution($resolved) if $resolved;
+        Nil
+    }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-RESOLVE($resolver)
+    }
+
     method IMPL-PRIMES() { 3 }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # 2nd chance to resolve to avoid bootstrapping issue in the setting
-        unless self.is-resolved {
-            my $resolved := $resolver.resolve-lexical(
-                self.is-multislice
-                    ?? '&postcircumfix:<[; ]>'
-                    !! '&postcircumfix:<[ ]>');
-            if $resolved {
-                self.set-resolution($resolved);
-            }
-        }
+        self.IMPL-RESOLVE($resolver) unless self.is-resolved;
 
         my $statements := $!index.code-statements;
 
+        # Helper sub for -N usage as index
+        my sub old-negative-literal($node) {
+            my $literal := $node.operand.value;
+            self.add-sorry(
+              $resolver.build-exception('X::Obsolete',
+                :old("a negative -$literal subscript to index from the end"),
+                :replacement("a function such as *-$literal")
+              )
+            );
+        }
+
         if nqp::elems($statements) == 1
-            && nqp::istype($statements[0], RakuAST::Statement::Expression)
-        {
+          && nqp::istype($statements[0],RakuAST::Statement::Expression) {
             my $expression := $statements[0].expression;
 
             # ApplyPrefix  ⎡-⎤
             #   Prefix  ⎡-⎤
             #   IntLiteral  ⎡2⎤
-            if nqp::istype($expression, RakuAST::ApplyPrefix)
-                && nqp::istype($expression.prefix, RakuAST::Prefix)
-                && $expression.prefix.operator eq '-'
-                && nqp::istype($expression.operand, RakuAST::IntLiteral)
-            {
-                my $literal := -$expression.operand.value;
-
-                self.add-sorry:
-                  $resolver.build-exception:
-                      'X::Obsolete',
-                      old => "a negative " ~ $literal ~ " subscript to index from the end",
-                      replacement => "a function such as *" ~ $literal;
-            }
+            old-negative-literal($expression)
+              if nqp::istype($expression,RakuAST::ApplyPrefix)
+              && nqp::istype($expression.prefix,RakuAST::Prefix)
+              && $expression.prefix.operator eq '-'
+              && nqp::istype($expression.operand,RakuAST::IntLiteral);
 
             # ApplyInfix  ⎡..⎤
             #   Infix 【..】  ⎡..⎤
@@ -4805,37 +4848,30 @@ class RakuAST::Postcircumfix::ArrayIndex
             #     ApplyPrefix  ⎡-⎤
             #       Prefix  ⎡-⎤
             #       IntLiteral  ⎡2⎤
-            if nqp::istype($expression, RakuAST::ApplyInfix)
-                && nqp::istype($expression.infix, RakuAST::Infix)
-                && $expression.infix.operator eq '..'
-                && $expression.args.args.elems == 2
-                && nqp::istype((my $end := $expression.args.args.AT-POS(1)), RakuAST::ApplyPrefix)
-                && nqp::istype($end.prefix, RakuAST::Prefix)
-                && $end.prefix.operator eq '-'
-                && nqp::istype($end.operand, RakuAST::IntLiteral)
-            {
-                my $literal := -$end.operand.value;
-
-                self.add-sorry:
-                  $resolver.build-exception:
-                      'X::Obsolete',
-                      old => "a negative " ~ $literal ~ " subscript to index from the end",
-                      replacement => "a function such as *" ~ $literal;
+            if nqp::istype($expression,RakuAST::ApplyInfix)
+              && nqp::istype((my $infix := $expression.infix),RakuAST::Infix)
+              && $infix.operator eq '..'
+              && (my $args := $expression.args.args).elems == 2
+              && nqp::istype((my $end := $args.AT-POS(1)),RakuAST::ApplyPrefix)
+              && nqp::istype((my $prefix := $end.prefix),RakuAST::Prefix)
+              && $prefix.operator eq '-'
+              && nqp::istype($end.operand,RakuAST::IntLiteral) {
+                old-negative-literal($end);
             }
         }
-
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name;
-        if self.is-resolved || !$*COMPILING_CORE_SETTING {
-            $name := self.resolution.lexical-name;
-        }
-        else {
-            $name := self.is-multislice
-                ?? '&postcircumfix:<[; ]>'
-                !! '&postcircumfix:<[ ]>';
-        }
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my    $value := $!assignee;
+        my str $name := self.is-resolved || !$*COMPILING_CORE_SETTING
+          ?? self.resolution.lexical-name
+          !! self.is-multislice
+            ?? '&postcircumfix:<[; ]>'
+            !! '&postcircumfix:<[ ]>';
+
         if $!native-spec && !$!native-decl.IMPL-BIND-TARGETED {
             # The raw op serves every index the mark admitted: a fitting
             # literal at or above zero takes it outright, while a native
@@ -4845,83 +4881,127 @@ class RakuAST::Postcircumfix::ArrayIndex
             # compile in both branches.
             my $index := $!index.code-statements[0].expression;
             my int $literal := nqp::istype($index, RakuAST::IntLiteral);
+
             my $fast-index := $literal
-                ?? QAST::IVal.new( :value(nqp::unbox_i($index.compile-time-value)) )
-                !! $index.IMPL-TO-QAST($context);
+              ?? QAST::IVal.new(:value(nqp::unbox_i($index.compile-time-value)))
+              !! $index.IMPL-TO-QAST($context);
+
             my $fast;
-            if $!assignee {
-                my str $bind-op := $!native-spec == 1 ?? 'bindpos_i'
-                    !! $!native-spec == 2 ?? 'bindpos_n' !! 'bindpos_s';
-                my $value := $!assignee;
-                my $fast-value := nqp::istype($value, RakuAST::IntLiteral)
-                    ?? QAST::IVal.new( :value(nqp::unbox_i($value.compile-time-value)) )
-                    !! nqp::istype($value, RakuAST::NumLiteral)
-                        ?? QAST::NVal.new( :value(nqp::unbox_n($value.compile-time-value)) )
-                        !! nqp::istype($value, RakuAST::StrLiteral)
-                            ?? QAST::SVal.new( :value(nqp::unbox_s($value.compile-time-value)) )
-                            !! $value.IMPL-TO-QAST($context);
-                $fast := QAST::Op.new( :op($bind-op), $operand-qast, $fast-index, $fast-value );
+            if $value {
+                my constant BINDS := ['',
+                  'bindpos_i', 'bindpos_n', 'bindpos_s',
+                  'bindpos_i', 'bindpos_i', 'bindpos_i',
+                  'bindpos_u', 'bindpos_u', 'bindpos_u', 'bindpos_u'
+                ];
+                my $fast-value := nqp::istype($value,RakuAST::IntLiteral)
+                  ?? QAST::IVal.new(:value(
+                       nqp::unbox_i($value.compile-time-value
+                     )))
+                  !! nqp::istype($value,RakuAST::NumLiteral)
+                    ?? QAST::NVal.new(:value(
+                         nqp::unbox_n($value.compile-time-value
+                       )))
+                    !! nqp::istype($value, RakuAST::StrLiteral)
+                      ?? QAST::SVal.new(:value(
+                           nqp::unbox_s($value.compile-time-value
+                         )))
+                      !! $value.IMPL-TO-QAST($context);
+                $fast := QAST::Op.new(:op(nqp::atpos(BINDS,$!native-spec)),
+                  $qast,
+                  $fast-index,
+                  $fast-value
+                );
             }
             else {
-                my str $ref-op := $!native-spec == 1 ?? 'atposref_i'
-                    !! $!native-spec == 2 ?? 'atposref_n' !! 'atposref_s';
-                $fast := QAST::Op.new( :op($ref-op), $operand-qast, $fast-index );
+                my constant REFS := ['',
+                  'atposref_i', 'atposref_n', 'atposref_s',
+                  'atposref_i', 'atposref_i', 'atposref_i',
+                  'atposref_u', 'atposref_u', 'atposref_u', 'atposref_u'
+                ];
+                $fast := QAST::Op.new(:op(nqp::atpos(REFS,$!native-spec)),
+                  $qast,
+                  $fast-index
+                );
             }
-            return $fast if $literal;
-            my $slow := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand-qast );
-            $slow.push(self.IMPL-INDEX-QAST($context));
-            $slow.push($!assignee.IMPL-TO-QAST($context)) if $!assignee;
-            return QAST::Op.new(
-                :op('if'),
-                QAST::Op.new( :op('islt_i'),
-                    $index.IMPL-TO-QAST($context),
-                    QAST::IVal.new( :value(0) ) ),
-                $slow,
+
+            if $literal {
                 $fast
-            );
+            }
+            else {
+                my $slow := QAST::Op.new(:op(self.IMPL-CALL-OP), :$name,
+                  $qast
+                );
+                $slow.push(self.IMPL-INDEX-QAST($context));
+                $slow.push($value.IMPL-TO-QAST($context)) if $value;
+                QAST::Op.new(:op<if>,
+                  QAST::Op.new(:op<islt_i>,
+                    $index.IMPL-TO-QAST($context),
+                    QAST::IVal.new
+                  ),
+                  $slow,
+                  $fast
+                )
+            }
         }
 
-        if $!direct-pos {
+        elsif $!direct-pos {
             # An attribute may hold a raw VM array a metamodel role or a
             # bindattr put there, which the routine's binder mapped to a
             # List and the method call must map the same way.
-            my $self-qast := nqp::istype($operand-qast, QAST::Var)
-                && $operand-qast.scope eq 'attribute'
-                ?? QAST::Op.new( :op('hllize'), $operand-qast )
-                !! $operand-qast;
-            my $direct := QAST::Op.new( :op('callmethod'),
-                :name($!assignee ?? 'ASSIGN-POS' !! 'AT-POS'),
-                $self-qast, self.IMPL-DIRECT-INDEX-QAST($context) );
-            $direct.push($!assignee.IMPL-TO-QAST($context)) if $!assignee;
-            $direct.annotate('direct-pos', 1);
-            return QAST::Op.new( :op('hllize'), $direct );
-        }
+            my $self-qast := nqp::istype($qast,QAST::Var)
+              && $qast.scope eq 'attribute'
+              ?? QAST::Op.new(:op<hllize>, $qast)
+              !! $qast;
 
-        my $op := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand-qast );
-        $op.push(self.IMPL-INDEX-QAST($context)) unless $!index.is-empty;
-        $op.push($!assignee.IMPL-TO-QAST($context)) if $!assignee;
-        self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
-        $op
+            my $direct := QAST::Op.new(:op<callmethod>,
+              :name($value ?? 'ASSIGN-POS' !! 'AT-POS'),
+              $self-qast,
+              self.IMPL-DIRECT-INDEX-QAST($context)
+            );
+            $direct.push($value.IMPL-TO-QAST($context)) if $value;
+            $direct.annotate('direct-pos', 1);
+            QAST::Op.new(:op<hllize>, $direct)
+        }
+        else {
+            my $op := QAST::Op.new(:op(self.IMPL-CALL-OP), :$name,
+              $qast
+            );
+            $op.push(self.IMPL-INDEX-QAST($context))
+              unless $!index.is-empty;
+            $op.push($value.IMPL-TO-QAST($context))
+              if $value;
+            self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
+            $op
+        }
     }
 
-    method IMPL-BIND-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context,
-            RakuAST::Expression $operand, QAST::Node $source-qast) {
-        my $name := self.resolution.lexical-name;
-        my $op := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand.IMPL-TO-QAST($context) );
-        $op.push(self.IMPL-INDEX-QAST($context)) unless $!index.is-empty;
-        my $bind := $source-qast;
-        $bind.named('BIND');
-        $op.push($bind);
+    method IMPL-BIND-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+             RakuAST::Expression $operand,
+                      QAST::Node $qast
+    ) {
+        my $op := QAST::Op.new(:op(self.IMPL-CALL-OP),
+          :name(self.resolution.lexical-name),
+          $operand.IMPL-TO-QAST($context)
+        );
+        $op.push(self.IMPL-INDEX-QAST($context))
+          unless $!index.is-empty;
+        $qast.named('BIND');
+        $op.push($qast);
         $op
     }
 
     method can-be-used-with-hyper() { True }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $op := QAST::Op.new:
-            :op('callstatic'), :name('&METAOP_HYPER_POSTFIX_ARGS'),
-            $operand-qast;
-        $op.push($!index.IMPL-TO-QAST($context)) unless $!index.is-empty;
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $op := QAST::Op.new(:op<callstatic>, :name<&METAOP_HYPER_POSTFIX_ARGS>,
+          $qast
+        );
+        $op.push($!index.IMPL-TO-QAST($context))
+          unless $!index.is-empty;
         $op.push(self.resolution.IMPL-LOOKUP-QAST($context));
         $op
     }
@@ -4943,33 +5023,8 @@ class RakuAST::Postcircumfix::HashIndex
         $obj
     }
 
-    method can-be-bound-to() {
-        True
-    }
-
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $resolved := $resolver.resolve-lexical(self.IMPL-LEXICAL-NAME);
-        if $resolved {
-            self.set-resolution($resolved);
-        }
-        Nil
-    }
-
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless self.is-resolved {
-            my $resolved := $resolver.resolve-lexical(self.IMPL-LEXICAL-NAME);
-            if $resolved {
-                self.set-resolution($resolved);
-            }
-        }
-        True
-    }
-
-    method IMPL-LEXICAL-NAME() {
-        self.is-multislice
-            ?? '&postcircumfix:<{; }>'
-            !! '&postcircumfix:<{ }>';
-    }
+    method can-be-bound-to() { True }
+    method can-be-used-with-hyper() { True }
 
     method visit-children(Code $visitor) {
         $visitor($!index);
@@ -4980,35 +5035,77 @@ class RakuAST::Postcircumfix::HashIndex
         OperatorProperties.postcircumfix('{ }')
     }
 
+    method IMPL-RESOLVE(RakuAST::Resolver $resolver) {
+        my $resolved := $resolver.resolve-lexical(self.IMPL-LEXICAL-NAME);
+        self.set-resolution($resolved) if $resolved;
+        Nil
+    }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-RESOLVE($resolver)
+    }
+
+    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+        self.IMPL-RESOLVE($resolver) unless self.is-resolved;
+        True
+    }
+
+    method IMPL-LEXICAL-NAME() {
+        self.is-multislice
+          ?? '&postcircumfix:<{; }>'
+          !! '&postcircumfix:<{ }>';
+    }
+
     method IMPL-PRIMES() { 3 }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name := self.is-resolved ?? self.resolution.lexical-name !! self.IMPL-LEXICAL-NAME;
-        my $op := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand-qast );
-        $op.push(self.IMPL-INDEX-QAST($context)) unless $!index.is-empty;
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $op := QAST::Op.new(:op(self.IMPL-CALL-OP),
+          :name(self.is-resolved
+            ?? self.resolution.lexical-name
+            !! self.IMPL-LEXICAL-NAME
+          ),
+          $qast
+        );
+        $op.push(self.IMPL-INDEX-QAST($context))
+          unless $!index.is-empty;
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
         $op
     }
 
-    method IMPL-BIND-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context,
-            RakuAST::Expression $operand, QAST::Node $source-qast) {
-        my $name := self.resolution.lexical-name;
-        my $op := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand.IMPL-TO-QAST($context) );
-        $op.push(self.IMPL-INDEX-QAST($context)) unless $!index.is-empty;
+    method IMPL-BIND-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+             RakuAST::Expression $operand,
+                      QAST::Node $qast
+    ) {
+        my $op := QAST::Op.new(:op(self.IMPL-CALL-OP),
+          :name(self.resolution.lexical-name),
+          $operand.IMPL-TO-QAST($context)
+        );
+        $op.push(self.IMPL-INDEX-QAST($context))
+          unless $!index.is-empty;
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
-        my $bind := $source-qast;
-        $bind.named('BIND');
-        $op.push($bind);
+
+        $qast.named('BIND');
+        $op.push($qast);
         $op
     }
 
-    method can-be-used-with-hyper() { True }
-
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $op := QAST::Op.new:
-            :op('callstatic'), :name('&METAOP_HYPER_POSTFIX_ARGS'),
-            $operand-qast;
-        $op.push($!index.IMPL-TO-QAST($context)) unless $!index.is-empty;
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $op := QAST::Op.new(:op<callstatic>,
+          :name<&METAOP_HYPER_POSTFIX_ARGS>,
+          $qast
+        );
+        $op.push($!index.IMPL-TO-QAST($context))
+          unless $!index.is-empty;
         $op.push(self.resolution.IMPL-LOOKUP-QAST($context));
         $op
     }
@@ -5022,7 +5119,7 @@ class RakuAST::Postcircumfix::LiteralHashIndex
   does RakuAST::CheckTime
 {
     has RakuAST::QuotedString $.index;
-    has RakuAST::Expression $.assignee;
+    has RakuAST::Expression   $.assignee;
 
     method new(
       RakuAST::QuotedString :$index!,
@@ -5030,41 +5127,24 @@ class RakuAST::Postcircumfix::LiteralHashIndex
                        List :$colonpairs
     ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Postcircumfix::LiteralHashIndex, '$!index', $index);
-        nqp::bindattr($obj, RakuAST::Postcircumfix::LiteralHashIndex, '$!assignee', $assignee // RakuAST::Expression);
+        nqp::bindattr($obj,RakuAST::Postcircumfix::LiteralHashIndex,
+          '$!index', $index
+        );
+        nqp::bindattr($obj,RakuAST::Postcircumfix::LiteralHashIndex,
+          '$!assignee', $assignee // RakuAST::Expression
+        );
         $obj.set-colonpairs($colonpairs);
         $obj
     }
 
     method set-assignee(RakuAST::Expression $assignee) {
-        nqp::bindattr(self, RakuAST::Postcircumfix::LiteralHashIndex, '$!assignee', $assignee);
+        nqp::bindattr(self,RakuAST::Postcircumfix::LiteralHashIndex,
+          '$!assignee', $assignee
+        );
     }
 
-    method can-be-bound-to() {
-        True
-    }
-
-    method can-be-used-with-hyper() {
-        True
-    }
-
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $resolved := $resolver.resolve-lexical('&postcircumfix:<{ }>');
-        if $resolved {
-            self.set-resolution($resolved);
-        }
-        Nil
-    }
-
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless self.is-resolved {
-            my $resolved := $resolver.resolve-lexical('&postcircumfix:<{ }>');
-            if $resolved {
-                self.set-resolution($resolved);
-            }
-        }
-        True
-    }
+    method can-be-bound-to() { True }
+    method can-be-used-with-hyper() { True }
 
     method visit-children(Code $visitor) {
         $visitor($!index);
@@ -5076,35 +5156,74 @@ class RakuAST::Postcircumfix::LiteralHashIndex
         OperatorProperties.postcircumfix('< >')
     }
 
+    method IMPL-RESOLVE(RakuAST::Resolver $resolver) {
+        my $resolved := $resolver.resolve-lexical('&postcircumfix:<{ }>');
+        self.set-resolution($resolved) if $resolved;
+        Nil
+    }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-RESOLVE($resolver)
+    }
+
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-RESOLVE($resolver) unless self.is-resolved;
+        True
+    }
+
     method IMPL-PRIMES() { 3 }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name := self.resolution.lexical-name;
-        my $op := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand-qast );
-        $op.push($!index.IMPL-TO-QAST($context)) unless $!index.is-empty-words;
-        $op.push($!assignee.IMPL-TO-QAST($context)) if $!assignee;
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $op := QAST::Op.new(:op(self.IMPL-CALL-OP),
+          :name(self.resolution.lexical-name),
+          $qast
+        );
+        $op.push($!index.IMPL-TO-QAST($context))
+          unless $!index.is-empty-words;
+        $op.push($!assignee.IMPL-TO-QAST($context))
+          if $!assignee;
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
         $op
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $op := QAST::Op.new:
-            :op('callstatic'), :name('&METAOP_HYPER_POSTFIX_ARGS'),
-            $operand-qast;
-        $op.push($!index.IMPL-TO-QAST($context)) unless $!index.is-empty-words;
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $op := QAST::Op.new(:op<callstatic>,
+          :name<&METAOP_HYPER_POSTFIX_ARGS>,
+          $qast
+        );
+        $op.push($!index.IMPL-TO-QAST($context))
+          unless $!index.is-empty-words;
         $op.push(self.resolution.IMPL-LOOKUP-QAST($context));
         $op
     }
 
-    method IMPL-BIND-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context,
-            RakuAST::Expression $operand, QAST::Node $source-qast) {
-        my $name := self.resolution.lexical-name;
-        my $op := QAST::Op.new( :op(self.IMPL-CALL-OP), :$name, $operand.IMPL-TO-QAST($context) );
-        $op.push($!index.IMPL-TO-QAST($context)) unless $!index.is-empty-words;
+    method IMPL-BIND-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+             RakuAST::Expression $operand,
+                      QAST::Node $qast
+    ) {
+        my $op := QAST::Op.new(:op(self.IMPL-CALL-OP),
+          :name(self.resolution.lexical-name),
+          $operand.IMPL-TO-QAST($context)
+        );
+        $op.push($!index.IMPL-TO-QAST($context))
+          unless $!index.is-empty-words;
         self.IMPL-ADD-COLONPAIRS-TO-OP($context, $op);
-        my $bind := $source-qast;
-        $bind.named('BIND');
-        $op.push($bind);
+
+        $qast.named('BIND');
+        $op.push($qast);
         $op
     }
 }
@@ -5119,18 +5238,28 @@ class RakuAST::MetaPostfix::Hyper
 
     method new(RakuAST::Postfixish $postfix) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::MetaPostfix::Hyper, '$!postfix', $postfix);
+        nqp::bindattr($obj,RakuAST::MetaPostfix::Hyper,'$!postfix',$postfix);
         # NOTE: can not have colonpairs specified
-        nqp::bindattr($obj, RakuAST::Postfixish, '$!colonpairs', []);
+        nqp::bindattr($obj,RakuAST::Postfixish,'$!colonpairs',[]);
         $obj
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless $!postfix.can-be-used-with-hyper {
-            self.add-sorry:
-              $resolver.build-exception: 'X::AdHoc',
-                payload => 'Cannot hyper this postfix';
-        }
+    method visit-children(Code $visitor) {
+        $visitor($!postfix);
+        self.visit-colonpairs($visitor);
+    }
+
+    method default-operator-properties() { $!postfix.properties }
+
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.add-sorry(
+          $resolver.build-exception('X::AdHoc',
+            :payload("Cannot hyper this postfix")
+          )
+        ) unless $!postfix.can-be-used-with-hyper;
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -5139,25 +5268,21 @@ class RakuAST::MetaPostfix::Hyper
 
     method IMPL-PRIMES { $!postfix.IMPL-PRIMES }
 
-    method IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS { $!postfix.IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS }
+    method IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS {
+        $!postfix.IMPL-CUSTOM-SHOULD-PRIME-CONDITIONS
+    }
 
     method IMPL-HOP-INFIX() {
         self.get-implicit-lookups[0].resolution.compile-time-value()(
-            self.postfix.IMPL-HOP-POSTFIX
+          self.postfix.IMPL-HOP-POSTFIX
         )
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        $!postfix.IMPL-POSTFIX-HYPER-QAST($context, $operand-qast)
-    }
-
-    method visit-children(Code $visitor) {
-        $visitor($!postfix);
-        self.visit-colonpairs($visitor);
-    }
-
-    method default-operator-properties() {
-        $!postfix.properties
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        $!postfix.IMPL-POSTFIX-HYPER-QAST($context, $qast)
     }
 }
 
@@ -5169,24 +5294,29 @@ class RakuAST::ApplyPostfix
 {
     has RakuAST::Postfixish $.postfix;
     has RakuAST::Expression $.operand;
+
     # The operand's native primitive spec when the optimize pass has marked a
     # native ++/-- for lowering to a raw op; 0 when it has not.
     has int $!native-incdec;
 
-    method new(RakuAST::Postfixish :$postfix!, RakuAST::Expression :$operand!) {
+    method new(
+      RakuAST::Postfixish :$postfix!,
+      RakuAST::Expression :$operand!
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ApplyPostfix, '$!postfix', $postfix);
+        nqp::bindattr($obj,RakuAST::ApplyPostfix,'$!postfix',$postfix);
 
-        if nqp::istype($operand, RakuAST::Circumfix::Parentheses)
-            && $operand.semilist.IMPL-IS-SINGLE-EXPRESSION
-        {
+        if nqp::istype($operand,RakuAST::Circumfix::Parentheses)
+            && $operand.semilist.IMPL-IS-SINGLE-EXPRESSION {
             my $statement :=
               self.IMPL-UNWRAP-LIST($operand.semilist.code-statements)[0];
             $operand := $statement.expression
-                unless $statement.condition-modifier || $statement.loop-modifier;
+              unless $statement.condition-modifier
+                  || $statement.loop-modifier;
 
             # Double parentheses act as a priming border.
-            $obj.IMPL-MUST-NOT-PRIME if nqp::istype($operand, RakuAST::Circumfix::Parentheses);
+            $obj.IMPL-MUST-NOT-PRIME
+              if nqp::istype($operand,RakuAST::Circumfix::Parentheses);
         }
         nqp::bindattr($obj, RakuAST::ApplyPostfix, '$!operand', $operand);
         $obj
@@ -5196,16 +5326,13 @@ class RakuAST::ApplyPostfix
         $!postfix.add-colonpair($pair);
     }
 
-    method operands() { [$!operand] }
     method set-operands(@operands) {
         nqp::bindattr(self, RakuAST::ApplyPostfix, '$!operand', @operands[0]);
     }
 
+    method operands() { [$!operand] }
     method operator() { $!postfix }
-
-    method can-be-bound-to() {
-        $!postfix.can-be-bound-to
-    }
+    method can-be-bound-to() { $!postfix.can-be-bound-to }
 
     method build-bind-exception(RakuAST::Resolver $resolver) {
         $!postfix.build-bind-exception($resolver)
@@ -5215,11 +5342,17 @@ class RakuAST::ApplyPostfix
         nqp::istype($!operand,RakuAST::Var::Lexical) && $!operand.name eq '$_'
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-MAYBE-PRIME($resolver, $context);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         #  ApplyPostfix  ⎡(...)⎤
         #    Block  ⎡{*.{}}⎤
         #      Blockoid 𝄞 -e:1 ⎡{*.{}}⎤
@@ -5229,25 +5362,32 @@ class RakuAST::ApplyPostfix
         #    Call::Term  ⎡(...)⎤
         #      ArgList  ⎡...⎤
         self.IMPL-CHECK-FOR-DOUBLE-CLOSURE($!operand, $resolver, $context)
-          if nqp::istype($!postfix, RakuAST::Call::Term);
+          if nqp::istype($!postfix,RakuAST::Call::Term);
         self.IMPL-CHECK-SUNK($resolver);
     }
 
     method IMPL-SET-NATIVE-INCDEC(int $primspec) {
-        nqp::bindattr_i(self, RakuAST::ApplyPostfix, '$!native-incdec', $primspec)
+        nqp::bindattr_i(self,RakuAST::ApplyPostfix,'$!native-incdec',$primspec);
     }
 
     method IMPL-NATIVE-INCDEC-SET() { $!native-incdec }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        return self.IMPL-NATIVE-INCDEC-QAST($context) if $!native-incdec;
+        if $!native-incdec {
+            self.IMPL-NATIVE-INCDEC-QAST($context)
+        }
+        else {
+            my $qast := $!postfix.IMPL-POSTFIX-QAST(
+              $context, $!operand.IMPL-TO-QAST($context)
+            );
 
-        my $postfix-ast := $!postfix.IMPL-POSTFIX-QAST($context, $!operand.IMPL-TO-QAST($context));
-        # Method calls may be to a foreign language, and thus return
-        # values may need type mapping into Raku land.
-        nqp::istype($!postfix, RakuAST::Call::Methodish) && $!postfix.IMPL-HLLIZE-RESULT
-            ?? QAST::Op.new(:op<hllize>, $postfix-ast)
-            !! $postfix-ast
+            # Method calls may be to a foreign language, and thus return
+            # values may need type mapping into Raku land.
+            nqp::istype($!postfix,RakuAST::Call::Methodish)
+              && $!postfix.IMPL-HLLIZE-RESULT
+              ?? QAST::Op.new(:op<hllize>, $qast)
+              !! $qast
+        }
     }
 
     # A native int/num ++ or -- the optimize pass marked: emit the raw op on

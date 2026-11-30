@@ -3509,14 +3509,15 @@ class RakuAST::ApplyInfix
 
             my $type := self.left.return-type;
             if nqp::istype($infix, RakuAST::Assignment) {
-                if !nqp::istype(self.left, RakuAST::Literal) && !nqp::eqaddr($type, Mu)
-                    # Subset type checking can have side effects, so don't do that at compile time.
-                    && !nqp::istype($type.HOW, Metamodel::SubsetHOW)
-                    # An attribute read answers its declared type for the
-                    # optimize pass, while an assignment to one keeps its
-                    # run time check.
-                    && !nqp::istype(self.left, RakuAST::Var::Attribute)
-                {
+                if !nqp::istype(self.left, RakuAST::Literal)
+                  && !nqp::eqaddr($type,Mu)
+                  # Subset type checking can have side effects, so
+                  # don't do that at compile time.
+                  && !nqp::istype($type.HOW,Metamodel::SubsetHOW)
+                  # An attribute read answers its declared type for the
+                  # optimize pass, while an assignment to one keeps its
+                  # run time check.
+                  && !nqp::istype(self.left,RakuAST::Var::Attribute) {
                     my $right := self.right;
                     if nqp::istype($right,RakuAST::Literal) {
                         my int $primspec := nqp::objprimspec($type);
@@ -3535,7 +3536,7 @@ class RakuAST::ApplyInfix
                                ?? $left.name
                                !! ''
                             ),
-                            :$native
+                            :native($primspec)
                           )
                         ) if !nqp::istype($value,$type)
                           && nqp::istype(

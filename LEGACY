@@ -1,0 +1,8 @@
+This branch contains the legacy backend of the original
+pre-RakuAST implementation of the Raku Programming Language
+in Rakudo.
+
+It is intended to be kept around for any code spelunking
+and to serve as a base to release any security updates from
+should these be needed for whatever reason on the legacy
+backend.

@@ -3507,22 +3507,23 @@ class RakuAST::ApplyInfix
                 }
             }
 
-            my $type := $left.return-type;
-            if nqp::istype($infix,RakuAST::Assignment) {
-                if !nqp::istype(self.left,RakuAST::Literal)
-                  && !nqp::eqaddr($type, Mu)
+            my $type := self.left.return-type;
+            if nqp::istype($infix, RakuAST::Assignment) {
+                if !nqp::istype(self.left, RakuAST::Literal) && !nqp::eqaddr($type, Mu)
+                    # Subset type checking can have side effects, so don't do that at compile time.
+                    && !nqp::istype($type.HOW, Metamodel::SubsetHOW)
+                    # An attribute read answers its declared type for the
+                    # optimize pass, while an assignment to one keeps its
+                    # run time check.
+                    && !nqp::istype(self.left, RakuAST::Var::Attribute)
+                {
+                    my $right := self.right;
+                    if nqp::istype($right,RakuAST::Literal) {
+                        my int $primspec := nqp::objprimspec($type);
+                        if $primspec {
+                            $type := $type.HOW.mro($type)[1];
+                        }
 
-                  # Subset type checking can have side effects, so don't
-                  # do that at compile time.
-                  && !nqp::istype($type.HOW,Perl6::Metamodel::SubsetHOW)
-
-                  # An attribute read answers its declared type for the
-                  # optimize pass, while an assignment to one keeps its
-                  # run time check.
-                  && !nqp::istype($left,RakuAST::Var::Attribute) {
-                    if nqp::istype(self.right,RakuAST::Literal) {
-                        my int $native := nqp::objprimspec($type);
-                        $type := $type.HOW.mro($type)[1] if $native;
                         my $value := $right.compile-time-value;
 
                         self.add-sorry(

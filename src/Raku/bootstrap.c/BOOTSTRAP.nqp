@@ -3438,7 +3438,6 @@ BEGIN {
 #     has int $!flags;
 #     has Mu $!inline_info;
 #     has Mu $!package;
-#     has Mu $!op_props;  # to be DEPRECATED
 #--- proto specific ---
 #     has @!dispatchees;
 #     has Mu $!dispatch_info;
@@ -3462,10 +3461,6 @@ BEGIN {
 
     Routine.HOW.add_attribute(Routine, Attribute.new(
       :name<$!package>, :type(Mu), :package(Routine)
-    ));
-
-    Routine.HOW.add_attribute(Routine, Attribute.new(
-      :name<$!op_props>, :type(Mu), :package(Routine)  # to be DEPRECATED
     ));
 
     Routine.HOW.add_attribute(Routine, Attribute.new(
@@ -5184,11 +5179,16 @@ BEGIN {
 
 #- Operator --------------------------------------------------------------------
 # class Operator is Sub {
-    #     has Mu $!properties;
+#     has str                $!category;
+#     has OperatorProperties $!properties;
     Operator.HOW.add_parent(Operator, Sub);
 
     Operator.HOW.add_attribute(Operator, Attribute.new(
-      :name<$!properties>, :type(Mu), :package(Operator)
+      :name<$!category>, :type(str), :package(Operator)
+    ));
+
+    Operator.HOW.add_attribute(Operator, Attribute.new(
+      :name<$!properties>, :type(OperatorProperties), :package(Operator)
     ));
 
     Operator.HOW.compose_repr(Operator);

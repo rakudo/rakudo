@@ -11,6 +11,9 @@ my class Code { # declared in BOOTSTRAP
     }
 
     method is-implementation-detail(--> False) { }
+
+    method properties(Code:D:) { OperatorProperties }
+    method category(Code:D:    --> "") { }
     method precedence(Code:D:  --> "") { }
     method associative(Code:D: --> "") { }
     method thunky(Code:D:      --> "") { }

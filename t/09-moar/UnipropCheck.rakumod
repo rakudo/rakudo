@@ -16,8 +16,8 @@ my %expected-loses =
     # spec has specified that they should regardless be ID
     "LineBreak.txt" => {
         Line_Break => {
-            ID => 62579,
-            PR => 15
+            ID => 46178,
+            PR => 11
         }
     }
 ;

@@ -1696,6 +1696,7 @@ role RakuAST::ScopePhaser {
     has RakuAST::Block $!temp;
     has int $!next-enter-phaser-result;
     has int $!needs-result;
+    has int $!has-any-phaser;
 
     # The FIRST trigger container is minted once per phaser owner, so a
     # formation that runs again reuses it instead of leaving another
@@ -1720,6 +1721,7 @@ role RakuAST::ScopePhaser {
         nqp::push($list, $phaser);
         nqp::bindattr(self, RakuAST::ScopePhaser, '$!has-exit-handler', True)
           if $has-exit-handler;
+        nqp::bindattr_i(self,RakuAST::ScopePhaser,'$!has-any-phaser',1);
     }
 
     # The phasers this scope fires.
@@ -1833,17 +1835,12 @@ role RakuAST::ScopePhaser {
     }
 
     method has-any-phasers() {
-        return True
-          if $!ENTER || $!LEAVE || $!KEEP  || $!UNDO || $!FIRST || $!NEXT
-          || $!LAST  || $!PRE   || $!POST  || $!QUIT || $!TEMP  || $!CLOSE
-          || $!let   || $!temp;
-        if nqp::istype(self, RakuAST::Meta) {
-            nqp::isconcrete(nqp::getattr(self.meta-object, Block, '$!phasers'))
-              ?? True !! False
-        }
-        else {
-            False
-        }
+        $!has-any-phaser
+          || (nqp::istype(self,RakuAST::Meta)
+               && nqp::isconcrete(
+                    nqp::getattr(self.meta-object,Block,'$!phasers')
+                  )
+             )
     }
 
     method add-list-to-code-object(Str $attr, $code-object) {

@@ -3117,15 +3117,3 @@ class RakuAST::DottyInfix::CallAssign
           !! $call
     }
 }
-
-#-------------------------------------------------------------------------------
-# Everything that is termish (a term with prefixes or postfixes applied).
-
-class RakuAST::Termish
-  is RakuAST::Expression
-  does RakuAST::CaptureSource { }
-
-# Everything that is a kind of term does RakuAST::Term.
-class RakuAST::Term
-  is RakuAST::Termish
-  does RakuAST::Contextualizable { }

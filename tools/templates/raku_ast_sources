@@ -16,6 +16,7 @@ src/Raku/ast/doc-declarator.rakumod
 src/Raku/ast/statements.rakumod
 src/Raku/ast/operator-properties.rakumod
 src/Raku/ast/expressions.rakumod
+src/Raku/ast/infix.rakumod
 src/Raku/ast/prefix.rakumod
 src/Raku/ast/postfix.rakumod
 src/Raku/ast/postcircumfix.rakumod

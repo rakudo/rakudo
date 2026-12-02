@@ -16,6 +16,12 @@ src/Raku/ast/doc-declarator.rakumod
 src/Raku/ast/statements.rakumod
 src/Raku/ast/operator-properties.rakumod
 src/Raku/ast/expressions.rakumod
+src/Raku/ast/infix.rakumod
+src/Raku/ast/prefix.rakumod
+src/Raku/ast/postfix.rakumod
+src/Raku/ast/postcircumfix.rakumod
+src/Raku/ast/apply.rakumod
+src/Raku/ast/ternary.rakumod
 src/Raku/ast/pragma.rakumod
 src/Raku/ast/pair.rakumod
 src/Raku/ast/circumfix.rakumod
@@ -44,6 +50,7 @@ src/Raku/ast/var-lowering.rakumod
 src/Raku/ast/compunit.rakumod
 src/Raku/ast/statementprefixes.rakumod
 src/Raku/ast/statement-mods.rakumod
+src/Raku/ast/statement-for.rakumod
 src/Raku/ast/signature.rakumod
 src/Raku/ast/package.rakumod
 src/Raku/ast/literals.rakumod

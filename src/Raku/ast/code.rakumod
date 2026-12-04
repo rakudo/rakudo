@@ -17,26 +17,26 @@ class RakuAST::Blockoid
         $!statement-list.propagate-sink($is-sunk, :has-block-parent(True))
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method visit-children(Code $visitor) {
+        $visitor($!statement-list);
+    }
+
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         $!statement-list.to-begin-time($resolver, $context); # In case it's the default we created in the ctor.
         Nil
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, :$immediate) {
         my $stmts := $!statement-list.IMPL-TO-QAST($context);
-        if nqp::elems($stmts.list) == 0 {
-            $stmts.push(QAST::WVal.new( :value(Nil) ));
-        }
+        $stmts.push(QAST::WVal.new( :value(Nil) ))
+          if nqp::elems($stmts.list) == 0;
         $stmts
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!statement-list);
-    }
-
-    method IMPL-CAN-INTERPRET() {
-        $!statement-list.IMPL-CAN-INTERPRET
-    }
+    method IMPL-CAN-INTERPRET() { $!statement-list.IMPL-CAN-INTERPRET }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         $!statement-list.IMPL-INTERPRET($ctx)
@@ -62,7 +62,10 @@ class RakuAST::OnlyStar
         nqp::findmethod(RakuAST::Expression, 'IMPL-TO-QAST')(self, $context)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         True  # `{*}` dispatches to candidates, so it is never useless when sunk
     }
 
@@ -76,12 +79,14 @@ class RakuAST::OnlyStar
         # way Routine.IS-SETTING-ONLY-D does for the smartmatch
         # dispatcher's junction handling.
         self.IMPL-SET-NODE(
-            QAST::Stmts.new(
-                QAST::Op.new(
-                    :op('dispatch'),
-                    QAST::SVal.new( :value('boot-resume') ),
-                    QAST::IVal.new( :value(nqp::const::DISP_ONLYSTAR) ))),
-            :key);
+          QAST::Stmts.new(
+            QAST::Op.new(:op<dispatch>,
+              QAST::SVal.new(:value<boot-resume>),
+              QAST::IVal.new(:value(nqp::const::DISP_ONLYSTAR))
+            )
+          ),
+          :key
+        );
     }
 
     method IMPL-REGEX-TOP-LEVEL-QAST(
@@ -92,10 +97,10 @@ class RakuAST::OnlyStar
                               Mu :$body-qast,
                              str :$name
     ) {
-        QAST::Op.new(
-            :op('callmethod'), :name('!protoregex'),
-            QAST::Var.new( :name('self'), :scope('local') ),
-            QAST::SVal.new( :value($name) ))
+        QAST::Op.new(:op<callmethod>, :name<!protoregex>,
+          QAST::Var.new(:name('self'), :scope<local>),
+          QAST::SVal.new(:value($name))
+        )
     }
 }
 
@@ -104,25 +109,28 @@ role RakuAST::Code
   does RakuAST::ParseTime
 {
     has Bool $.custom-args;
-    has Mu $!qast-block;
-    has int $!fired-by-its-scope;
-    has str $!cuid;
+    has Mu   $!qast-block;
+    has int  $!fired-by-its-scope;
+    has str  $!cuid;
 
     # A BEGIN-time use forces compilation ahead of the unit's optimize
     # walk, and the QAST block that compilation forms is cached. These
     # record that the cache was formed early, and with what arguments,
     # so the block can be re-formed once the marks are known.
     has int $!begin-time-cached;
+
     # Set when a dynamic compilation forms this block, so the sites that
     # hand out a closure of it or declare it bind its do to the running
     # compilation.
     has int $!dynamically-compiled;
     has str $!begin-cache-blocktype;
     has Mu $!begin-cache-expression;
+
     # Set when the early block holds a stand-in, such as a heredoc that awaited
     # its body, so the block is formed again for the unit even when it is not
     # optimized.
     has int $!begin-cache-form-again;
+
     # The dynamic compilation that last formed the block, so one compilation
     # forms a stand-in again at most once.
     has Mu $!begin-cache-formed-in;
@@ -137,15 +145,22 @@ role RakuAST::Code
     # reference does not add a duplicate declaration.
     has int $!has-block-variable;
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        Nil
-    }
-
     method set-immediate-block-user-body() {
         nqp::bindattr_i(self, RakuAST::Code, '$!immediate-block-user-body', 1);
     }
     method is-immediate-block-user-body(--> Bool) {
         $!immediate-block-user-body
+    }
+
+    method set-custom-args() {
+        nqp::bindattr(self, RakuAST::Code, '$!custom-args', True);
+    }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        Nil
     }
 
     # Ensure this block declares the implicit `&?BLOCK` lexical, bound to its
@@ -156,16 +171,16 @@ role RakuAST::Code
         unless $!has-block-variable {
             nqp::bindattr_i(self, RakuAST::Code, '$!has-block-variable', 1);
             self.add-generated-lexical-declaration(
-                RakuAST::VarDeclaration::Implicit::CurrentBlock.new);
+              RakuAST::VarDeclaration::Implicit::CurrentBlock.new
+            );
         }
     }
 
-    method IMPL-EXTRA-BEGIN-TIME-DECLS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-EXTRA-BEGIN-TIME-DECLS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         []
-    }
-
-    method set-custom-args() {
-        nqp::bindattr(self, RakuAST::Code, '$!custom-args', True);
     }
 
     # The node whose code object and QAST block stand for this one. A
@@ -177,7 +192,7 @@ role RakuAST::Code
     # Whether the scope the code belongs to declares the code, as one binding
     # its lexical or firing it as a phaser does, so the closure that scope
     # takes has it as its outer.
-    method IMPL-DECLARED-BY-ITS-SCOPE() { $!fired-by-its-scope ?? True !! False }
+    method IMPL-DECLARED-BY-ITS-SCOPE() { $!fired-by-its-scope }
 
     # Marks code that runs apart from where it sits, as the block of a will
     # trait does, which the scope declaring its target declares.
@@ -187,35 +202,54 @@ role RakuAST::Code
     }
 
     # Whether the code was stubbed at BEGIN time, as code in the tree is.
-    method IMPL-STUBBED() { $!cuid ?? True !! False }
+    method IMPL-STUBBED() { $!cuid }
 
-    method IMPL-CLOSURE-QAST(RakuAST::IMPL::QASTContext $context, Bool :$regex, Bool :$callers) {
+    method IMPL-CLOSURE-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                            Bool :$regex,
+                            Bool :$callers
+    ) {
         my $carrier := self.IMPL-CODE-CARRIER;
-        return $carrier.IMPL-CLOSURE-QAST($context, :$regex, :$callers)
-          unless nqp::eqaddr($carrier, self);
-        my $code-obj := self.meta-object;
-        $context.ensure-sc($code-obj);
-        self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
-        my $clone := QAST::Op.new(
-            :op('callmethod'), :name('clone'),
-            QAST::WVal.new( :value($code-obj) ).annotate_self('past_block', $!qast-block).annotate_self('code_object', $code-obj)
-        );
-        self.IMPL-TWEAK-REGEX-CLONE($context, $clone) if $regex;
-        my $closure := QAST::Op.new( :op($callers ?? 'p6capturelexwhere' !! 'p6capturelex'), $clone );
-        if $!dynamically-compiled && !$context.is-precompilation-mode {
-            my $stmts := QAST::Stmts.new(self.IMPL-DYNAMIC-DO-REBIND-QAST($context));
-            # A block clone copies its NEXT, LAST, QUIT and CLOSE
-            # phasers, so those bind here. The block's own declarations
-            # run after the clone has taken its copy.
-            if nqp::istype(self, RakuAST::ScopePhaser) {
-                my $phaser-binds := self.IMPL-PHASER-DO-REBINDS($context, :captured);
-                $stmts.push($phaser-binds) if nqp::elems($phaser-binds.list);
+        if nqp::eqaddr($carrier, self) {
+            my $code-obj := self.meta-object;
+            $context.ensure-sc($code-obj);
+            self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
+
+            my $clone := QAST::Op.new(:op<callmethod>, :name<clone>,
+              QAST::WVal.new(:value($code-obj)).annotate_self(
+                'past_block', $!qast-block
+              ).annotate_self('code_object', $code-obj)
+            );
+
+            self.IMPL-TWEAK-REGEX-CLONE($context, $clone) if $regex;
+
+            my $closure := QAST::Op.new(
+              :op($callers ?? 'p6capturelexwhere' !! 'p6capturelex'),
+              $clone
+            );
+            if $!dynamically-compiled && !$context.is-precompilation-mode {
+                my $stmts := QAST::Stmts.new(
+                  self.IMPL-DYNAMIC-DO-REBIND-QAST($context)
+                );
+
+                # A block clone copies its NEXT, LAST, QUIT and CLOSE
+                # phasers, so those bind here. The block's own declarations
+                # run after the clone has taken its copy.
+                if nqp::istype(self, RakuAST::ScopePhaser) {
+                    my $phaser-binds := self.IMPL-PHASER-DO-REBINDS(
+                      $context, :captured
+                    );
+                    $stmts.push($phaser-binds) if nqp::elems($phaser-binds.list);
+                }
+                $stmts.push($closure);
+                $stmts
             }
-            $stmts.push($closure);
-            $stmts
+            else {
+                $closure
+            }
         }
         else {
-            $closure
+            $carrier.IMPL-CLOSURE-QAST($context, :$regex, :$callers)
         }
     }
 
@@ -231,94 +265,110 @@ role RakuAST::Code
     # frames.
     method IMPL-DYNAMIC-DO-REBIND-QAST(RakuAST::IMPL::QASTContext $context) {
         my $code-obj := self.meta-object;
-        my $block := $!qast-block;
-        nqp::die('IMPL-DYNAMIC-DO-REBIND-QAST needs the QAST block formed first')
-            unless $block;
-        my $stmts := QAST::Stmts.new(
-            QAST::Op.new(
-                :op('bindattr'),
-                QAST::WVal.new( :value($code-obj) ),
-                QAST::WVal.new( :value(Code) ),
-                QAST::SVal.new( :value('$!do') ),
-                QAST::BVal.new( :value($block) )
-            )
-        );
-        my %clones := $context.sub-id-to-cloned-code-objects();
-        if nqp::existskey(%clones, $!cuid) {
-            for %clones{$!cuid} -> $clone {
-                $context.ensure-sc($clone);
-                my $tmp := $stmts.unique('dynamic_do');
-                $stmts.push(QAST::Stmt.new(
-                    QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new( :name($tmp), :scope('local'), :decl('var') ),
-                        QAST::Op.new( :op('clone'), QAST::BVal.new( :value($block) ) )
-                    ),
-                    # The fresh do takes its code object before the clone
-                    # binds it, so a call racing this rebind never runs a
-                    # do that answers for the original.
-                    QAST::Op.new(
-                        :op('setcodeobj'),
-                        QAST::Var.new( :name($tmp), :scope('local') ),
-                        QAST::WVal.new( :value($clone) )
-                    ),
-                    QAST::Op.new(
-                        :op('bindattr'),
-                        QAST::WVal.new( :value($clone) ),
-                        QAST::WVal.new( :value(Code) ),
-                        QAST::SVal.new( :value('$!do') ),
-                        QAST::Var.new( :name($tmp), :scope('local') )
-                    )
-                ));
+        if (my $block := $!qast-block) {
+            my $stmts := QAST::Stmts.new(
+              QAST::Op.new(:op<bindattr>,
+                QAST::WVal.new(:value($code-obj)),
+                QAST::WVal.new(:value(Code)),
+                QAST::SVal.new(:value('$!do')),
+                QAST::BVal.new(:value($block))
+              )
+            );
+
+            if (my $clones :=
+              nqp::atkey($context.sub-id-to-cloned-code-objects,$!cuid)
+            ) {
+                for $clones -> $clone {
+                    $context.ensure-sc($clone);
+                    my str $name := $stmts.unique('dynamic_do');
+                    $stmts.push(QAST::Stmt.new(
+                      QAST::Op.new(:op<bind>,
+                        QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                        QAST::Op.new(:op<clone>, QAST::BVal.new(:value($block)))
+                      ),
+                      # The fresh do takes its code object before the clone
+                      # binds it, so a call racing this rebind never runs a
+                      # do that answers for the original.
+                      QAST::Op.new(:op<setcodeobj>,
+                        QAST::Var.new(:$name, :scope<local>),
+                        QAST::WVal.new(:value($clone))
+                      ),
+                      QAST::Op.new(:op<bindattr>,
+                        QAST::WVal.new(:value($clone)),
+                        QAST::WVal.new(:value(Code)),
+                        QAST::SVal.new(:value('$!do')),
+                        QAST::Var.new(:$name, :scope<local>)
+                      )
+                    ));
+                }
             }
+            $stmts
         }
-        $stmts
+        else {
+            nqp::die('IMPL-DYNAMIC-DO-REBIND-QAST needs QAST block formed')
+        }
     }
 
-    method IMPL-QAST-BLOCK(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-QAST-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         my $carrier := self.IMPL-CODE-CARRIER;
-        return $carrier.IMPL-QAST-BLOCK($context, :$blocktype, :$expression)
-          unless nqp::eqaddr($carrier, self);
-        unless ($!qast-block) {
-            self.IMPL-FINISH-CODE-OBJECT($context, :$blocktype, :$expression);
+
+        if nqp::eqaddr($carrier, self) {
+            self.IMPL-FINISH-CODE-OBJECT($context, :$blocktype, :$expression)
+              unless $!qast-block;
+            self.IMPL-MAYBE-REBUILD-BEGIN-TIME-CACHED-BLOCK($context);
+            $!qast-block
         }
-        self.IMPL-MAYBE-REBUILD-BEGIN-TIME-CACHED-BLOCK($context);
-        $!qast-block
+        else {
+            $carrier.IMPL-QAST-BLOCK($context, :$blocktype, :$expression)
+        }
     }
 
     # Whether the unit's optimize phase will run, read from the compile
     # options the way the compiler's optimize stage reads them, so code
     # compiled ahead of the unit is optimized only when the unit is.
     method IMPL-UNIT-OPTIMIZES() {
-        my $compiling := nqp::getlexdyn('%*COMPILING');
-        return 1 if nqp::isnull($compiling);
-        my $options := nqp::atkey($compiling, '%?OPTIONS');
-        return 1 unless nqp::ishash($options);
-        my $optimize := nqp::atkey($options, 'optimize');
-        nqp::defined($optimize) && ($optimize eq 'off' || $optimize eq '0') ?? 0 !! 1
+        (my $compiling := nqp::getlexdyn('%*COMPILING'))
+          && nqp::ishash(my $options := nqp::atkey($compiling,'%?OPTIONS'))
+          && (my $optimize := nqp::atkey($options,'optimize'))
+          ?? nqp::not_i($optimize eq 'off' && $optimize eq '0')
+          !! 1
     }
 
     # Form the block of a code object the unit's optimize phase has not
     # reached, with the optimize walk and the lowering run over it first,
     # since the unit's emission reuses the cached block as it is.
-    method IMPL-QAST-BLOCK-AHEAD-OF-UNIT(RakuAST::Resolver $resolver,
-            RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         unless $!qast-block || !self.IMPL-UNIT-OPTIMIZES {
+
             # A thunk holds no children, so the walk over one starts
             # from the expression it wraps.
-            my $walked := nqp::isconcrete($expression) ?? $expression !! self;
-            self.IMPL-OPTIMIZE-AHEAD-OF-UNIT($resolver, $context, :node($walked));
-            RakuAST::IMPL::VarLowering.analyze-routine($walked, $resolver);
+            my $node := nqp::isconcrete($expression) ?? $expression !! self;
+            self.IMPL-OPTIMIZE-AHEAD-OF-UNIT($resolver, $context, :$node);
+            RakuAST::IMPL::VarLowering.analyze-routine($node, $resolver);
+
+            # XXX running this for the side-effects???
             self.IMPL-QAST-BLOCK($context, :$blocktype, :$expression);
+
             # The unit's walk settles the marks again with every
             # declaration of the scope in view, and its emission re-forms
             # a cached block that takes the re-formation.
             if self.IMPL-REBUILD-ELIGIBLE && !$!begin-time-cached {
-                nqp::bindattr_i(self, RakuAST::Code, '$!begin-time-cached', 1);
-                nqp::bindattr_s(self, RakuAST::Code, '$!begin-cache-blocktype', $blocktype);
-                nqp::bindattr(self, RakuAST::Code, '$!begin-cache-expression', $expression);
+                nqp::bindattr_i(self,RakuAST::Code,'$!begin-time-cached',1);
+                nqp::bindattr_s(self,RakuAST::Code,'$!begin-cache-blocktype',
+                  $blocktype
+                );
+                nqp::bindattr(self,RakuAST::Code,'$!begin-cache-expression',
+                  $expression
+                );
             }
         }
         self.IMPL-QAST-BLOCK($context, :$blocktype, :$expression)
@@ -337,48 +387,68 @@ role RakuAST::Code
     # The unit re-forms the block between its optimize walk and its emission.
     # A dynamic compilation re-forms a stand-in in code it does not compile
     # on its own, and leaves the cache marked for the unit.
-    method IMPL-MAYBE-REBUILD-BEGIN-TIME-CACHED-BLOCK(RakuAST::IMPL::QASTContext $context) {
-        return Nil unless $!begin-time-cached && self.IMPL-REBUILD-ELIGIBLE;
-        if !nqp::ifnull(nqp::getlexdyn('$*IMPL-COMPILE-DYNAMICALLY'), 0) {
-            self.IMPL-REBUILD-BEGIN-TIME-CACHED-BLOCK($context)
-              if $context.optimize-performed || $!begin-cache-form-again;
-        }
-        elsif $!begin-cache-form-again
-          && !nqp::eqaddr(nqp::getlexdyn('$*IMPL-DYNAMIC-ROOT'), self) {
-            my $compilation := nqp::getlexdyn('$*IMPL-DYNAMIC-COMPILATION');
-            my int $again := 1;
-            unless nqp::eqaddr($!begin-cache-formed-in, $compilation) {
-                nqp::bindattr(self, RakuAST::Code, '$!begin-cache-formed-in', $compilation);
-                {
-                    my $*IMPL-FORM-AGAIN := 0;
-                    self.IMPL-REBUILD-BEGIN-TIME-CACHED-BLOCK($context);
-                    $again := $*IMPL-FORM-AGAIN;
-                }
-                nqp::bindattr_i(self, RakuAST::Code, '$!begin-time-cached', 1);
-                nqp::bindattr_i(self, RakuAST::Code, '$!begin-cache-form-again', $again);
+    method IMPL-MAYBE-REBUILD-BEGIN-TIME-CACHED-BLOCK(
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        if $!begin-time-cached && self.IMPL-REBUILD-ELIGIBLE {
+            if !nqp::getlexdyn('$*IMPL-COMPILE-DYNAMICALLY') {
+                self.IMPL-REBUILD-BEGIN-TIME-CACHED-BLOCK($context)
+                  if $context.optimize-performed
+                  || $!begin-cache-form-again;
             }
-            $*IMPL-FORM-AGAIN := 1
-              if $again && !nqp::isnull(nqp::getlexdyn('$*IMPL-FORM-AGAIN'));
+            elsif $!begin-cache-form-again
+              && !nqp::eqaddr(nqp::getlexdyn('$*IMPL-DYNAMIC-ROOT'), self) {
+                my $compilation := nqp::getlexdyn('$*IMPL-DYNAMIC-COMPILATION');
+                my int $again := 1;
+                unless nqp::eqaddr($!begin-cache-formed-in, $compilation) {
+                    nqp::bindattr(self,RakuAST::Code,'$!begin-cache-formed-in',
+                      $compilation
+                    );
+                    {
+                        my $*IMPL-FORM-AGAIN := 0;
+                        self.IMPL-REBUILD-BEGIN-TIME-CACHED-BLOCK($context);
+                        $again := $*IMPL-FORM-AGAIN;
+                    }
+                    nqp::bindattr_i(self,RakuAST::Code,'$!begin-time-cached',1);
+                    nqp::bindattr_i(self, RakuAST::Code,
+                      '$!begin-cache-form-again',$again
+                    );
+                }
+                $*IMPL-FORM-AGAIN := 1
+                  if $again && nqp::getlexdyn('$*IMPL-FORM-AGAIN');
+            }
         }
         Nil
     }
 
-    method IMPL-FINISH-CODE-OBJECT(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-FINISH-CODE-OBJECT(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         my $*IMPL-FORM-AGAIN := 0;
-        my $block := self.IMPL-QAST-FORM-BLOCK($context, :$blocktype, :$expression);
+        my $block := self.IMPL-QAST-FORM-BLOCK(
+          $context, :$blocktype, :$expression
+        );
         self.IMPL-LINK-META-OBJECT($context, $block);
-        nqp::bindattr(self, RakuAST::Code, '$!qast-block', $block);
-        if nqp::ifnull(nqp::getlexdyn('$*IMPL-COMPILE-DYNAMICALLY'), 0) {
-            nqp::bindattr_i(self, RakuAST::Code, '$!begin-time-cached', 1);
-            nqp::bindattr_i(self, RakuAST::Code, '$!dynamically-compiled', 1);
-            nqp::bindattr_i(self, RakuAST::Code, '$!begin-cache-form-again', 1)
+        nqp::bindattr(self,RakuAST::Code,'$!qast-block',$block);
+        if nqp::getlexdyn('$*IMPL-COMPILE-DYNAMICALLY') {
+            nqp::bindattr_i(self,RakuAST::Code,'$!begin-time-cached',     1);
+            nqp::bindattr_i(self,RakuAST::Code,'$!dynamically-compiled',  1);
+
+            nqp::bindattr_i(self,RakuAST::Code,'$!begin-cache-form-again',1)
               if $*IMPL-FORM-AGAIN;
+
             nqp::bindattr(self, RakuAST::Code, '$!begin-cache-formed-in',
-              nqp::getlexdyn('$*IMPL-DYNAMIC-COMPILATION'));
+              nqp::getlexdyn('$*IMPL-DYNAMIC-COMPILATION')
+            );
             if self.IMPL-REBUILD-ELIGIBLE {
-                nqp::bindattr_s(self, RakuAST::Code, '$!begin-cache-blocktype', $blocktype);
-                nqp::bindattr(self, RakuAST::Code, '$!begin-cache-expression', $expression);
+                nqp::bindattr_s(self,RakuAST::Code,'$!begin-cache-blocktype',
+                  $blocktype
+                );
+                nqp::bindattr(self,RakuAST::Code,'$!begin-cache-expression',
+                  $expression
+                );
             }
         }
     }

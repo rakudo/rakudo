@@ -703,106 +703,159 @@ role RakuAST::Code
         $context.mark-code-object-finalized($code-obj);
     }
 
-    method IMPL-FIXUP-DYNAMICALLY-COMPILED-BLOCK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context, Mu $block) {
+    method IMPL-FIXUP-DYNAMICALLY-COMPILED-BLOCK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $block
+    ) {
         # Parse-time resolver if still cached; else call-site resolver.
-        my $parse-time-resolver := $context.parse-time-resolver($!cuid) || $resolver;
-        my $visit-block;
+        my $parse-time-resolver :=
+          $context.parse-time-resolver($!cuid) || $resolver;
         my $visit-children;
 
         my @blocks;
         my $current-block;
-        $visit-block := sub ($block) {
-            nqp::push(@blocks, $current-block := nqp::hash);
+        my $visit-block := sub ($block) {
+            nqp::push(@blocks,$current-block := nqp::hash);
             $visit-children($block);
             nqp::pop(@blocks);
-            $current-block := nqp::elems(@blocks) ?? @blocks[nqp::elems(@blocks) - 1] !! NQPMu;
+            $current-block := nqp::elems(@blocks)
+              ?? nqp::atpos(@blocks,nqp::elems(@blocks) - 1)
+              !! NQPMu;
         }
 
+        # Return 1 if declared in compunit, 0 if not.  Uses local cache
         my %seen;
-        my $declared-in-cu := sub ($name) {
-            for @blocks {
-                if nqp::existskey($_, $name) {
-                    %seen{$name} := 1;
-                    return 1;
-                }
-            }
-            return 0;
+        my sub declared-in-cu(str $name) {
+            my int $i := -1;
+            my int $n := nqp::elems(@blocks);
+            nqp::until(
+              nqp::iseq_i(++$i,$n)
+                || nqp::existskey(nqp::atpos(@blocks,$i),$name),
+              nqp::null
+            );
+            nqp::islt_i($i,$n)                # was found?
+              && nqp::bindkey(%seen,$name,1)  # set in cache, return flag
         }
 
+        # Logic for visiting a given variable
         my $visit-var := sub ($var) {
+            my constant SCOPES := nqp::hash(
+              'attribute',    0,
+              'attributeref', 0,
+              'positional',   0,
+              'associative',  0
+            );
+            my constant SPECIALS := nqp::hash(
+              '$_', 0, '$/', 0, '$!', 0, '$¢', 0
+            );
+
             my str $scope := $var.scope;
+            $visit-children($var) if nqp::existskey(SCOPES,$scope);
+
             my str $decl := $var.decl;
             my str $name := $var.name;
-            if $scope eq 'attribute' || $scope eq 'attributeref' || $scope eq 'positional' || $scope eq 'associative' {
-                $visit-children($var);
+
+            # Helper sub to add name with given value as a static var
+            my sub add-name-as-static($value) {
+                $context.ensure-sc($value);
+                nqp::bindkey(%seen,$name,1);
+                nqp::atpos($block,0).push(
+                  QAST::Var.new(:$name, :scope<lexical>, :decl<static>, :$value)
+                );
             }
+
+            my sub declare-name-as-lexical-var() {
+                nqp::bindkey(%seen,$name,1);
+                nqp::atpos($block,0).push(
+                  QAST::Var.new(:$name, :scope<lexical>, :decl<var>)
+                );
+            }
+
             if $decl {
                 $current-block{$name} := $var;
                 if $decl eq 'param' {
                     $visit-children($var);
                     my $default := $var.default;
-                    if $default {
-                        $visit-children(QAST::Stmts.new($default));
-                    }
+                    $visit-children(QAST::Stmts.new($default)) if $default;
                 }
             }
             else {
                 if ($scope eq 'lexical' || $scope eq 'lexicalref')
-                  && ! $declared-in-cu($name) && !%seen{$name} {
+                  && nqp::not_i(declared-in-cu($name))
+                  && nqp::not_i(nqp::existskey(%seen,$name)) {
                     my $value := $var.ann('compile-time-value');
-                    if !($value =:= NQPMu) {
-                        %seen{$name} := 1;
-                        $block[0].push(
-                            QAST::Var.new(:scope<lexical>, :decl<static>, :$name, :$value)
+                    if nqp::not_i(nqp::eqaddr($value,NQPMu)) {
+                        nqp::bindkey(%seen,$name,1);
+                        nqp::atpos($block,0).push(
+                          QAST::Var.new(:$name, :scope<lexical>, :decl<static>,
+                            :$value
+                          )
                         );
                     }
+
                     # The specials $_, $/, $! and $¢ live in a frame of the
                     # calling code, but the declaration they resolve to
                     # produces a fresh container as its compile-time value.
                     # Skipping them keeps their references late-bound, so
                     # the runtime lookup reaches the caller's container.
-                    elsif $name ne '$_' && $name ne '$/' && $name ne '$!' && $name ne '$¢' {
+                    elsif nqp::not_i(nqp::existskey(SPECIALS,$name)) {
                         my $lexical := $parse-time-resolver.resolve-lexical($name);
-                        my $of := $lexical && nqp::istype($lexical, RakuAST::VarDeclaration::Simple)
-                            ?? $lexical.IMPL-OF-TYPE
-                            !! Mu;
+                        my $of := $lexical
+                          && nqp::istype(
+                               $lexical,
+                               RakuAST::VarDeclaration::Simple
+                             )
+                          ?? $lexical.IMPL-OF-TYPE
+                          !! Mu;
+                        my int $primspec := nqp::objprimspec($of);
+
                         # A native scalar has no container to share, and a
                         # native slot cannot hold a static value for runtime
                         # frames to copy. Declare a fresh slot of the same
                         # native type. A write to it stays local to this
                         # compiled code.
-                        if $lexical && (my int $prim-spec := nqp::objprimspec($of)) && $lexical.sigil eq '$' {
+                        if $lexical && $primspec && $lexical.sigil eq '$' {
                             $context.ensure-sc($of);
-                            %seen{$name} := 1;
+                            nqp::bindkey(%seen,$name,1);
                             my $slot := QAST::Var.new(
-                                :scope<lexical>, :decl<var>, :$name, :returns($of)
+                              :$name, :scope<lexical>, :decl<var>, :returns($of)
                             );
                             # An int or num slot starts out as 0, but a str
                             # slot starts out as a VM-level null string, so
                             # bind its empty-string default explicitly.
-                            $block[0].push($prim-spec == 3
-                                ?? QAST::Op.new(:op('bind'), $slot, QAST::SVal.new(:value('')))
-                                !! $slot
+                            nqp::atpos($block,0).push($primspec == 3
+                              ?? QAST::Op.new(:op<bind>, $slot, QAST::SVal.new)
+                              !! $slot
                             );
                         }
+
                         # Any other by-reference use stays late-bound for
                         # the runtime lookup to satisfy.
                         elsif $scope eq 'lexicalref' {
                         }
+
                         elsif $lexical
-                          && !nqp::istype($lexical, RakuAST::Declaration::External)
-                          && !nqp::istype($lexical, RakuAST::CompileTimeValue)
-                          && !nqp::eqat($name, '!__REGEX_CAPTURE_', 0)
+                          && nqp::not_i(nqp::istype(
+                               $lexical,RakuAST::Declaration::External
+                             ))
+                          && nqp::not_i(nqp::istype(
+                               $lexical,RakuAST::CompileTimeValue
+                             ))
+                          && nqp::not_i(nqp::eqat($name,'!__REGEX_CAPTURE_',0))
+
                           # A dynamic variable (a `*` twigil) resolves by a
                           # runtime stack-walk, not from a lexical container, so
                           # leave it to the handling below.
-                          && nqp::substr($name, 1, 1) ne '*' {
+                          && nqp::not_i(nqp::eqat($name,'*',1)) {
+
                             # A declared but non-constant lexical in an active
                             # scope (for example a sigilless `my \x` or a `my
                             # $x`), unbound at this BEGIN point. Reproduce the
                             # value it holds there, as the legacy frontend does
                             # by referring to it in place.
-                            if nqp::index('$@%&', nqp::substr($name, 0, 1)) >= 0 {
+                            if nqp::index('$@%&',nqp::substr($name,0,1)) >= 0 {
+
                                 # A sigil'd variable has a container. When the
                                 # declaration can produce it, bind that very
                                 # container here: the declaration's frame need
@@ -815,15 +868,17 @@ role RakuAST::Code
                                 # so it, and anything else without a producible
                                 # container, stays late-bound for the runtime
                                 # lookup to satisfy.
-                                if nqp::istype($lexical, RakuAST::VarDeclaration::Simple)
-                                    && !nqp::istype($lexical, RakuAST::VarDeclaration::Anonymous)
-                                    && !nqp::objprimspec($lexical.meta-object) {
-                                    my $value := $lexical.meta-object;
-                                    $context.ensure-sc($value);
-                                    %seen{$name} := 1;
-                                    $block[0].push(
-                                        QAST::Var.new(:scope<lexical>, :decl<static>, :$name, :$value)
-                                    );
+                                if nqp::istype(
+                                     $lexical,RakuAST::VarDeclaration::Simple
+                                   )
+                                  && nqp::not_i(nqp::istype(
+                                       $lexical,
+                                       RakuAST::VarDeclaration::Anonymous
+                                     ))
+                                  && nqp::not_i(nqp::objprimspec(
+                                        my $value := $lexical.meta-object
+                                     )) {
+                                    add-name-as-static($value);
                                 }
                             }
                             else {
@@ -831,58 +886,51 @@ role RakuAST::Code
                                 # late-bound lookup would yield a raw VMNull. Its
                                 # unbound value is Mu, so inline that.
                                 my $mu := $parse-time-resolver.resolve-lexical-constant('Mu');
-                                my $value := $mu ?? $mu.compile-time-value !! Mu;
-                                $context.ensure-sc($value);
-                                %seen{$name} := 1;
-                                $block[0].push(
-                                    QAST::Var.new(:scope<lexical>, :decl<static>, :$name, :$value)
+                                add-name-as-static(
+                                  $mu ?? $mu.compile-time-value !! Mu
                                 );
                             }
                         }
                         else {
                             my $decl := $parse-time-resolver.resolve-lexical-constant($name);
                             if $decl {
-                                $decl.to-begin-time($resolver, $context); # Ensure any required lookups are resolved
-                                my $value := $decl.compile-time-value;
-                                $context.ensure-sc($value);
-                                %seen{$name} := 1;
-                                $block[0].push(
-                                    QAST::Var.new(:scope<lexical>, :decl<static>, :$name, :$value)
-                                );
+                                # Ensure any required lookups are resolved
+                                $decl.to-begin-time($resolver, $context);
+
+                                add-name-as-static($decl.compile-time-value);
                             }
-                            elsif nqp::eqat($name, '__enter_phaser_result_', 0) {
-                                # The block whose ENTER phaser it holds the result
-                                # of declares it, which the runtime lookup reaches.
+
+                            elsif nqp::eqat($name,'__enter_phaser_result_',0) {
+                                # The block whose ENTER phaser it holds
+                                # the result of declares it, which the
+                                # runtime lookup reaches.
                             }
-                            elsif nqp::eqat($name, '!__REGEX_CAPTURE_', 0) {
-                                # A regex capture lexical is bound and used within
-                                # this compiled unit, but its declaration lives in
-                                # an enclosing scope outside the unit. Declare it
-                                # here, as that scope otherwise would.
-                                %seen{$name} := 1;
-                                $block[0].push(
-                                    QAST::Var.new(:scope<lexical>, :decl<var>, :$name)
-                                );
+
+                            elsif nqp::eqat($name,'!__REGEX_CAPTURE_',0) {
+                                # A regex capture lexical is bound and
+                                # used within this compiled unit, but its
+                                # declaration lives in an enclosing scope
+                                # outside the unit. Declare it here, as
+                                # that scope otherwise would.
+                                declare-name-as-lexical-var;
                             }
-                            elsif nqp::eqat($name, '!HEADER_VALUE_', 0) {
-                                # The body of a package binds this on entry, which
-                                # BEGIN time precedes, so it stays unbound and the
-                                # lookup falls back to the value it resolved to.
-                                %seen{$name} := 1;
-                                $block[0].push(
-                                    QAST::Var.new(:scope<lexical>, :decl<var>, :$name)
-                                );
+
+                            elsif nqp::eqat($name,'!HEADER_VALUE_',0) {
+                                # The body of a package binds this on entry,
+                                # which BEGIN time precedes, so it stays
+                                # unbound and the lookup falls back to the
+                                # value it resolved to.
+                                declare-name-as-lexical-var;
                             }
+
                             elsif RakuAST::Package.IMPL-IS-META-NAME($name) {
-                                # Nothing in scope declares this meta-object name, as
-                                # when the header of a package looks past its own, so
-                                # it is Mu here and check time reports it.
+                                # Nothing in scope declares this meta-object
+                                # name, as when the header of a package looks
+                                # past its own, so it is Mu here and check
+                                # time reports it.
                                 my $mu := $parse-time-resolver.resolve-lexical-constant('Mu');
-                                my $value := $mu ?? $mu.compile-time-value !! Mu;
-                                $context.ensure-sc($value);
-                                %seen{$name} := 1;
-                                $block[0].push(
-                                    QAST::Var.new(:scope<lexical>, :decl<static>, :$name, :$value)
+                                add-name-as-static(
+                                  $mu ?? $mu.compile-time-value !! Mu
                                 );
                             }
                             else {
@@ -928,7 +976,7 @@ role RakuAST::Code
                 if nqp::istype($visit, QAST::Op) {
                     my $op := $visit.op;
                     if ($op eq 'call' || $op eq 'callstatic' || $op eq 'chain' || $op eq 'chainstatic') && $visit.name {
-                        unless $declared-in-cu($visit.name) {
+                        unless declared-in-cu($visit.name) {
                             my $routine := $parse-time-resolver.resolve-lexical-constant($visit.name);
                             if $routine {
                                 my $value := $routine.compile-time-value;

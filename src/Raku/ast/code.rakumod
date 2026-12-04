@@ -439,7 +439,7 @@ role RakuAST::Code
             nqp::bindattr_i(self,RakuAST::Code,'$!begin-cache-form-again',1)
               if $*IMPL-FORM-AGAIN;
 
-            nqp::bindattr(self, RakuAST::Code, '$!begin-cache-formed-in',
+            nqp::bindattr(self,RakuAST::Code,'$!begin-cache-formed-in',
               nqp::getlexdyn('$*IMPL-DYNAMIC-COMPILATION')
             );
             if self.IMPL-REBUILD-ELIGIBLE {
@@ -461,29 +461,40 @@ role RakuAST::Code
     # A context serialized by the early compilation rebinds its lexicals
     # by name into this frame at load, so the unused implicits keep
     # their names as bare slots during this emission.
-    method IMPL-REBUILD-BEGIN-TIME-CACHED-BLOCK(RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr_i(self, RakuAST::Code, '$!begin-time-cached', 0);
+    method IMPL-REBUILD-BEGIN-TIME-CACHED-BLOCK(
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr_i(self,RakuAST::Code,'$!begin-time-cached',0);
+
         my $block := $!qast-block;
-        if nqp::can(self, 'signature') && nqp::isconcrete(self.signature) {
-            self.signature.IMPL-RESET-SIGNATURE-PARAMS();
-        }
-        if nqp::can(self, 'placeholder-signature') && nqp::isconcrete(self.placeholder-signature) {
-            self.placeholder-signature.IMPL-RESET-SIGNATURE-PARAMS();
-        }
+        self.signature.IMPL-RESET-SIGNATURE-PARAMS()
+          if nqp::can(self,'signature')
+          && nqp::isconcrete(self.signature);
+
+        self.placeholder-signature.IMPL-RESET-SIGNATURE-PARAMS()
+          if nqp::can(self,'placeholder-signature')
+          && nqp::isconcrete(self.placeholder-signature);
+
         my $*EMIT-BEGIN-SHAPE := 1;
         my $formed := self.IMPL-QAST-FORM-BLOCK($context,
-            :blocktype($!begin-cache-blocktype),
-            :expression($!begin-cache-expression));
+          :blocktype($!begin-cache-blocktype),
+          :expression($!begin-cache-expression)
+        );
         $block.set_children($formed.list);
         $block.arity($formed.arity);
         $block.custom_args($formed.custom_args);
         $block.has_exit_handler($formed.has_exit_handler);
-        nqp::bindattr($block, QAST::Block, '%!symbol',
-            nqp::getattr($formed, QAST::Block, '%!symbol'));
-        nqp::bindattr($block, QAST::Block, '%!local_debug_map',
-            nqp::getattr($formed, QAST::Block, '%!local_debug_map'));
-        my %ann := nqp::getattr($formed, QAST::Node, '%!annotations');
-        if nqp::ishash(%ann) {
+
+        nqp::bindattr($block,QAST::Block,'%!symbol',
+          nqp::getattr($formed, QAST::Block,'%!symbol')
+        );
+        nqp::bindattr($block,QAST::Block,'%!local_debug_map',
+          nqp::getattr($formed,QAST::Block,'%!local_debug_map')
+        );
+
+        if nqp::ishash(
+          my %ann := nqp::getattr($formed,QAST::Node,'%!annotations')
+        ) {
             for %ann {
                 $block.annotate(nqp::iterkey_s($_), nqp::iterval($_));
             }
@@ -497,77 +508,98 @@ role RakuAST::Code
 
     # The block compiled when the code is compiled on its own, given the block
     # another compilation formed for it.
-    method IMPL-BLOCK-COMPILED-ALONE(RakuAST::IMPL::QASTContext $context, Mu $block) { $block }
+    method IMPL-BLOCK-COMPILED-ALONE(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $block
+    ) {
+        $block
+    }
 
-    method IMPL-STUB-CODE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-STUB-CODE(
+              RakuAST::Resolver $resolver,
+     RakuAST::IMPL::QASTContext $context
+    ) {
         my $code-obj := self.meta-object;
-        nqp::bindattr_s(self, RakuAST::Code, '$!cuid', QAST::Block.next-cuid());
+        my str $cuid := QAST::Block.next-cuid;
+        nqp::bindattr_s(self,RakuAST::Code,'$!cuid',$cuid);
 
         # Stash it under the QAST block unique ID.
-        my str $cuid := $!cuid;
-        $context.sub-id-to-code-object(){$cuid} := $code-obj;
+        nqp::bindkey($context.sub-id-to-code-object,$cuid,$code-obj);
 
         $context.record-parse-time-resolver($cuid, $resolver.clone);
 
         my $precomp;
         my $compiler-thunk := {
             my $*IMPL-COMPILE-DYNAMICALLY := 1;
-            my $*IMPL-DYNAMIC-COMPILATION := nqp::list();
-            my $*IMPL-DYNAMIC-ROOT := self;
+            my $*IMPL-DYNAMIC-COMPILATION := nqp::list;
+            my $*IMPL-DYNAMIC-ROOT        := self;
+
             my int $formed-before := self.IMPL-HAS-QAST-BLOCK;
-            my $block := self.IMPL-QAST-BLOCK-AHEAD-OF-UNIT($resolver, $context,
-                :blocktype<declaration_static>);
-            $block := self.IMPL-BLOCK-COMPILED-ALONE($context, $block) if $formed-before;
-            $precomp := self.IMPL-COMPILE-DYNAMICALLY($resolver, $context, $block);
+            my $block := self.IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+              $resolver, $context, :blocktype<declaration_static>
+            );
+            $block := self.IMPL-BLOCK-COMPILED-ALONE($context, $block)
+              if $formed-before;
+            $precomp := self.IMPL-COMPILE-DYNAMICALLY(
+              $resolver, $context, $block
+            );
         };
+
         my $stub := nqp::freshcoderef(sub (*@pos, *%named) {
-            my $code-obj := nqp::getcodeobj(nqp::curcode());
-            unless $precomp {
-                $compiler-thunk();
-            }
+            my $code-obj := nqp::getcodeobj(nqp::curcode);
+            $compiler-thunk() unless $precomp;
+
             unless nqp::isnull($code-obj) {
                 my $result := $code-obj(|@pos, |%named);
+
                 # This stub is NQP code, so a native return arrives boxed
                 # into NQP's bootstrap types, not the Raku ones.
-                my $signature := nqp::getattr($code-obj, Code, '$!signature');
+                my $signature := nqp::getattr($code-obj,Code,'$!signature');
                 my $returns := nqp::isconcrete($signature)
-                    ?? nqp::ifnull(nqp::getattr($signature, Signature, '$!returns'), Mu)
-                    !! Mu;
+                  ?? nqp::ifnull(
+                       nqp::getattr($signature,Signature,'$!returns'),
+                       Mu
+                     )
+                  !! Mu;
+
                 return nqp::objprimspec($returns)
-                    ?? nqp::hllizefor($result, 'Raku')
-                    !! $result;
+                  ?? nqp::hllizefor($result,'Raku')
+                  !! $result;
             }
         });
 
-        nqp::bindattr($code-obj, Code, '$!do', $stub);
+        nqp::bindattr($code-obj,Code,'$!do',$stub);
         nqp::markcodestatic($stub);
         nqp::markcodestub($stub);
-        nqp::setcodeobj($stub, $code-obj);
+        nqp::setcodeobj($stub,$code-obj);
 
         # Create the compiler stuff array and stick it in the code object.
-        # Also add clearup task to remove it again later.
-        my @compstuff;
-        nqp::bindattr($code-obj, Code, '@!compstuff', @compstuff);
+        # Also add cleanup task to remove it again later.
+        nqp::bindattr($code-obj,Code,'@!compstuff',nqp::list(
+          nqp::null,
+          $compiler-thunk, # Used by multi-dispatcher to force compilation
+          sub ($orig, $clone) {
+              my $do := nqp::getattr($clone, Code, '$!do');
+              nqp::markcodestub($do);
+              $context.add-cleanup-task(sub () {
+                  nqp::bindattr($clone,Code,'@!compstuff',nqp::null);
+              });
+              $context.add-clone-for-cuid($clone, $cuid);
+          }
+        ));
+
         $context.add-cleanup-task(sub () {
-            nqp::bindattr($code-obj, Code, '@!compstuff', nqp::null());
+            nqp::bindattr($code-obj,Code,'@!compstuff',nqp::null);
         });
-
-        @compstuff[1] := $compiler-thunk; # Used by multi-dispatcher to force compilation
-        @compstuff[2] := sub ($orig, $clone) {
-            my $do := nqp::getattr($clone, Code, '$!do');
-            nqp::markcodestub($do);
-            $context.add-cleanup-task(sub () {
-                nqp::bindattr($clone, Code, '@!compstuff', nqp::null());
-            });
-            $context.add-clone-for-cuid($clone, $cuid);
-        }
-
         $context.register-stubbed-code-object($code-obj);
 
         $stub
     }
 
-    method IMPL-LINK-META-OBJECT(RakuAST::IMPL::QASTContext $context, Mu $block) {
+    method IMPL-LINK-META-OBJECT(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $block
+    ) {
         # Obtain the meta-object and connect it to the code block.
         my $code-obj := self.meta-object;
         $context.ensure-sc($code-obj);
@@ -576,25 +608,24 @@ role RakuAST::Code
         # fixed up as needed.
         $block.code_object($code-obj);
 
-        my @compstuff := nqp::getattr($code-obj, Code, '@!compstuff');
         # @!compstuff is null on a re-compile of a shared AST: the
         # previous compile's cleanup nulled it and $!begin-performed
         # keeps IMPL-STUB-CODE from re-running.
-        if nqp::isnull(@compstuff) {
-            @compstuff := nqp::list();
-            nqp::bindattr($code-obj, Code, '@!compstuff', @compstuff);
-        }
-        my $cuid := $!cuid;
-        $block.set-cuid($!cuid);
+        my @compstuff := nqp::ifnull(
+          nqp::getattr($code-obj,Code,'@!compstuff'),
+          nqp::bindattr($code-obj,Code,'@!compstuff',nqp::list)
+        );
+
+        my str $cuid := $!cuid;
+        $block.set-cuid($cuid);
 
         # A code object stubbed during another compilation (a tree from
         # Str.AST handed to EVAL, for example) is unknown to this context,
         # so IMPL-FIXUP-COMPILED-CODEREFS would never bind its freshly
         # compiled code ref. Register it here so the fixup finds it.
-        my %sub-id-to-code-object := $context.sub-id-to-code-object();
-        unless nqp::existskey(%sub-id-to-code-object, $cuid) {
-            %sub-id-to-code-object{$cuid} := $code-obj;
-        }
+        my %cuid-to-code-object := $context.sub-id-to-code-object();
+        nqp::bindkey(%cuid-to-code-object,$cuid,$code-obj)
+          unless nqp::existskey(%cuid-to-code-object,$cuid);
 
         # The stubbing context schedules the cleanup that nulls @!compstuff.
         # When another compilation links the code object, that task lives on
@@ -603,76 +634,72 @@ role RakuAST::Code
         # itself or the compiler thunk leaks into the serialized graph.
         unless $context.has-stubbed-code-object($code-obj) {
             $context.add-cleanup-task(sub () {
-                nqp::bindattr($code-obj, Code, '@!compstuff', nqp::null());
+                nqp::bindattr($code-obj,Code,'@!compstuff',nqp::null);
             });
         }
 
-        my $fixups := QAST::Stmts.new();
+        my $fixups := QAST::Stmts.new;
+        # We need to do a fixup of the code block for the non-precompiled case.
         unless $context.is-precompilation-mode {
-            # We need to do a fixup of the code block for the non-precompiled case.
             $fixups.push(
-                QAST::Op.new(
-                    :op('bindattr'),
-                    QAST::WVal.new( :value($code-obj) ),
-                    QAST::WVal.new( :value(Code) ),
-                    QAST::SVal.new( :value('$!do') ),
-                    QAST::BVal.new( :value($block) )
-                )
+              QAST::Op.new(:op<bindattr>,
+                QAST::WVal.new(:value($code-obj)),
+                QAST::WVal.new(:value(Code)),
+                QAST::SVal.new(:value('$!do')),
+                QAST::BVal.new(:value($block))
+              )
             );
+
             my $push-clone-fixup := sub ($clone) {
-                my $tmp := $fixups.unique('tmp_block_fixup');
-                $fixups.push(QAST::Stmt.new(
-                    QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new( :name($tmp), :scope('local'), :decl('var') ),
-                        QAST::Op.new( :op('clone'), QAST::BVal.new( :value($block) ) )
+                my str $name := $fixups.unique('tmp_block_fixup');
+                $fixups.push(
+                  QAST::Stmt.new(
+                    QAST::Op.new(:op<bind>,
+                      QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                      QAST::Op.new(:op<clone>, QAST::BVal.new(:value($block)))
                     ),
-                    QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new(
-                            :name('$!do'), :scope('attribute'),
-                            QAST::WVal.new( :value($clone) ),
-                            QAST::WVal.new( :value(Code) )
-                        ),
-                        QAST::Var.new( :name($tmp), :scope('local') ),
+                    QAST::Op.new(:op<bind>,
+                      QAST::Var.new(:name('$!do'), :scope<attribute>,
+                        QAST::WVal.new(:value($clone)),
+                        QAST::WVal.new(:value(Code))
+                      ),
+                      QAST::Var.new(:$name, :scope<local>),
                     ),
-                    QAST::Op.new(
-                        :op('setcodeobj'),
-                        QAST::Var.new( :name($tmp), :scope('local') ),
-                        QAST::WVal.new( :value($clone) )
-                    )));
+                    QAST::Op.new(:op<setcodeobj>,
+                      QAST::Var.new(:$name, :scope<local>),
+                      QAST::WVal.new(:value($clone))
+                    )
+                  )
+                );
             };
-            @compstuff[2] := sub ($orig, $clone) {
+            nqp::bindpos(@compstuff,2,sub ($orig, $clone) {
                 $context.ensure-sc($clone);
                 $context.add-cleanup-task(sub () {
                     nqp::bindattr($clone, Code, '@!compstuff', nqp::null());
                 });
                 $context.add-clone-for-cuid($clone, $cuid);
                 $push-clone-fixup($clone);
-            }
+            });
+
             # A clone made before this point, by BEGIN-time code such as
             # `.wrap` cloning the routine it wraps, was registered by the
             # stub-time callback, which has no code block to build a fixup
             # from. Give each one the same load-time replacement of its
             # compile-time do, so it closes over the runtime frames.
-            my %clones := $context.sub-id-to-cloned-code-objects();
-            if nqp::existskey(%clones, $cuid) {
-                for %clones{$cuid} -> $clone {
+            my %clones := $context.sub-id-to-cloned-code-objects;
+            if nqp::existskey(%clones,$cuid) {
+                for nqp::atkey(%clones,$cuid) -> $clone {
                     $context.ensure-sc($clone);
                     $push-clone-fixup($clone);
                 }
             }
-            @compstuff[3] := $fixups;
+            nqp::bindpos(@compstuff,3,$fixups);
         }
 
-        @compstuff[0] := $block;
+        nqp::bindpos(@compstuff,0,$block);
 
-        $context.add-code-ref(nqp::getattr($code-obj, Code, '$!do'), $block);
-
-        $context.add-fixup-task(-> {
-            $fixups
-        });
-
+        $context.add-code-ref(nqp::getattr($code-obj,Code,'$!do'),$block);
+        $context.add-fixup-task(-> { $fixups });
         $context.mark-code-object-finalized($code-obj);
     }
 

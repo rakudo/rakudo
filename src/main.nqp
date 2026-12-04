@@ -23,18 +23,15 @@ $comp.addstage('optimize', :before<qast>);
 my $*OMIT-SOURCE := nqp::getenvhash()<RAKUDO_OMIT_SOURCE>;
 
 # Add extra command line options.
-my @clo := $comp.commandline_options();
-@clo.push('setting=s');
-@clo.push('n');
-@clo.push('p');
-@clo.push('doc=s?');
-@clo.push('rakudoc=s?');
-@clo.push('optimize=s?');
-@clo.push('c');
-@clo.push('I=s');
-@clo.push('M=s');
-@clo.push('rakudo-home=s');
-@clo.push('disable-rakudo-opt');
+my @clo := nqp::splice(
+  $comp.commandline_options(),
+  nqp::list(
+    'setting=s', 'n', 'p', 'doc=s?', 'optimize=s?', 'c',
+    'I=s', 'M=s', 'rakudo-home=s', 'disable-rakudo-opt'
+  ),
+  0,
+  0
+);
 
 # Make Raku grammar / actions visible to HLL
 nqp::bindhllsym('Raku', 'Grammar', Raku::Grammar);

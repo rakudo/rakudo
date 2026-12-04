@@ -3168,6 +3168,9 @@ class RakuAST::Routine
         nqp::create(self.IMPL-META-OBJECT-TYPE)
     }
 
+    # A routine is not an operator unless it's a Sub with a special name
+    method OPERATOR-CATEGORY() { '' }
+
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $routine := self.stubbed-meta-object;
         my $signature := self.placeholder-signature || self.signature;
@@ -3202,33 +3205,13 @@ class RakuAST::Routine
             $routine.set_onlystar;
         }
 
-        # Make sure that any OperatorProperties are set on the meta-object
-        # if it is some kind of operator. The category of an operator sub is
-        # only expressed in its name, so reading it from the name is not a
-        # workaround: a dedicated node class per category would still have
-        # to parse the name to know which class to construct.
-        if $!name {
-            my @parts;
-            for $!name.IMPL-UNWRAP-LIST($!name.colonpairs) {
-                @parts.push($_.canonicalize);
-            }
-            my str $op := nqp::join(' ',@parts);
-            if $op {
-                $op := nqp::substr($op,1,nqp::chars($op) - 2);
-                my str $name := $!name.canonicalize;
-                my $op_props := nqp::eqat($name,'infix:',0)
-                  ?? OperatorProperties.infix($op)
-                  !! nqp::eqat($name,'prefix:',0)
-                    ?? OperatorProperties.prefix($op)
-                    !! nqp::eqat($name,'postfix:',0)
-                      ?? OperatorProperties.postfix($op)
-                      !! nqp::eqat($name,'postcircumfix:',0)
-                        ?? OperatorProperties.postcircumfix($op)
-                        !! nqp::eqat($name,'circumfix:',0)
-                          ?? OperatorProperties.circumfix($op)
-                          !! Mu;
-                nqp::bindattr($routine,Routine,'$!op_props',$op_props)
-                  if $op_props;
+        # Make sure that any operator-type and OperatorProperties are set
+        # on the meta-object if it is an Operator.
+        if (my str $category := self.OPERATOR-CATEGORY) {
+            my str $sym := OperatorProperties.sym-for-name($!name.canonicalize);
+            if (my $properties := OperatorProperties."$category"($sym)) {
+                nqp::bindattr_s($routine,Operator,'$!category',$category);
+                nqp::bindattr($routine,Operator,'$!properties',$properties);
             }
         }
 
@@ -4136,8 +4119,6 @@ class RakuAST::Sub
         Nil
     }
 
-    method IMPL-META-OBJECT-TYPE() { Sub }
-
     method default-scope() {
         self.name ?? 'my' !! 'anon'
     }
@@ -4161,6 +4142,18 @@ class RakuAST::Sub
         nqp::elems(@code) == 1
             && nqp::istype(@code[0], RakuAST::Statement::Expression)
             && nqp::istype(@code[0].expression, RakuAST::Stub)
+    }
+
+    # Return operator type if Routine is really a Sub that looks like
+    # an operator by name, or the empty string if it's not an operator
+    method OPERATOR-CATEGORY() {
+        nqp::isconcrete(my $Name := self.name)
+          ?? OperatorProperties.category-for-name($Name.canonicalize)
+          !! ''
+    }
+
+    method IMPL-META-OBJECT-TYPE() {
+        self.OPERATOR-CATEGORY ?? Operator !! Sub
     }
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {

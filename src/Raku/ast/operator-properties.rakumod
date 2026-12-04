@@ -389,6 +389,38 @@ class OperatorProperties {
     }
 
 #-------------------------------------------------------------------------------
+# Several helper methods
+
+    # Symbol for operator by given name (e.g. "+" for "infix:<+>")
+    method sym-for-name(str $name) {
+        my @parts := nqp::split(':',$name);
+        nqp::elems(@parts) == 2
+          ?? nqp::eqat((my str $sym := nqp::atpos(@parts,1)),'<<',0)
+            ?? nqp::substr($sym,2,nqp::chars($sym) - 4)
+            !! nqp::substr($sym,1,nqp::chars($sym) - 2)
+          !! ''
+    }
+
+    # Category name for operator by given name (e.g. "infix" for "infix:<+>"
+    method category-for-name(str $name) {
+        my constant CATEGORIES := nqp::hash(
+          'infix',         'infix',
+          'prefix',        'prefix',
+          'postfix',       'postfix',
+          'postcircumfix', 'postcircumfix',
+          'circumfix',     'circumfix'
+        );
+        my @parts := nqp::split(":",$name);
+
+        nqp::elems(@parts) == 2
+          ?? nqp::ifnull(
+               nqp::atkey(CATEGORIES,nqp::atpos(@parts,0)),
+               ''
+             )
+          !! ''
+    }
+
+#-------------------------------------------------------------------------------
 # The "properties-for-group" method is basically a hash of hashes, in which
 # the values of the inner hash are named arguments of a call to .new.  The
 # hash is initialized at compile time, but its values will change at runtime.

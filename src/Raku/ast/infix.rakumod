@@ -807,11 +807,11 @@ class RakuAST::Infix
           'callstatic', 1
         );
 
-        my constant CIRCUMFIXES := nqp::hash(
+        my constant POSTCIRCUMFIXES := nqp::hash(
           '&postcircumfix:<[ ]>',  1,
           '&postcircumfix:<{ }>',  1,
-          '&postcircumfix:<[; ]>', 1,
-          '&postcircumfix:<{; }>', 1
+          '&postcircumfix:<[; ]>', 0,
+          '&postcircumfix:<{; }>', 0
         );
 
         my $qast := nqp::null;
@@ -890,7 +890,7 @@ class RakuAST::Infix
             my $op := $left-qast.op;
 
             if nqp::existskey(CALLS,$op)
-              && nqp::existskey(CIRCUMFIXES,$left-qast.name)
+              && nqp::existskey(POSTCIRCUMFIXES,$left-qast.name)
               && nqp::elems($left-qast) == 2 { # no adverbs
                 $left-qast.push($right-qast);
                 $qast := $left-qast;
@@ -901,7 +901,7 @@ class RakuAST::Infix
                 if nqp::istype($first,QAST::Op)
                   && nqp::elems($first) == 2 { # no adverbs
                     if nqp::existskey(CALLS,$first.op)
-                      && nqp::existskey(POSTCIRCUMFIXES,$first.name) {
+                      && nqp::atkey(POSTCIRCUMFIXES,$first.name) {
                         $first.push($right-qast);
                         $qast := $left-qast;
                         $qast.nosink(1);

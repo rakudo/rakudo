@@ -756,7 +756,6 @@ role RakuAST::Code
             my str $decl := $var.decl;
             my str $name := $var.name;
 
-            # Helper sub to add name with given value as a static var
             my sub add-name-as-static($value) {
                 $context.ensure-sc($value);
                 nqp::bindkey(%seen,$name,1);
@@ -954,67 +953,97 @@ role RakuAST::Code
         # An entry holds its original node, since the walk drops originals
         # it replaces and a dead node's object id can go to a new node.
         my %fixed;
-
         $visit-children := sub ($node) {
             my int $i := -1;
             my int $n := nqp::elems($node);
-            while ($i := $i + 1) < $n {
-                my $visit := $node[$i];
-                my $key := '';
+            while nqp::islt_i(++$i,$n) {
+                my $visit := nqp::atpos($node,$i);
+                my str $key;
                 my $entry;
-                if nqp::istype($visit, QAST::Node) {
-                    $key := ~nqp::objectid($visit);
-                    $entry := nqp::atkey(%fixed, $key);
-                    if !nqp::isnull($entry) && nqp::eqaddr($entry[0], $visit) {
-                        $node[$i] := $entry[1];
+
+                if nqp::istype($visit,QAST::Node) {
+                    $key   := nqp::objectid($visit);
+                    $entry := nqp::atkey(%fixed,$key);
+                    if nqp::not_i(nqp::isnull($entry))
+                      && nqp::eqaddr(nqp::atpos($entry,0),$visit) {
+                        nqp::bindpos($node,$i,nqp::atpos($entry,1));
                         next;
                     }
+
                     $entry := nqp::list($visit);
                     $visit := $visit.shallow_clone;
-                    $node[$i] := $visit;
+                    nqp::bindpos($node,$i,$visit);
                 }
-                if nqp::istype($visit, QAST::Op) {
-                    my $op := $visit.op;
-                    if ($op eq 'call' || $op eq 'callstatic' || $op eq 'chain' || $op eq 'chainstatic') && $visit.name {
-                        unless declared-in-cu($visit.name) {
-                            my $routine := $parse-time-resolver.resolve-lexical-constant($visit.name);
-                            if $routine {
-                                my $value := $routine.compile-time-value;
-                                $context.ensure-sc($value);
-                                $visit.name(nqp::null);
-                                $visit.unshift(QAST::WVal.new(:$value));
-                            }
-                            elsif nqp::elems(@blocks) == 2 && !$flattened {
-                                # we're in top level block (excluding wrapper) and not in a
-                                # flattened body, so routines would definitely get called.
-                                # Can't do so if we couldn't find it.
-                                $resolver.build-exception(
-                                    'X::Undeclared::Symbols',
-                                    :unk_routines(nqp::hllizefor(nqp::hash($visit.name, [self.origin ?? self.origin.as-match.line !! -1]), 'Raku'))
-                                ).throw
-                            } # else leave in the runtime lookup for post-declared subs
+
+                if nqp::istype($visit,QAST::Op) {
+                    my constant OPS := nqp::hash(
+                      'call',        0,
+                      'callstatic',  0,
+                      'chain',       0,
+                      'chainstatic', 0
+                    );
+
+                    if nqp::existskey(OPS,$visit.op)
+                      && (my str $name := $visit.name)
+                      && nqp::not_i(declared-in-cu($name)) {
+                        my $routine :=
+                          $parse-time-resolver.resolve-lexical-constant($name);
+
+                        if $routine {
+                            my $value := $routine.compile-time-value;
+                            $context.ensure-sc($value);
+                            $visit.name(nqp::null);
+                            $visit.unshift(QAST::WVal.new(:$value));
                         }
+                        elsif nqp::elems(@blocks) == 2 && !$flattened {
+                            # we're in top level block (excluding wrapper)
+                            # and not in a flattened body, so routines would
+                            # definitely get called.  Can't do so if we
+                            # couldn't find it.
+                            my %unk := nqp::hash(
+                              $name,
+                              [self.origin ?? self.origin.as-match.line !! -1]
+                            );
+                            $resolver.build-exception('X::Undeclared::Symbols',
+                              :unk_routines(nqp::hllizefor(%unk,'Raku'))
+                            ).throw
+                        }
+                        # else leave in runtime lookup for post-declared subs
                     }
                     $visit-children($visit)
                 }
-                elsif nqp::istype($visit, QAST::Block) {
+
+                elsif nqp::istype($visit,QAST::Block) {
                     $visit-block($visit);
                 }
-                elsif nqp::istype($visit, QAST::Stmt) || nqp::istype($visit, QAST::Stmts) || nqp::istype($visit, QAST::ParamTypeCheck) {
-                    my int $body := $visit.ann('flattened-body') ?? 1 !! 0;
-                    $flattened := $flattened + 1 if $body;
+
+                elsif nqp::istype($visit,QAST::Stmt)
+                  || nqp::istype($visit,QAST::Stmts)
+                  || nqp::istype($visit,QAST::ParamTypeCheck) {
+
+                    if $visit.ann('flattened-body') {
+                        ++$flattened;
+                        $visit-children($visit);
+                        --$flattened
+                    }
+                    else {
+                        $visit-children($visit);
+                    }
+                }
+
+                elsif nqp::istype($visit,QAST::Var) {
+                    nqp::bindpos($node,$i,$visit-var($visit));
+                }
+
+                elsif nqp::istype($visit,QAST::Want)
+                  || nqp::istype($visit,QAST::Regex)
+                  || nqp::istype($visit, QAST::NodeList) {
                     $visit-children($visit);
-                    $flattened := $flattened - 1 if $body;
                 }
-                elsif nqp::istype($visit, QAST::Var) {
-                    $node[$i] := $visit-var($visit);
-                }
-                elsif nqp::istype($visit, QAST::Want) || nqp::istype($visit, QAST::Regex) || nqp::istype($visit, QAST::NodeList) {
-                    $visit-children($visit);
-                }
+
                 if $key {
-                    nqp::push($entry, $node[$i]);
-                    %fixed{$key} := $entry;
+                    nqp::push($entry,nqp::atpos($node,$i));
+                    nqp::bindkey(%fixed,$key,$entry);
                 }
             }
         }

@@ -124,20 +124,20 @@ my class Seq is Cool does Iterable does Sequence {
 
     method rotate(Int(Cool) $rotate = 1 --> Seq:D) is nodal {
         nqp::if(
-          (my $iterator := self.iterator).is-lazy,
-          self.fail-iterator-cannot-be-lazy('.rotate'),
+          $rotate,
           nqp::if(
-            $rotate,
-            Seq.new( nqp::if(
+            (my $iterator := self.iterator).is-lazy,
+            self.fail-iterator-cannot-be-lazy('.rotate'),
+            Seq.new(nqp::if(
               $rotate > 0,
               Rakudo::Iterator.Rotate($rotate, $iterator),
               nqp::stmts(
-                $iterator.push-all(my \buffer := nqp::create(IterationBuffer)),
-                Rakudo::Iterator.ReifiedRotate($rotate, buffer, Mu)
+                $iterator.push-all(my \buff := nqp::create(IterationBuffer)),
+                Rakudo::Iterator.ReifiedRotate($rotate, buff, Mu)
               )
             )),
-            self
-          )
+          ),
+          self
         )
     }
 

@@ -2079,38 +2079,6 @@ role RakuAST::ScopePhaser {
         nqp::bindattr_i(self,RakuAST::ScopePhaser,'$!has-any-phaser',1);
     }
 
-    # The phasers this scope fires.
-    method IMPL-FIRED-PHASERS() {
-        my @phasers;
-        my %seen;
-        for ['$!ENTER', '$!LEAVE', '$!KEEP', '$!UNDO', '$!FIRST', '$!NEXT', '$!LAST',
-             '$!PRE', '$!POST', '$!QUIT', '$!CLOSE', '$!TEMP'] -> $attr {
-            my $list := nqp::getattr(self, RakuAST::ScopePhaser, $attr);
-            if $list {
-                for $list -> $phaser {
-                    unless nqp::existskey(%seen, nqp::objectid($phaser)) {
-                        %seen{nqp::objectid($phaser)} := 1;
-                        nqp::push(@phasers, $phaser);
-                    }
-                }
-            }
-        }
-        @phasers
-    }
-
-    method IMPL-ADD-PHASER-TO-LEAVE-ORDER(Str $type, RakuAST::StatementPrefix::Phaser $phaser) {
-        my $list := nqp::getattr(self, RakuAST::ScopePhaser, '$!LEAVE-ORDER');
-        $list := nqp::bindattr(self, RakuAST::ScopePhaser, '$!LEAVE-ORDER', [])
-          unless $list;
-
-        for $list {
-            if nqp::eqaddr($_, $phaser) {
-                return;
-            }
-        }
-        nqp::push($list, [$type, $phaser]);
-    }
-
     method add-leave-phaser(RakuAST::StatementPrefix::Phaser $phaser) {
         self.add-phaser('LEAVE', $phaser, :has-exit-handler(True));
         self.IMPL-ADD-PHASER-TO-LEAVE-ORDER('LEAVE', $phaser);
@@ -2198,6 +2166,13 @@ role RakuAST::ScopePhaser {
              )
     }
 
+    method has-phaser(str $name --> Bool) {
+        $!has-any-phaser
+          && nqp::elems(
+               nqp::getattr(self,RakuAST::ScopePhaser,'$!' ~ $name) // nqp::list
+             )
+    }
+
     method add-list-to-code-object(Str $attr, $code-object) {
         my $list := nqp::getattr(self, RakuAST::ScopePhaser, $attr);
         if $list {
@@ -2230,53 +2205,6 @@ role RakuAST::ScopePhaser {
         if $!temp {
             $code-object.add_phaser('LEAVE', $!temp.meta-object);
         }
-    }
-
-    # A phaser fires as the code object the routine holds, with no
-    # closure site of its own, so a routine compiled dynamically binds
-    # each phaser's do to the running compilation at whichever site
-    # reaches the phaser. A thunked phaser shares its blorst's code
-    # object when the blorst is code, and a phaser that is not code
-    # itself, such as QUIT, hands its blorst out the same way. A
-    # thunked phaser whose blorst is a bare statement is itself the
-    # code object. In each case the rebind reads the node the dynamic
-    # compilation marked.
-    method IMPL-PHASER-DO-REBINDS(RakuAST::IMPL::QASTContext $context, :$captured) {
-        my $stmts := QAST::Stmts.new;
-        my @nodes;
-        # A block clone copies its NEXT, LAST, QUIT and CLOSE phasers,
-        # so a clone site binds those ahead of the clone. Entering the
-        # block binds them all, which is the only site a loop body that
-        # runs immediate, with no clone of its own, ever reaches. The
-        # captured names are the ones BOOTSTRAP !clone_phasers copies
-        # and !capture_phasers walks, and have to stay in step with them.
-        my @names := $captured
-            ?? ['$!NEXT', '$!LAST', '$!QUIT', '$!CLOSE']
-            !! ['$!ENTER', '$!FIRST', '$!NEXT', '$!LAST', '$!QUIT',
-                '$!CLOSE', '$!PRE', '$!POST'];
-        for @names {
-            my $list := nqp::getattr(self, RakuAST::ScopePhaser, $_);
-            if $list {
-                nqp::push(@nodes, $_) for $list;
-            }
-        }
-        unless $captured {
-            if $!LEAVE-ORDER {
-                nqp::push(@nodes, $_[1]) for $!LEAVE-ORDER;
-            }
-            nqp::push(@nodes, $!let) if $!let;
-            nqp::push(@nodes, $!temp) if $!temp;
-        }
-        for @nodes {
-            my $code := nqp::can($_, 'blorst') && nqp::istype($_.blorst, RakuAST::Block)
-                ?? $_.blorst
-                !! $_;
-            if $code.IMPL-DYNAMICALLY-COMPILED {
-                $code.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
-                $stmts.push($code.IMPL-DYNAMIC-DO-REBIND-QAST($context));
-            }
-        }
-        $stmts
     }
 
     method add-phasers-handling-code(RakuAST::IMPL::QASTContext $context, Mu $qast) {
@@ -2438,6 +2366,85 @@ role RakuAST::ScopePhaser {
         }
     }
 
+    # The phasers this scope fires.
+    method IMPL-FIRED-PHASERS() {
+        my @phasers;
+        my %seen;
+        for ['$!ENTER', '$!LEAVE', '$!KEEP', '$!UNDO', '$!FIRST', '$!NEXT', '$!LAST',
+             '$!PRE', '$!POST', '$!QUIT', '$!CLOSE', '$!TEMP'] -> $attr {
+            my $list := nqp::getattr(self, RakuAST::ScopePhaser, $attr);
+            if $list {
+                for $list -> $phaser {
+                    unless nqp::existskey(%seen, nqp::objectid($phaser)) {
+                        %seen{nqp::objectid($phaser)} := 1;
+                        nqp::push(@phasers, $phaser);
+                    }
+                }
+            }
+        }
+        @phasers
+    }
+
+    method IMPL-ADD-PHASER-TO-LEAVE-ORDER(Str $type, RakuAST::StatementPrefix::Phaser $phaser) {
+        my $list := nqp::getattr(self, RakuAST::ScopePhaser, '$!LEAVE-ORDER');
+        $list := nqp::bindattr(self, RakuAST::ScopePhaser, '$!LEAVE-ORDER', [])
+          unless $list;
+
+        for $list {
+            if nqp::eqaddr($_, $phaser) {
+                return;
+            }
+        }
+        nqp::push($list, [$type, $phaser]);
+    }
+
+    # A phaser fires as the code object the routine holds, with no
+    # closure site of its own, so a routine compiled dynamically binds
+    # each phaser's do to the running compilation at whichever site
+    # reaches the phaser. A thunked phaser shares its blorst's code
+    # object when the blorst is code, and a phaser that is not code
+    # itself, such as QUIT, hands its blorst out the same way. A
+    # thunked phaser whose blorst is a bare statement is itself the
+    # code object. In each case the rebind reads the node the dynamic
+    # compilation marked.
+    method IMPL-PHASER-DO-REBINDS(RakuAST::IMPL::QASTContext $context, :$captured) {
+        my $stmts := QAST::Stmts.new;
+        my @nodes;
+        # A block clone copies its NEXT, LAST, QUIT and CLOSE phasers,
+        # so a clone site binds those ahead of the clone. Entering the
+        # block binds them all, which is the only site a loop body that
+        # runs immediate, with no clone of its own, ever reaches. The
+        # captured names are the ones BOOTSTRAP !clone_phasers copies
+        # and !capture_phasers walks, and have to stay in step with them.
+        my @names := $captured
+            ?? ['$!NEXT', '$!LAST', '$!QUIT', '$!CLOSE']
+            !! ['$!ENTER', '$!FIRST', '$!NEXT', '$!LAST', '$!QUIT',
+                '$!CLOSE', '$!PRE', '$!POST'];
+        for @names {
+            my $list := nqp::getattr(self, RakuAST::ScopePhaser, $_);
+            if $list {
+                nqp::push(@nodes, $_) for $list;
+            }
+        }
+        unless $captured {
+            if $!LEAVE-ORDER {
+                nqp::push(@nodes, $_[1]) for $!LEAVE-ORDER;
+            }
+            nqp::push(@nodes, $!let) if $!let;
+            nqp::push(@nodes, $!temp) if $!temp;
+        }
+        for @nodes {
+            my $code := nqp::can($_, 'blorst') && nqp::istype($_.blorst, RakuAST::Block)
+                ?? $_.blorst
+                !! $_;
+            if $code.IMPL-DYNAMICALLY-COMPILED {
+                $code.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
+                $stmts.push($code.IMPL-DYNAMIC-DO-REBIND-QAST($context));
+            }
+        }
+        $stmts
+    }
+
     method IMPL-ADD-ENTER-PHASERS-TO-QAST(QAST::Node $qast, QAST::Node $enter-setup) {
         $qast[0].push($enter-setup);
     }
@@ -2508,11 +2515,6 @@ role RakuAST::ScopePhaser {
 
         # Add as phaser.
         $block[0].push($phaser-block);
-    }
-
-    method has-phaser(str $phaser-name --> Bool) {
-        # TOOD: Also check '$!phasers' hash on the meta-object
-        nqp::elems(nqp::getattr(self, RakuAST::ScopePhaser, '$!' ~ $phaser-name) // []) > 0
     }
 
     # Take the phasers of the given kind away, leaving none, so another

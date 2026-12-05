@@ -2988,41 +2988,42 @@ class RakuAST::Block
     }
 
     method IMPL-FATALIZE() {
-        self.get-implicit-lookups[1].resolution.compile-time-value;
+        nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value
     }
 
     method IMPL-FATALIZE-RESOLVED() {
-        self.get-implicit-lookups[1].is-resolved
+        nqp::atpos(self.get-implicit-lookups,1).is-resolved
     }
 
-    method IMPL-IS-IN-METHOD() {
-        $!is-in-method
+    method IMPL-IS-IN-METHOD() { $!is-in-method }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr_i(self,RakuAST::Block,'$!is-in-method',1)
+          if $resolver.find-attach-target('method');
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if $resolver.find-attach-target('method') {
-            nqp::bindattr_i(self, RakuAST::Block, '$!is-in-method', True);
-        }
-    }
-
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $!body.to-begin-time($resolver, $context); # In case it's the default we created in the ctor.
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # In case it's the default we created in the ctor.
+        $!body.to-begin-time($resolver, $context);
 
         # Make sure that our placeholder signature has resolutions performed,
         # and that we don't produce a topic parameter.
-        my $placeholder-signature := self.placeholder-signature;
-        if $placeholder-signature {
+        if (my $placeholder-signature := self.placeholder-signature) {
             $placeholder-signature.IMPL-BEGIN($resolver, $context);
-            if $!implicit-topic-mode > 0 {
-                my $topic := self.IMPL-UNWRAP-LIST(self.get-implicit-declarations)[0];
-                $topic.set-parameter(False);
-            }
+            nqp::atpos(
+              self.get-implicit-declarations,0
+            ).set-parameter(False)
+              if $!implicit-topic-mode > 0;
         }
 
         self.IMPL-STUB-PHASERS($resolver, $context);
-
         self.IMPL-STUB-CODE($resolver, $context);
-
         Nil
     }
 
@@ -3037,55 +3038,66 @@ class RakuAST::Block
     method IMPL-PRODUCE-META-OBJECT() {
         my $block := self.stubbed-meta-object;
 
-        # Create block object and install signature. If it doesn't have one, then
-        # we can create it based upon the implicit topic it may or may not have.
+        # Create block object and install signature. If it doesn't have one,
+        # then we can create it based upon the implicit topic it may or may
+        # not have.
         my $signature := self.signature || self.placeholder-signature;
+
         if $signature {
-            nqp::bindattr($block, Code, '$!signature', $signature.meta-object);
-            nqp::bindattr($signature.meta-object, Signature, '$!code', $block);
+            my $meta := $signature.meta-object;
+            nqp::bindattr($block,Code,'$!signature',$meta);
+            nqp::bindattr($meta,Signature,'$!code',$block);
         }
         elsif $!implicit-topic-mode > 0 {
             my constant REQUIRED-TOPIC-PARAM := -> {
                 my $param := nqp::create(Parameter);
-                nqp::bindattr_s($param, Parameter, '$!variable_name', '$_');
-                nqp::bindattr($param, Parameter, '$!type', Mu);
-                nqp::bindattr_i($param, Parameter, '$!flags',
-                    nqp::const::SIG_ELEM_IS_RAW);
+                nqp::bindattr_s($param,Parameter,'$!variable_name','$_');
+                nqp::bindattr(  $param,Parameter,'$!type',Mu);
+                nqp::bindattr_i($param,Parameter,'$!flags',
+                  nqp::const::SIG_ELEM_IS_RAW
+                );
                 $param
             }();
             my constant OPTIONAL-TOPIC-PARAM := -> {
                 my $param := nqp::create(Parameter);
-                nqp::bindattr_s($param, Parameter, '$!variable_name', '$_');
-                nqp::bindattr($param, Parameter, '$!type', Mu);
-                nqp::bindattr_i($param, Parameter, '$!flags',
-                    nqp::const::SIG_ELEM_IS_RAW
+                nqp::bindattr_s($param,Parameter,'$!variable_name', '$_');
+                nqp::bindattr(  $param,Parameter,'$!type', Mu);
+                nqp::bindattr_i($param,Parameter,'$!flags',
+                  nqp::const::SIG_ELEM_IS_RAW
                     +| nqp::const::SIG_ELEM_IS_OPTIONAL
-                    +| nqp::const::SIG_ELEM_DEFAULT_FROM_OUTER);
+                    +| nqp::const::SIG_ELEM_DEFAULT_FROM_OUTER
+                );
                 $param
             }();
+
             # The Parameter holds no per-block state and can be shared, but
             # each block needs its own Signature: the Binder's trial bind
             # invokes under the signature's $!code, so the backlink must
             # point at this block.
             my int $optional := $!implicit-topic-mode == 1;
             my $sig := nqp::create(Signature);
-            nqp::bindattr($sig, Signature, '@!params',
-                [$optional ?? OPTIONAL-TOPIC-PARAM !! REQUIRED-TOPIC-PARAM]);
-            nqp::bindattr_i($sig, Signature, '$!arity', $optional ?? 0 !! 1);
-            nqp::bindattr($sig, Signature, '$!count', nqp::box_i(1, Int));
-            nqp::bindattr($sig, Signature, '$!code', $block);
-            nqp::bindattr($block, Code, '$!signature', $sig);
+            nqp::bindattr($sig,Signature,'@!params',
+              [$optional ?? OPTIONAL-TOPIC-PARAM !! REQUIRED-TOPIC-PARAM]
+            );
+            nqp::bindattr_i($sig,Signature,'$!arity',nqp::not_i($optional));
+            nqp::bindattr(  $sig,Signature,'$!count',nqp::box_i(1, Int));
+            nqp::bindattr(  $sig,Signature,'$!code',$block);
+
+            nqp::bindattr($block,Code,'$!signature',$sig);
         }
+
         # Code.arity and Code.count read the signature unguarded, so a block
         # with neither gets an empty one.
         else {
             my $sig := nqp::create(Signature);
-            nqp::bindattr($sig, Signature, '@!params', []);
-            nqp::bindattr_i($sig, Signature, '$!arity', 0);
-            nqp::bindattr($sig, Signature, '$!count', nqp::box_i(0, Int));
-            nqp::bindattr($sig, Signature, '$!code', $block);
-            nqp::bindattr($block, Code, '$!signature', $sig);
+            nqp::bindattr(  $sig,Signature,'@!params',[]);
+            nqp::bindattr_i($sig,Signature,'$!arity',0);
+            nqp::bindattr(  $sig,Signature,'$!count',nqp::box_i(0,Int));
+            nqp::bindattr(  $sig,Signature,'$!code',$block);
+
+            nqp::bindattr($block,Code,'$!signature',$sig);
         }
+
         self.add-phasers-to-code-object($block);
         $block
     }
@@ -3099,19 +3111,23 @@ class RakuAST::Block
                            Bool :$tested
     ) {
         my $stmts := self.body.statement-list;
-        return Nil unless $stmts.IMPL-IS-SINGLE-EXPRESSION;
-        my $expression := $stmts.code-statements[0].expression;
-        return Nil unless self.IMPL-WHATEVERCODE-IN($expression, $tested ?? 1 !! 0);
+        if $stmts.IMPL-IS-SINGLE-EXPRESSION {
+            my $expression := nqp::atpos($stmts.code-statements,0).expression;
+            if self.IMPL-WHATEVERCODE-IN($expression, $tested ?? 1 !! 0) {
 
-        # This sorry takes the place of the worry about a WhateverCode that a
-        # short-circuit operator in the block tests first.
-        $expression.visit-dfs(-> $node {
-            $node.IMPL-SUPERSEDE-FIRST-TESTED-WORRY
-              if nqp::istype($node, RakuAST::WhateverApplicable);
-            !nqp::istype($node, RakuAST::Code)
-        });
-        $resolver.build-exception('X::Syntax::Malformed',
-          :what('double closure; WhateverCode is already a closure without curlies, so either remove the curlies or use valid parameter syntax instead of *'))
+                # This sorry takes the place of the worry about a WhateverCode
+                # that a short-circuit operator in the block tests first.
+                $expression.visit-dfs(-> $node {
+                    $node.IMPL-SUPERSEDE-FIRST-TESTED-WORRY
+                      if nqp::istype($node, RakuAST::WhateverApplicable);
+                    !nqp::istype($node, RakuAST::Code)
+                });
+
+                $resolver.build-exception('X::Syntax::Malformed',
+                  :what('double closure; WhateverCode is already a closure without curlies, so either remove the curlies or use valid parameter syntax instead of *')
+                )
+            }
+        }
     }
 
     # Whether a WhateverCode is or decides the value of the expression, or,

@@ -1366,33 +1366,42 @@ class RakuAST::LexicalFixup
   is RakuAST::Node
   does RakuAST::Declaration
 {
-    has RakuAST::Block $!block;
-    has RakuAST::IMPL::FixupList      $!fixup-list;
-    has Mu             $!role;
+    has RakuAST::Block           $!block;
+    has RakuAST::IMPL::FixupList $!fixup-list;
+    has Mu                       $!role;
 
     method new(Mu $role) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::LexicalFixup, '$!block', RakuAST::Block);
-        nqp::bindattr($obj, RakuAST::LexicalFixup, '$!fixup-list', LexicalFixup);
-        nqp::bindattr($obj, RakuAST::LexicalFixup, '$!role', $role);
+        nqp::bindattr($obj,RakuAST::LexicalFixup,'$!block',RakuAST::Block);
+        nqp::bindattr($obj,RakuAST::LexicalFixup,'$!fixup-list',LexicalFixup);
+        nqp::bindattr($obj,RakuAST::LexicalFixup,'$!role',$role);
         $obj.replace-scope('my');
         $obj
     }
 
-    method set-block(RakuAST::Block $block, RakuAST::IMPL::FixupList $fixup-list) {
-        nqp::bindattr(self, RakuAST::LexicalFixup, '$!block', $block);
-        nqp::bindattr(self, RakuAST::LexicalFixup, '$!fixup-list', $fixup-list);
+    method set-block(
+                RakuAST::Block $block,
+      RakuAST::IMPL::FixupList $fixup-list
+    ) {
+        nqp::bindattr(self,RakuAST::LexicalFixup,'$!block',$block);
+        nqp::bindattr(self,RakuAST::LexicalFixup,'$!fixup-list',$fixup-list);
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $stmts := QAST::Stmts.new($!role.IMPL-QAST-BODY($context, :blocktype<immediate>));
-        if $!block {
-            $stmts.push($!block.IMPL-QAST-DECL-CODE($context));
-            $stmts.push(QAST::Op.new(
-                :op('callmethod'), :name('resolve'),
-                QAST::WVal.new( :value($!fixup-list) ),
-                QAST::Op.new( :op('takeclosure'), $!block.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>)),
-            ));
+        my $stmts := QAST::Stmts.new(
+          $!role.IMPL-QAST-BODY($context, :blocktype<immediate>)
+        );
+
+        if (my $block := $!block) {
+            $stmts.push($block.IMPL-QAST-DECL-CODE($context));
+            $stmts.push(QAST::Op.new(:op<callmethod>, :name<resolve>,
+              QAST::WVal.new(:value($!fixup-list)),
+              QAST::Op.new(:op<takeclosure>,
+                $block.IMPL-QAST-BLOCK(
+                  $context, :blocktype<declaration_static>)
+                ),
+              )
+            );
         }
         $stmts
     }
@@ -1409,9 +1418,7 @@ class RakuAST::ExpressionThunk
   does RakuAST::BeginTime
 {
     has RakuAST::ExpressionThunk $.next;
-    has RakuAST::Signature $!signature;
-
-    method needs-sink-call() { False }
+    has RakuAST::Signature       $!signature;
 
     # A callback producing QAST (or Mu) to run at the start of the thunk body,
     # before the wrapped expression. A callback, not stored QAST, because its
@@ -1426,27 +1433,39 @@ class RakuAST::ExpressionThunk
     # scope around it to declare the guards of its state initializers.
     has int $!compiled-alone;
 
+    # Set when the thunk's user takes a value in the thunk's place, as a
+    # thunky operator does with its operands.
+    has int $!user-takes-value;
+
+    # Set when the thunk evaluates to its expression's `.not`, as the
+    # condition of an until loop does.
+    has int $!negated;
+
+    method new() { nqp::create(self) }
+
+    method set-next(RakuAST::ExpressionThunk $next) {
+        nqp::bindattr(self, RakuAST::ExpressionThunk, '$!next', $next);
+        Nil
+    }
+
+    method needs-sink-call() { False }
+    method thunk-kind() { self.HOW.name(self) }
+    method thunk-details() { '' }
+    method declare-topic() { False }
+
     method IMPL-SET-COMPILED-ALONE() {
         nqp::bindattr_i(self, RakuAST::ExpressionThunk, '$!compiled-alone', 1);
         Nil
     }
 
-    method IMPL-COMPILED-ALONE() { $!compiled-alone ?? True !! False }
-
-    # Set when the thunk's user takes a value in the thunk's place, as a
-    # thunky operator does with its operands.
-    has int $!user-takes-value;
+    method IMPL-COMPILED-ALONE() { $!compiled-alone }
 
     method IMPL-SET-USER-TAKES-VALUE() {
-        nqp::bindattr_i(self, RakuAST::ExpressionThunk, '$!user-takes-value', 1);
+        nqp::bindattr_i(self,RakuAST::ExpressionThunk,'$!user-takes-value',1);
         Nil
     }
 
     method IMPL-USER-TAKES-VALUE() { $!user-takes-value }
-
-    # Set when the thunk evaluates to its expression's `.not`, as the
-    # condition of an until loop does.
-    has int $!negated;
 
     method IMPL-SET-NEGATED() {
         nqp::bindattr_i(self, RakuAST::ExpressionThunk, '$!negated', 1);
@@ -1457,116 +1476,142 @@ class RakuAST::ExpressionThunk
     # expression. A state guard, and a `once` outside a curry, which is code of
     # its own, belong to the frame around, unless a thunk is compiled alone.
     method IMPL-DECLARES-IMPLICIT-STATE(RakuAST::Node $node, :$alone) {
-        nqp::istype($node, RakuAST::ImplicitDeclarations)
-          && ($alone || !nqp::istype($node, RakuAST::StateInitGuard)
-                && (!nqp::istype($node, RakuAST::StatementPrefix::Once)
-                      || nqp::istype(self, RakuAST::PrimeThunk)))
-    }
-
-    method new() {
-        nqp::create(self)
-    }
-
-    method set-next(RakuAST::ExpressionThunk $next) {
-        nqp::bindattr(self, RakuAST::ExpressionThunk, '$!next', $next);
-        Nil
+        nqp::istype($node,RakuAST::ImplicitDeclarations)
+          && ($alone || !nqp::istype($node,RakuAST::StateInitGuard)
+                && (!nqp::istype($node,RakuAST::StatementPrefix::Once)
+                      || nqp::istype(self,RakuAST::PrimeThunk)
+                   )
+             )
     }
 
     method IMPL-SET-PRELUDE-PRODUCER(Mu $producer) {
-        nqp::bindattr(self, RakuAST::ExpressionThunk, '$!prelude-producer', $producer);
+        nqp::bindattr(self,RakuAST::ExpressionThunk,'$!prelude-producer',
+          $producer
+        );
         Nil
     }
 
     # A block another compilation formed, as a role body forms those of the
     # code in it, has a prelude taking closures of routines only that
     # compilation holds. Compiled on its own, the thunk forms a block of its own.
-    method IMPL-BLOCK-COMPILED-ALONE(RakuAST::IMPL::QASTContext $context, Mu $block) {
-        return $block unless nqp::isconcrete($!prelude-producer);
-        my $own := self.IMPL-QAST-FORM-BLOCK($context, :blocktype<declaration_static>,
-          :expression($!formed-expression));
-        $own.code_object(self.meta-object);
-        $own.set-cuid($block.cuid);
-        $own
+    method IMPL-BLOCK-COMPILED-ALONE(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $block
+    ) {
+        if nqp::isconcrete($!prelude-producer) {
+            my $own := self.IMPL-QAST-FORM-BLOCK(
+              $context,
+              :blocktype<declaration_static>,
+              :expression($!formed-expression)
+            );
+            $own.code_object(self.meta-object);
+            $own.set-cuid($block.cuid);
+            $own
+        }
+        else {
+            $block
+        }
     }
 
-    method thunk-kind() {
-        self.HOW.name(self)
-    }
-
-    method thunk-details() {
-        ''
-    }
-
-    method declare-topic() {
-        False
-    }
-
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-STUB-CODE($resolver, $context);
-
         Nil
     }
 
-    # A compilation of the thunk at BEGIN time declares the expression when it is
-    # code the thunk does not, and what the frame around declares for it. One on
-    # its own, as a constant's value is, declares the code a scope around would too.
-    method IMPL-EXTRA-BEGIN-TIME-DECLS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    # A compilation of the thunk at BEGIN time declares the expression
+    # when it is code the thunk does not, and what the frame around
+    # declares for it. One on its own, as a constant's value is, declares
+    # the code a scope around would too.
+    method IMPL-EXTRA-BEGIN-TIME-DECLS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $formed-expression := $!formed-expression;
+
         my @decls := self.IMPL-DECLS-LEFT-AROUND($context);
         if $!compiled-alone {
-            nqp::push(@decls, $_) for $!formed-expression.IMPL-SCOPE-OWNED-CODE-WITHIN;
+            nqp::push(@decls,$_)
+              for $formed-expression.IMPL-SCOPE-OWNED-CODE-WITHIN;
         }
-        if nqp::istype($!formed-expression, RakuAST::Code)
-          && !$!formed-expression.IMPL-CODE-DECLARED-BY-THUNK {
-            nqp::unshift(@decls, $!formed-expression);
+
+        if nqp::istype($formed-expression,RakuAST::Code)
+          && !$formed-expression.IMPL-CODE-DECLARED-BY-THUNK {
+            nqp::unshift(@decls,$formed-expression);
+
             # A statement prefix leaves its state to the scope around it, the
             # anonymous state among it already in the list.
-            if nqp::can($!formed-expression, 'IMPL-STATE-FOR-SCOPE-AROUND') {
+            if nqp::can($formed-expression,'IMPL-STATE-FOR-SCOPE-AROUND') {
                 my %listed;
-                %listed{nqp::objectid($_)} := 1 for @decls;
-                for $!formed-expression.IMPL-STATE-FOR-SCOPE-AROUND {
-                    nqp::push(@decls, $_) unless %listed{nqp::objectid($_)};
+                nqp::bindkey(%listed,nqp::objectid($_),1) for @decls;
+
+                for $formed-expression.IMPL-STATE-FOR-SCOPE-AROUND {
+                    nqp::push(@decls,$_)
+                      unless nqp::atkey(%listed,nqp::objectid($_));
                 }
             }
         }
         @decls
     }
 
-    # What the frame around the thunk declares for the expression, its variables,
-    # state guards and multi candidates. A thunk compiled on its own leaves to its
-    # compilation only the anonymous state its block does not declare.
+    # What the frame around the thunk declares for the expression, its
+    # variables, state guards and multi candidates. A thunk compiled on
+    # its own leaves to its compilation only the anonymous state its
+    # block does not declare.
     method IMPL-DECLS-LEFT-AROUND(RakuAST::IMPL::QASTContext $context) {
         my @decls;
-        return @decls unless nqp::isconcrete($!formed-expression);
-        my int $alone := $!compiled-alone;
-        my %seen;
-        my $collect := -> $node {
-            unless %seen{nqp::objectid($node)}++ {
-                if nqp::istype($node, RakuAST::ImplicitDeclarations)
-                  && !self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
-                    for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
-                        nqp::push(@decls, $decl)
-                          if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State)
-                          && $decl.is-simple-lexical-declaration;
+        if nqp::isconcrete(my $formed-expression := $!formed-expression) {
+            my int $alone := $!compiled-alone;
+            my %seen;
+            my $collect := -> $node {
+                unless nqp::existskey(%seen,nqp::objectid($node)) {
+                    nqp::bindkey(%seen,nqp::objectid($node),0);
+
+                    if nqp::istype($node,RakuAST::ImplicitDeclarations)
+                      && !self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
+                        for self.IMPL-UNWRAP-LIST(
+                          $node.get-implicit-declarations()
+                        ) -> $decl {
+                            nqp::push(@decls,$decl)
+                              if nqp::istype(
+                                   $decl,
+                                   RakuAST::VarDeclaration::Implicit::State
+                                 )
+                              && $decl.is-simple-lexical-declaration;
+                        }
+                    }
+
+                    if nqp::istype($node,RakuAST::VarDeclaration::Simple)
+                      && $node.is-simple-lexical-declaration {
+                        nqp::push(@decls,$node)
+                          if nqp::istype(
+                               $node,RakuAST::VarDeclaration::Anonymous
+                             )
+                          ?? $node.scope eq 'state'
+                          !! nqp::not_i($alone);
+                    }
+
+                    if nqp::not_i($alone)
+                      && nqp::istype($node,RakuAST::Routine)
+                      && $node.multiness eq 'multi'
+                      && $node.IMPL-DECLARED-BY-ITS-SCOPE {
+                        my $lexical :=
+                          $node.IMPL-CANDIDATE-BEGIN-TIME-DECL($context);
+                        nqp::push(@decls,$lexical) if nqp::isconcrete($lexical);
                     }
                 }
-                if nqp::istype($node, RakuAST::VarDeclaration::Simple) && $node.is-simple-lexical-declaration {
-                    my int $anonymous := nqp::istype($node, RakuAST::VarDeclaration::Anonymous);
-                    nqp::push(@decls, $node)
-                      if $anonymous ?? $node.scope eq 'state' !! !$alone;
-                }
-                if !$alone && nqp::istype($node, RakuAST::Routine) && $node.multiness eq 'multi'
-                  && $node.IMPL-DECLARED-BY-ITS-SCOPE {
-                    my $lexical := $node.IMPL-CANDIDATE-BEGIN-TIME-DECL($context);
-                    nqp::push(@decls, $lexical) if nqp::isconcrete($lexical);
-                }
-            }
-        };
-        $collect($!formed-expression);
-        my @todo := [$!formed-expression];
-        while @todo {
-            @todo.shift.visit-children: -> $node {
-                $collect($node);
-                @todo.push($node) unless nqp::istype($node, RakuAST::LexicalScope);
+            };
+            $collect($formed-expression);
+
+            my @todo := [$formed-expression];
+            while @todo {
+                @todo.shift.visit-children(-> $node {
+                    $collect($node);
+                    @todo.push($node)
+                      unless nqp::istype($node,RakuAST::LexicalScope);
+                });
             }
         }
         @decls
@@ -1576,12 +1621,13 @@ class RakuAST::ExpressionThunk
     # into the passed `$target`. If there is a next thunk in `$!next` then it
     # should be compiled recursively and the expression passed along; otherwise,
     # the expression itself should be compiled and used as the body.
-    method IMPL-THUNK-CODE-QAST(RakuAST::IMPL::QASTContext $context, Mu $target,
-            RakuAST::Expression $expression) {
-
-        my $block := self.IMPL-QAST-BLOCK($context, :$expression);
+    method IMPL-THUNK-CODE-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $target,
+             RakuAST::Expression $expression
+    ) {
         # Link and push the produced code block.
-        $target.push($block);
+        $target.push(self.IMPL-QAST-BLOCK($context, :$expression));
     }
 
     # Whether the thunk produces a block of its own. One that does not
@@ -1591,7 +1637,7 @@ class RakuAST::ExpressionThunk
     # Whether the thunk declares the code it evaluates, as one forming a block
     # does unless it is compiled on its own, which leaves that to its wrapper.
     method IMPL-DECLARES-EVALUATED-CODE() {
-        self.IMPL-FORMS-BLOCK && !$!compiled-alone ?? True !! False
+        self.IMPL-FORMS-BLOCK && !$!compiled-alone
     }
 
     # Whether the expression is evaluated in this thunk's block, which is
@@ -1601,105 +1647,142 @@ class RakuAST::ExpressionThunk
     # wrong static outer.
     method IMPL-EVALUATES-EXPRESSION() {
         my $next := $!next;
-        while $next {
-            return False if $next.IMPL-FORMS-BLOCK;
-            $next := $next.next;
-        }
-        True
+        nqp::while(
+          $next && !$next.IMPL-FORMS-BLOCK,
+          $next := $next.next
+        );
+        !$next
     }
 
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context,
-            str :$blocktype, RakuAST::Expression :$expression!) {
-        nqp::bindattr(self, RakuAST::ExpressionThunk, '$!formed-expression', $expression);
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression!
+    ) {
+        nqp::bindattr(self,RakuAST::ExpressionThunk,'$!formed-expression',
+          $expression
+        );
+
         # From the block, compiling the signature.
         my $signature := self.IMPL-GET-OR-PRODUCE-SIGNATURE;
-        my $stmts := QAST::Stmts.new();
+        my $stmts     := QAST::Stmts.new;
+
         for self.IMPL-UNWRAP-LIST($signature.parameters) {
-            $stmts.push($_.target.IMPL-QAST-DECL($context)) if $_.target.lexical-name ne '$_' || self.declare-topic;
+            $stmts.push($_.target.IMPL-QAST-DECL($context))
+              if $_.target.lexical-name ne '$_'
+              || self.declare-topic;
         }
         $stmts.push($signature.IMPL-QAST-BINDINGS($context));
-        my $block :=
-            self.IMPL-SET-NODE(
-                QAST::Block.new(
-                    :blocktype('declaration_static'),
-                    $stmts),
-                :key);
+        my $block := self.IMPL-SET-NODE(
+          QAST::Block.new($stmts, :blocktype<declaration_static>),
+          :key
+        );
+
         for self.IMPL-UNWRAP-LIST($signature.parameters) {
             my $target := $_.target;
-            $block.add_local_debug_mapping($target.IMPL-LOWERED-LOCAL-NAME, $target.lexical-name)
-                if nqp::istype($target, RakuAST::ParameterTarget::Term)
-                && $target.IMPL-LOWERED-LOCAL-NAME;
+            $block.add_local_debug_mapping(
+              $target.IMPL-LOWERED-LOCAL-NAME, $target.lexical-name
+            ) if nqp::istype($target,RakuAST::ParameterTarget::Term)
+              && $target.IMPL-LOWERED-LOCAL-NAME;
         }
-        $stmts := QAST::Stmts.new();
-        my $evaluates-expression := self.IMPL-EVALUATES-EXPRESSION;
-        my $alone := $evaluates-expression && $expression.IMPL-THUNK-COMPILED-ALONE;
-        if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) -> $decl {
-                if $decl.is-simple-lexical-declaration {
-                    nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
-                }
+
+        $stmts := QAST::Stmts.new;
+        my int $evaluates-expression := self.IMPL-EVALUATES-EXPRESSION;
+        my int $alone := $evaluates-expression
+          && $expression.IMPL-THUNK-COMPILED-ALONE;
+
+        if nqp::istype(self,RakuAST::ImplicitDeclarations) {
+            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations) -> $decl {
+                nqp::push($stmts,$decl.IMPL-QAST-DECL($context))
+                  if $decl.is-simple-lexical-declaration;
             }
         }
-        if $evaluates-expression && self.IMPL-DECLARES-IMPLICIT-STATE($expression, :$alone) {
-            for self.IMPL-UNWRAP-LIST($expression.get-implicit-declarations()) -> $decl {
-                if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
-                    nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
-                }
+
+        if $evaluates-expression
+          && self.IMPL-DECLARES-IMPLICIT-STATE($expression, :$alone) {
+            for self.IMPL-UNWRAP-LIST(
+              $expression.get-implicit-declarations
+            ) -> $decl {
+                nqp::push($stmts,$decl.IMPL-QAST-DECL($context))
+                  if nqp::istype($decl,RakuAST::VarDeclaration::Implicit::State)
+                  && $decl.is-simple-lexical-declaration;
             }
         }
-        # A `my`-scoped anonymous variable declared in the expression can never
-        # be named from outside, so it belongs to this thunk. Emit its
-        # declaration here rather than leaving it in the enclosing scope, where a
-        # thunk compiled on its own (as a constant's value is) would not find its
-        # storage. State variables keep their own persistence machinery.
-        my $anon-decl := -> $node {
-            nqp::istype($node, RakuAST::VarDeclaration::Anonymous) && $node.scope eq 'my'
+
+        # A `my`-scoped anonymous variable declared in the expression can
+        # never be named from outside, so it belongs to this thunk. Emit
+        # its # declaration here rather than leaving it in the enclosing
+        # scope, where a thunk compiled on its own (as a constant's value
+        # is) would not find its storage. State variables keep their own
+        # persistence machinery.
+        my sub anon-decl($node) {
+            nqp::istype($node,RakuAST::VarDeclaration::Anonymous)
+              && $node.scope eq 'my'
         };
-        if $evaluates-expression && $anon-decl($expression) {
-            nqp::push($stmts, $expression.IMPL-QAST-DECL($context));
-        }
+
+        nqp::push($stmts,$expression.IMPL-QAST-DECL($context))
+          if $evaluates-expression && anon-decl($expression);
+
         # A signature literal, package or code scope the thunk evaluates
         # declares what it holds, so the thunk does not walk into it.
-        my $evaluates-scope := $evaluates-expression
-          && (nqp::istype($expression, RakuAST::FakeSignature)
-            || nqp::istype($expression, RakuAST::Package)
-            || nqp::istype($expression, RakuAST::Code) && nqp::istype($expression, RakuAST::LexicalScope))
-          ?? 1 !! 0;
-        my @code-todo := $evaluates-expression && !$evaluates-scope ?? [$expression] !! [];
+        my int $evaluates-scope := $evaluates-expression
+          && (nqp::istype($expression,RakuAST::FakeSignature)
+                || nqp::istype($expression,RakuAST::Package)
+                || nqp::istype($expression, RakuAST::Code)
+                    && nqp::istype($expression, RakuAST::LexicalScope)
+             );
+
+        my @code-todo;
+        nqp::push(@code-todo,$expression)
+          if $evaluates-expression && nqp::not_i($evaluates-scope);
+
         while @code-todo {
             my $visit := @code-todo.shift;
-            $visit.visit-children: -> $node {
+
+            $visit.visit-children(-> $node {
                 if self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
-                    for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
-                        if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
-                            nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
-                        }
+                    for self.IMPL-UNWRAP-LIST(
+                      $node.get-implicit-declarations
+                    ) -> $decl {
+                        nqp::push($stmts,$decl.IMPL-QAST-DECL($context))
+                          if nqp::istype(
+                               $decl,RakuAST::VarDeclaration::Implicit::State
+                             )
+                          && $decl.is-simple-lexical-declaration;
                     }
                 }
-                if $anon-decl($node) {
-                    nqp::push($stmts, $node.IMPL-QAST-DECL($context));
-                }
-                unless nqp::istype($node, RakuAST::LexicalScope) {
-                    @code-todo.push($node);
-                }
-            }
+                nqp::push($stmts, $node.IMPL-QAST-DECL($context))
+                  if anon-decl($node);
+
+                @code-todo.push($node)
+                  unless nqp::istype($node,RakuAST::LexicalScope);
+            });
         }
 
         if $evaluates-expression {
+
             # Code the thunk evaluates has this block as its outer, so a topic
             # the thunk declares is the one it sees.
-            if nqp::istype($expression, RakuAST::FakeSignature) {
-                $stmts.push($expression.block.IMPL-QAST-DECL-CODE($context));
+            if nqp::istype($expression,RakuAST::FakeSignature) {
+                $stmts.push(
+                  $expression.block.IMPL-QAST-DECL-CODE($context)
+                );
             }
-            elsif nqp::istype($expression, RakuAST::Package) {
-                $stmts.push($expression.IMPL-QAST-DECLS-WHERE-EVALUATED($context));
+            elsif nqp::istype($expression,RakuAST::Package) {
+                $stmts.push(
+                  $expression.IMPL-QAST-DECLS-WHERE-EVALUATED($context)
+                );
             }
             elsif $expression.IMPL-CODE-DECLARED-BY-THUNK {
-                $stmts.push($expression.IMPL-QAST-DECL-CODE($context));
+                $stmts.push(
+                  $expression.IMPL-QAST-DECL-CODE($context)
+                );
             }
+
             unless $evaluates-scope {
-                my $nested-blocks := $expression.IMPL-QAST-NESTED-BLOCK-DECLS($context);
-                $stmts.push($nested-blocks) if nqp::elems($nested-blocks.list);
+                my $nested-blocks :=
+                  $expression.IMPL-QAST-NESTED-BLOCK-DECLS($context);
+                $stmts.push($nested-blocks) if $nested-blocks;
             }
         }
 
@@ -1713,22 +1796,29 @@ class RakuAST::ExpressionThunk
 
         # If there's an inner thunk the body evaluates to that.
         if $!next {
-            $!next.IMPL-THUNK-CODE-QAST($context, $block[nqp::elems($block) - 1], $expression);
+            $!next.IMPL-THUNK-CODE-QAST(
+              $context, nqp::atpos($block,nqp::elems($block) - 1), $expression
+            );
             my $value := $!next.IMPL-THUNK-VALUE-QAST($context);
             $block.push(self.IMPL-NEGATE-IF-SET($value)) if $value;
         }
 
         # Otherwise, we evaluate to the expression.
         else {
-            my $qast := self.IMPL-THUNK-TWEAK-EXPRESSION($context,
-                $expression.IMPL-EXPR-QAST($context));
-            $qast := QAST::Op.new( :op('p6sink'), $qast ) if $expression.needs-sink-call && $expression.sunk;
+            my $qast := self.IMPL-THUNK-TWEAK-EXPRESSION(
+              $context, $expression.IMPL-EXPR-QAST($context)
+            );
+            $qast := QAST::Op.new(:op<p6sink>, $qast )
+              if $expression.needs-sink-call && $expression.sunk;
+
             $qast := self.IMPL-NEGATE-IF-SET($qast);
+
             # A thunk compiled on its own at BEGIN time is located at the start
             # of its expression, so its frame reports the file and line of it.
             $block.push($!compiled-alone
               ?? $expression.IMPL-SET-NODE(QAST::Stmts.new($qast), :start)
-              !! $qast);
+              !! $qast
+            );
         }
 
         $block
@@ -1736,7 +1826,7 @@ class RakuAST::ExpressionThunk
 
     method IMPL-NEGATE-IF-SET(Mu $qast) {
         $!negated
-          ?? QAST::Op.new( :op('callmethod'), :name('not'), $qast )
+          ?? QAST::Op.new(:op<callmethod>, :name<not>, $qast)
           !! $qast
     }
 
@@ -1753,44 +1843,51 @@ class RakuAST::ExpressionThunk
 
     # The signature for the code object produced. Defaults to the empty
     # signature; override to produce something else
-    method IMPL-THUNK-SIGNATURE() {
-        RakuAST::Signature.new
-    }
+    method IMPL-THUNK-SIGNATURE() { RakuAST::Signature.new }
 
     # A method to tweak the expression QAST that is produced. Override it
     # to do such a tweak.
-    method IMPL-THUNK-TWEAK-EXPRESSION(RakuAST::IMPL::QASTContext $context, Mu $qast) {
+    method IMPL-THUNK-TWEAK-EXPRESSION(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
         $qast
     }
 
     # A callback for when the thunk meta-object is produced, potentially to
     # update some other meta-object that wants to reference it.
-    method IMPL-THUNK-META-OBJECT-PRODUCED(Mu $meta) {
-    }
+    method IMPL-THUNK-META-OBJECT-PRODUCED(Mu $meta) { }
 
     method IMPL-GET-OR-PRODUCE-SIGNATURE() {
-        $!signature // nqp::bindattr(self, RakuAST::ExpressionThunk, '$!signature',
-            self.IMPL-THUNK-SIGNATURE)
+        $!signature
+          // nqp::bindattr(self,RakuAST::ExpressionThunk,'$!signature',
+               self.IMPL-THUNK-SIGNATURE
+             )
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        my $code := nqp::create(self.IMPL-THUNK-OBJECT-TYPE);
+        my $code      := nqp::create(self.IMPL-THUNK-OBJECT-TYPE);
         my $signature := self.IMPL-GET-OR-PRODUCE-SIGNATURE;
-        nqp::bindattr($code, Code, '$!signature', $signature.meta-object);
-        nqp::bindattr($signature.meta-object, Signature, '$!code', $code);
+
+        nqp::bindattr($code,Code, '$!signature',$signature.meta-object);
+        nqp::bindattr($signature.meta-object,Signature,'$!code',$code);
         self.IMPL-THUNK-META-OBJECT-PRODUCED($code);
         $code
     }
 
     method IMPL-UPDATE-SIGNATURE() {
-        return Nil unless self.has-meta-object;
-
-        my $code := self.meta-object;
-        nqp::bindattr(self, RakuAST::ExpressionThunk, '$!signature', self.IMPL-THUNK-SIGNATURE);
-        my $signature := $!signature;
-        nqp::bindattr($code, Code, '$!signature', $signature.meta-object);
-        nqp::bindattr($signature.meta-object, Signature, '$!code', $code);
-        self.IMPL-THUNK-META-OBJECT-PRODUCED($code);
+        if self.has-meta-object{
+            my $code := self.meta-object;
+            nqp::bindattr(self,RakuAST::ExpressionThunk,'$!signature',
+              self.IMPL-THUNK-SIGNATURE
+            );
+            my $signature := $!signature;
+            nqp::bindattr($code,Code,'$!signature',
+              my $meta-object := $signature.meta-object
+            );
+            nqp::bindattr($meta-object,Signature,'$!code',$code);
+            self.IMPL-THUNK-META-OBJECT-PRODUCED($code);
+        }
     }
 }
 

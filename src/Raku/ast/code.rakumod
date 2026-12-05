@@ -2576,6 +2576,85 @@ class RakuAST::Block
     # statements inline instead of calling the block each iteration.
     has int $!flatten-approved;
 
+    method new(RakuAST::Blockoid :$body,
+                            Bool :$implicit-topic,
+                            Bool :$required-topic,
+                            Bool :$exception,
+                            Bool :$may-have-signature,
+        RakuAST::Doc::Declarator :$WHY,
+              # ignored, just for compatability with Routine
+              RakuAST::Signature :$signature,
+              # ignored for now, see #5997
+                             str :$multiness
+    ) {
+        my $obj := nqp::create(self);
+        nqp::bindattr($obj, RakuAST::Block, '$!body', $body // RakuAST::Blockoid.new);
+        nqp::bindattr_i($obj, RakuAST::Block, '$!may-have-signature', $may-have-signature ?? 1 !! 0);
+        $obj.set-implicit-topic($implicit-topic // True, :required($required-topic), :$exception);
+        $obj.set-WHY($WHY);
+        $obj
+    }
+
+    # Helper method to return if there are any whenevers in this block,
+    # either directly, or in any embedded blocks.
+    method any-whenevers() { self.body.statement-list.any-whenevers }
+
+    method may-have-signature() {
+        $!may-have-signature ?? True !! False
+    }
+
+    method set-may-have-signature(Bool $may-have-signature) {
+        nqp::bindattr_i(self, RakuAST::Block, '$!may-have-signature', $may-have-signature ?? 1 !! 0);
+    }
+
+    method replace-body(RakuAST::Blockoid $new-body) {
+        nqp::bindattr(self, RakuAST::Block, '$!body', $new-body);
+        Nil
+    }
+
+    method set-implicit-topic(Bool $implicit, Bool :$required, Bool :$exception, Bool :$local) {
+        nqp::bindattr_i(self, RakuAST::Block, '$!implicit-topic-mode', $implicit
+            ?? ($exception ?? 3 !!
+                $required  ?? 2 !!
+                              1)
+            !! $local ?? -1 !! 0);
+        Nil
+    }
+
+    method implicit-topic(--> Bool) { $!implicit-topic-mode == 1 ?? Bool !! $!implicit-topic-mode > 1 }
+    method required-topic() { $!implicit-topic-mode > 1 ?? True !! Bool }
+    method exception()      { $!implicit-topic-mode > 2 ?? True !! Bool }
+
+    method set-fresh-variables(Bool :$match, Bool :$exception) {
+        nqp::bindattr_i(self, RakuAST::Block, '$!fresh-match', $match ?? 1 !! 0);
+        nqp::bindattr_i(self, RakuAST::Block, '$!fresh-exception', $exception ?? 1 !! 0);
+    }
+
+    method set-no-implicit-match() {
+        nqp::bindattr_i(self, RakuAST::Block, '$!no-implicit-match', 1);
+        Nil
+    }
+
+    method attach-target-names() {
+        self.IMPL-WRAP-LIST(['block'])
+    }
+
+    method propagate-sink(Bool $is-sunk) {
+        my $body-sunk := $is-sunk && !self.needs-result;
+        self.set-nil-on-succeed() if $body-sunk;
+        self.IMPL-VISIT-HEADER(-> $trait { $trait.apply-sink(False) });
+        $!body.apply-sink($body-sunk);
+    }
+
+    method bare-block() { self.is-block-statement }
+    method as-block { self }
+
+    method visit-children(Code $visitor) {
+        self.IMPL-VISIT-HEADER($visitor);
+        $visitor($!body);
+        $visitor(self.WHY) if nqp::isconcrete(self.WHY);
+    }
+
     method IMPL-SET-FLATTEN-APPROVED() {
         nqp::bindattr_i(self, RakuAST::Block, '$!flatten-approved', 1)
     }
@@ -2830,76 +2909,6 @@ class RakuAST::Block
         $stmts.push($!body.IMPL-TO-QAST($context));
         $stmts.annotate('flattened-body', 1);
         $stmts
-    }
-
-    method new(RakuAST::Blockoid :$body,
-                            Bool :$implicit-topic,
-                            Bool :$required-topic,
-                            Bool :$exception,
-                            Bool :$may-have-signature,
-        RakuAST::Doc::Declarator :$WHY,
-              # ignored, just for compatability with Routine
-              RakuAST::Signature :$signature,
-              # ignored for now, see #5997
-                             str :$multiness
-    ) {
-        my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Block, '$!body', $body // RakuAST::Blockoid.new);
-        nqp::bindattr_i($obj, RakuAST::Block, '$!may-have-signature', $may-have-signature ?? 1 !! 0);
-        $obj.set-implicit-topic($implicit-topic // True, :required($required-topic), :$exception);
-        $obj.set-WHY($WHY);
-        $obj
-    }
-
-    # Helper method to return if there are any whenevers in this block,
-    # either directly, or in any embedded blocks.
-    method any-whenevers() { self.body.statement-list.any-whenevers }
-
-    method may-have-signature() {
-        $!may-have-signature ?? True !! False
-    }
-
-    method set-may-have-signature(Bool $may-have-signature) {
-        nqp::bindattr_i(self, RakuAST::Block, '$!may-have-signature', $may-have-signature ?? 1 !! 0);
-    }
-
-    method replace-body(RakuAST::Blockoid $new-body) {
-        nqp::bindattr(self, RakuAST::Block, '$!body', $new-body);
-        Nil
-    }
-
-    method set-implicit-topic(Bool $implicit, Bool :$required, Bool :$exception, Bool :$local) {
-        nqp::bindattr_i(self, RakuAST::Block, '$!implicit-topic-mode', $implicit
-            ?? ($exception ?? 3 !!
-                $required  ?? 2 !!
-                              1)
-            !! $local ?? -1 !! 0);
-        Nil
-    }
-
-    method implicit-topic(--> Bool) { $!implicit-topic-mode == 1 ?? Bool !! $!implicit-topic-mode > 1 }
-    method required-topic() { $!implicit-topic-mode > 1 ?? True !! Bool }
-    method exception()      { $!implicit-topic-mode > 2 ?? True !! Bool }
-
-    method set-fresh-variables(Bool :$match, Bool :$exception) {
-        nqp::bindattr_i(self, RakuAST::Block, '$!fresh-match', $match ?? 1 !! 0);
-        nqp::bindattr_i(self, RakuAST::Block, '$!fresh-exception', $exception ?? 1 !! 0);
-    }
-
-    method set-no-implicit-match() {
-        nqp::bindattr_i(self, RakuAST::Block, '$!no-implicit-match', 1);
-        Nil
-    }
-
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['block'])
-    }
-
-    method propagate-sink(Bool $is-sunk) {
-        my $body-sunk := $is-sunk && !self.needs-result;
-        self.set-nil-on-succeed() if $body-sunk;
-        self.IMPL-VISIT-HEADER(-> $trait { $trait.apply-sink(False) });
-        $!body.apply-sink($body-sunk);
     }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
@@ -3227,27 +3236,12 @@ class RakuAST::Block
         }
     }
 
-    method bare-block() {
-        self.is-block-statement
-    }
-
-    method visit-children(Code $visitor) {
-        self.IMPL-VISIT-HEADER($visitor);
-        $visitor($!body);
-        $visitor(self.WHY) if nqp::isconcrete(self.WHY);
-    }
-
-    method IMPL-CAN-INTERPRET() {
-        True
-    }
+    method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         self.meta-object
     }
 
-    method as-block {
-        self
-    }
 }
 
 # A pointy block (-> $foo { ... }).

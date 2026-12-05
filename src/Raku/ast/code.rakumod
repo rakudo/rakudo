@@ -156,6 +156,8 @@ role RakuAST::Code
         nqp::bindattr(self, RakuAST::Code, '$!custom-args', True);
     }
 
+    method signature() { Nil }
+
     method PERFORM-PARSE(
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
@@ -800,12 +802,9 @@ role RakuAST::Code
                     # the runtime lookup reaches the caller's container.
                     elsif nqp::not_i(nqp::existskey(SPECIALS,$name)) {
                         my $lexical := $parse-time-resolver.resolve-lexical($name);
-                        my $of := $lexical
-                          && nqp::istype(
-                               $lexical,
-                               RakuAST::VarDeclaration::Simple
-                             )
-                          ?? $lexical.IMPL-OF-TYPE
+                        my $of := $lexical && nqp::istype(
+                          $lexical,RakuAST::VarDeclaration::Simple
+                        ) ?? $lexical.IMPL-OF-TYPE
                           !! Mu;
                         my int $primspec := nqp::objprimspec($of);
 
@@ -1054,73 +1053,109 @@ role RakuAST::Code
     # The optimize walk over a code object compiled ahead of the unit's
     # optimize phase, or over the node given in its place, with the code
     # object's parse-time resolver so names resolve in its declaring scope.
-    method IMPL-OPTIMIZE-AHEAD-OF-UNIT(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context, RakuAST::Node :$node) {
+    method IMPL-OPTIMIZE-AHEAD-OF-UNIT(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+                   RakuAST::Node :$node
+    ) {
         my $walked := nqp::isconcrete($node) ?? $node !! self;
         my $walk-resolver := $context.parse-time-resolver($!cuid) || $resolver;
+
         # The check phase settles sink states only after this compilation,
         # and the walk and the lowering read them.
         $walked.IMPL-CALCULATE-SINK();
-        my $*NO-CT-DISPATCH := nqp::existskey(nqp::getenvhash(), 'RAKUDO_NO_CT_DISPATCH');
+        my $*NO-CT-DISPATCH :=
+          nqp::existskey(nqp::getenvhash,'RAKUDO_NO_CT_DISPATCH');
         my int $enclosing-ahead      := $walk-resolver.IMPL-AHEAD-OF-UNIT-WALK;
         my int $enclosing-structural := $walk-resolver.IMPL-STRUCTURAL-WALK;
         my int $scope-depth          := $walk-resolver.IMPL-SCOPE-DEPTH;
         my int $package-depth        := $walk-resolver.IMPL-PACKAGE-DEPTH;
-        $walk-resolver.IMPL-SET-AHEAD-OF-UNIT-WALK(1,
-            nqp::istrue(nqp::ifnull(nqp::getlexdyn('$*COMPILING_CORE_SETTING'), 0)) ?? 1 !! 0);
+
+        $walk-resolver.IMPL-SET-AHEAD-OF-UNIT-WALK(
+          1, nqp::istrue(nqp::getlexdyn('$*COMPILING_CORE_SETTING'))
+        );
+
         # The resolver outlives this walk, so its stacks and flags go back
         # to what they were, whether the walk returns or throws.
         {
             CATCH {
                 $walk-resolver.IMPL-UNWIND-SCOPES($scope-depth);
                 $walk-resolver.IMPL-UNWIND-PACKAGES($package-depth);
-                $walk-resolver.IMPL-SET-AHEAD-OF-UNIT-WALK($enclosing-ahead, $enclosing-structural);
+                $walk-resolver.IMPL-SET-AHEAD-OF-UNIT-WALK(
+                  $enclosing-ahead, $enclosing-structural
+                );
                 nqp::rethrow($_);
             }
             $walked.IMPL-OPTIMIZE($walk-resolver);
+
             # The walk offers each child to the marks, so an expression
             # walked as the top node takes its own marks here.
             $walked.IMPL-OPTIMIZE-EXPRESSION($walk-resolver, $walked)
-                if nqp::isconcrete($node);
+              if nqp::isconcrete($node);
         }
-        $walk-resolver.IMPL-SET-AHEAD-OF-UNIT-WALK($enclosing-ahead, $enclosing-structural);
+        $walk-resolver.IMPL-SET-AHEAD-OF-UNIT-WALK(
+          $enclosing-ahead, $enclosing-structural
+        );
         Nil
     }
 
-    method IMPL-COMPILE-DYNAMICALLY(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context, Mu $block) {
-        nqp::bindattr_i(self, RakuAST::Code, '$!dynamically-compiled', 1);
-        my $wrapper := QAST::Block.new(QAST::Stmts.new(), nqp::clone($block));
+    method IMPL-COMPILE-DYNAMICALLY(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $block
+    ) {
+        nqp::bindattr_i(self,RakuAST::Code,'$!dynamically-compiled',1);
+
+        my $wrapper := QAST::Block.new(QAST::Stmts.new, nqp::clone($block));
+        my $first   := nqp::atpos($wrapper,0);
         $wrapper.annotate('DYN_COMP_WRAPPER', 1);
 
         # Parse-time resolver if still cached; else call-site resolver.
-        my $parse-time-resolver := $context.parse-time-resolver($!cuid) || $resolver;
+        my $parse-time-resolver :=
+          $context.parse-time-resolver($!cuid) || $resolver;
         my $package := $parse-time-resolver.current-package;
         $context.ensure-sc($package);
 
         my $comp-unit := $resolver.find-attach-target("compunit");
-        # When $comp-unit.is-eval, all required declarations will be included in QAST when
-        # ForeignCode::EVAL calls RakuAST::CompUnit::IMPL-TO-QAST-COMP-UNIT.
-        # Other forms of dynamic compilation (CHECK, most notably) need to manually add the
-        # $comp-unit's implicit declarations to the QAST pre-amble. This is in order for CHECK-time
-        # lexical lookups into UNIT::<*> to resolve even as the $comp-unit is still in the
+        # When $comp-unit.is-eval, all required declarations will be
+        # included in QAST when ForeignCode::EVAL calls
+        # RakuAST::CompUnit::IMPL-TO-QAST-COMP-UNIT.
+        # Other forms of dynamic compilation (CHECK, most notably) need
+        # to manually add the $comp-unit's implicit declarations to the
+        # QAST pre-amble. This is in order for CHECK-time lexical lookups
+        # into UNIT::<*> to resolve even as the $comp-unit is still in the
         # process of compiling.
-        if ! $comp-unit.is-eval && nqp::elems(my @decls := $comp-unit.PRODUCE-IMPLICIT-DECLARATIONS // []) {
+
+        if !$comp-unit.is-eval
+          && (my @decls := $comp-unit.PRODUCE-IMPLICIT-DECLARATIONS) {
             for @decls {
-                if nqp::istype($_, RakuAST::VarDeclaration::Implicit) {
-                    # CompUnit's generated $?PACKAGE points to the generated GLOBAL, so we update it here.
-                    # (Otherwise all sorts of subtle side effects occur with eg `use experimental :pack`)
+                if nqp::istype($_,RakuAST::VarDeclaration::Implicit) {
+                    # CompUnit's generated $?PACKAGE points to the
+                    # generated GLOBAL, so we update it here.  (Otherwise
+                    # all sorts of subtle side effects occur with eg
+                    # `use experimental :pack`)
                     $_.set-value($package) if $_.lexical-name eq '$?PACKAGE';
-                    $wrapper[0].push($_.IMPL-QAST-DECL($context))
+                    $first.push($_.IMPL-QAST-DECL($context))
                 }
             }
-        } else {
-            $wrapper[0].push(RakuAST::VarDeclaration::Implicit::Special.new(
-                :name('$_')).IMPL-QAST-DECL($context));
-            $wrapper[0].push(RakuAST::VarDeclaration::Implicit::Special.new(
-                :name('$/')).IMPL-QAST-DECL($context));
-            $wrapper[0].push(QAST::Var.new(
-                :name('$?PACKAGE'), :scope('lexical'),
-                :decl('static'), :value($package)
-            ));
+        }
+        else {
+            $first.push(
+              RakuAST::VarDeclaration::Implicit::Special.new(
+                :name('$_')
+              ).IMPL-QAST-DECL($context)
+            );
+            $first.push(
+              RakuAST::VarDeclaration::Implicit::Special.new(
+                :name('$/')
+              ).IMPL-QAST-DECL($context)
+            );
+            $first.push(
+              QAST::Var.new(:name('$?PACKAGE'), :scope<lexical>, :decl<static>,
+                :value($package)
+              )
+            );
+
             # An EVAL run here exports into the EXPORT package of the unit,
             # unless the code sees an EXPORT declared by the user, which an
             # enclosing unit's implicit one holds once a package reuses it.
@@ -1128,14 +1163,19 @@ role RakuAST::Code
             my $visible := $resolver.resolve-lexical-in-scopes('EXPORT');
             unless nqp::eqaddr($export, Mu)
               || nqp::isconcrete($visible)
-                 && (!nqp::istype($visible, RakuAST::VarDeclaration::Implicit::Constant)
-                     || !nqp::eqaddr($visible.compile-time-value,
-                          $resolver.enclosing-export-package)) {
+              && (!nqp::istype(
+                     $visible, RakuAST::VarDeclaration::Implicit::Constant
+                   ) || !nqp::eqaddr(
+                           $visible.compile-time-value,
+                           $resolver.enclosing-export-package
+                         )
+                 ) {
                 $context.ensure-sc($export);
-                $wrapper[0].push(QAST::Var.new(
-                    :name('EXPORT'), :scope('lexical'),
-                    :decl('static'), :value($export)
-                ));
+                $first.push(
+                  QAST::Var.new(:name<EXPORT>,
+                    :scope<lexical>, :decl<static>, :value($export)
+                  )
+                );
             }
         }
 
@@ -1146,53 +1186,59 @@ role RakuAST::Code
         # from another compilation carries a different one.
         my $marker := $context.begin-time-marker;
         $context.ensure-sc($marker);
-        $wrapper[0].push(QAST::Var.new(
-            :name('!BEGIN_TIME_MARKER'), :scope('lexical'),
-            :decl('static'), :value($marker)
-        ));
+        $first.push(
+          QAST::Var.new(:name<!BEGIN_TIME_MARKER>,
+            :scope<lexical>, :decl<static>, :value($marker)
+          )
+        );
 
         # The variables go ahead of the code, as the fixup below resolves a name
         # the code uses only once the declaration of it has gone by.
         my $variables := QAST::Stmts.new;
         my $code := QAST::Stmts.new;
         for self.IMPL-EXTRA-BEGIN-TIME-DECLS($resolver, $context) {
-            # A code node the compiled block takes a closure of, one a scope
-            # outside this compilation declares, or what the frame around declares.
-            if nqp::istype($_, QAST::Node) {
+
+            # A code node the compiled block takes a closure of, one a
+            # scope outside this compilation declares, or what the frame
+            # around declares.
+            if nqp::istype($_,QAST::Node) {
                 $variables.push($_);
             }
-            elsif nqp::istype($_, RakuAST::VarDeclaration::Implicit::State)
-              || nqp::istype($_, RakuAST::VarDeclaration::Simple) {
+            elsif nqp::istype($_,RakuAST::VarDeclaration::Implicit::State)
+              || nqp::istype($_,RakuAST::VarDeclaration::Simple) {
                 $variables.push($_.IMPL-QAST-DECL($context));
             }
-            elsif nqp::istype($_, RakuAST::Code)
-              && (!nqp::istype($_, RakuAST::Declaration) || $_.IMPL-DECLARED-BY-ITS-SCOPE) {
+            elsif nqp::istype($_,RakuAST::Code)
+              && (!nqp::istype($_,RakuAST::Declaration)
+                    || $_.IMPL-DECLARED-BY-ITS-SCOPE
+                 ) {
                 $code.push($_.IMPL-QAST-DECL-CODE($context));
             }
-            elsif nqp::istype($_, RakuAST::CompileTimeValue) {
+            elsif nqp::istype($_,RakuAST::CompileTimeValue) {
                 my $value := $_.compile-time-value;
                 $context.ensure-sc($value);
-                $variables.push(QAST::Var.new(
-                    :name($_.lexical-name), :scope('lexical'),
-                    :decl('static'), :$value)
+                $variables.push(
+                  QAST::Var.new(:name($_.lexical-name),
+                    :scope<lexical>, :decl<static>, :$value
+                  )
                 );
             }
         }
-        $wrapper[0].push($variables);
-        $wrapper[0].push($code);
+        $first.push($variables);
+        $first.push($code);
 
-        self.IMPL-FIXUP-DYNAMICALLY-COMPILED-BLOCK($resolver, $context, $wrapper);
+        self.IMPL-FIXUP-DYNAMICALLY-COMPILED-BLOCK(
+          $resolver, $context, $wrapper
+        );
 
         my $qast-compunit := QAST::CompUnit.new(
-            :hll('Raku'),
-            :sc($context.sc()),
-            :compilation_mode(0),
-            $wrapper
+          $wrapper, :hll<Raku>, :sc($context.sc()), :compilation_mode(0)
         );
-        my $comp := $*HLL-COMPILER // nqp::getcomp("Raku");
-        my $from := $comp.qast-stage;
-        my $precomp := $comp.compile($qast-compunit, :$from, :compunit_ok(1));
+        my $comp     := $*HLL-COMPILER // nqp::getcomp("Raku");
+        my $from     := $comp.qast-stage;
+        my $precomp  := $comp.compile($qast-compunit, :$from, :compunit_ok(1));
         my $mainline := $comp.backend.compunit_mainline($precomp);
+
         # Wire the wrapper's outer to the resolver's setting so :name lookups
         # for setting symbols resolve instead of returning VMNull.  Anchored
         # on the setting (always reaches setting symbols) rather than the
@@ -1209,9 +1255,10 @@ role RakuAST::Code
         # parametric role outer chain work out. Also set up their static
         # lexpads, if they have any.
         my @coderefs := $comp.backend.compunit_coderefs($precomp);
-        $context.IMPL-FIXUP-COMPILED-CODEREFS(@coderefs, $block.cuid, :drain-compstuff-fixups)
+        $context.IMPL-FIXUP-COMPILED-CODEREFS(
+          @coderefs, $block.cuid, :drain-compstuff-fixups
+        )
     }
-
 
     # Some things get cloned many times with an outer lexical scope that
     # we never enter. This makes sure we capture them as needed.
@@ -1222,7 +1269,11 @@ role RakuAST::Code
     # make a list of closures, which each point to the outer
     # context. These survive serialization and thus point at what
     # has to be fixed up.
-    method IMPL-BEGIN-TIME-LEXICAL-FIXUP(RakuAST::IMPL::QASTContext $context, Mu $block, RakuAST::LexicalFixup $lexical-fixup) {
+    method IMPL-BEGIN-TIME-LEXICAL-FIXUP(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $block,
+           RakuAST::LexicalFixup $lexical-fixup
+    ) {
         my int $has_nested_blocks;
         my $todo := nqp::list($block);
         while $todo {
@@ -1232,67 +1283,81 @@ role RakuAST::Code
                     $has_nested_blocks := 1;
                     last;
                 }
-                if nqp::istype($_, QAST::Stmts) {
-                    nqp::push($todo, $_);
-                }
+                nqp::push($todo,$_) if nqp::istype($_,QAST::Stmts);
             }
         }
-        return [] unless $has_nested_blocks;
 
-        # Parse-time resolver from the QASTContext side table; this path
-        # runs at compile time and the caller doesn't have its own
-        # resolver to fall back to.
-        my $resolver := $context.parse-time-resolver($!cuid);
-        my $throwaway_block_ast := RakuAST::Block.new(:!implicit-topic);
-        $throwaway_block_ast.set-implicit-topic(False);
-        $throwaway_block_ast.set-no-implicit-match();
-        $throwaway_block_ast.to-begin-time($resolver, $context);
-        my $throwaway_block_past := $throwaway_block_ast.IMPL-QAST-BLOCK($context, :blocktype<declaration>);
-        $throwaway_block_past.name('!LEXICAL_FIXUP');
-        $throwaway_block_past.annotate('outer', $block);
-        $block[1].push($throwaway_block_past);
-        my $throwaway_block := $throwaway_block_ast.meta-object;
-        $context.ensure-sc($throwaway_block);
+        if $has_nested_blocks {
 
-        # Create a list and put it in the SC.
-        my $fixup_list := FixupList.new($context.sc-handle());
-        $context.ensure-sc($fixup_list);
+            # Parse-time resolver from the QASTContext side table; this path
+            # runs at compile time and the caller doesn't have its own
+            # resolver to fall back to.
+            my $resolver            := $context.parse-time-resolver($!cuid);
+            my $throwaway_block_ast := RakuAST::Block.new(:!implicit-topic);
+            $throwaway_block_ast.set-implicit-topic(False);
+            $throwaway_block_ast.set-no-implicit-match();
+            $throwaway_block_ast.to-begin-time($resolver, $context);
 
-        # Set up capturing code.
-        my $c_block_ast := RakuAST::Block.new(:!implicit-topic);
-        $c_block_ast.set-no-implicit-match();
-        $c_block_ast.to-begin-time($resolver, $context);
-        my $c_block := $c_block_ast.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
-        $c_block.name('!LEXICAL_FIXUP_CSCOPE');
-        $context.ensure-sc($c_block);
+            my $throwaway_block_qast := $throwaway_block_ast.IMPL-QAST-BLOCK(
+              $context, :blocktype<declaration>
+            );
+            $throwaway_block_qast.name('!LEXICAL_FIXUP');
+            $throwaway_block_qast.annotate('outer', $block);
+            nqp::atpos($block,1).push($throwaway_block_qast);
 
-        # Return a QAST node that we can push the dummy closure.
-        my $fixup := QAST::Op.new(
-            :op('callmethod'), :name('add_unresolved'),
-            QAST::WVal.new( :value($fixup_list) )
-        );
+            my $throwaway_block := $throwaway_block_ast.meta-object;
+            $context.ensure-sc($throwaway_block);
 
-        $fixup.push(QAST::Op.new(
-                :op('p6capturelex'),
-                QAST::Op.new(
-                    :op('callmethod'), :name('clone'),
-                    QAST::WVal.new( :value($throwaway_block) ).annotate_self('past_block', $throwaway_block_past).annotate_self('code_object', $throwaway_block)
-                )));
-        $block[1].push($fixup);
+            # Create a list and put it in the SC.
+            my $fixup_list := FixupList.new($context.sc-handle);
+            $context.ensure-sc($fixup_list);
 
-        $lexical-fixup.set-block($c_block_ast, $fixup_list);
-        [$throwaway_block_past, $fixup]
+            # Set up capturing code.
+            my $c_block_ast := RakuAST::Block.new(:!implicit-topic);
+            $c_block_ast.set-no-implicit-match();
+            $c_block_ast.to-begin-time($resolver, $context);
+            my $c_block := $c_block_ast.IMPL-QAST-BLOCK(
+              $context, :blocktype<declaration_static>
+            );
+            $c_block.name('!LEXICAL_FIXUP_CSCOPE');
+            $context.ensure-sc($c_block);
+
+            # Return a QAST node that we can push the dummy closure.
+            my $fixup := QAST::Op.new(:op<callmethod>, :name<add_unresolved>,
+              QAST::WVal.new(:value($fixup_list))
+            );
+
+            $fixup.push(
+              QAST::Op.new(:op<p6capturelex>,
+                QAST::Op.new(:op<callmethod>, :name<clone>,
+                  QAST::WVal.new(:value($throwaway_block)).annotate_self(
+                    'past_block',
+                    $throwaway_block_qast
+                  ).annotate_self('code_object', $throwaway_block)
+                )
+              )
+            );
+            nqp::atpos($block,1).push($fixup);
+
+            $lexical-fixup.set-block($c_block_ast, $fixup_list);
+            [$throwaway_block_qast, $fixup]
+        }
+
+        # no nested blocks
+        else {
+            []
+        }
     }
 
-    method IMPL-APPEND-SIGNATURE-RETURN(RakuAST::IMPL::QASTContext $context, Mu $qast-stmts) {
+    method IMPL-APPEND-SIGNATURE-RETURN(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast-stmts
+    ) {
         my $signature := self.signature;
-        if $signature && $signature.provides-return-value {
-            $qast-stmts.push($signature.returns.IMPL-TO-QAST($context));
-        }
+        $qast-stmts.push($signature.returns.IMPL-TO-QAST($context))
+          if $signature && $signature.provides-return-value;
         $qast-stmts
     }
-
-    method signature() { Nil }
 }
 
 # Declares a role's body with the fixup that makes the frame of the scope

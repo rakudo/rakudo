@@ -2588,9 +2588,18 @@ class RakuAST::Block
                              str :$multiness
     ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Block, '$!body', $body // RakuAST::Blockoid.new);
-        nqp::bindattr_i($obj, RakuAST::Block, '$!may-have-signature', $may-have-signature ?? 1 !! 0);
-        $obj.set-implicit-topic($implicit-topic // True, :required($required-topic), :$exception);
+        nqp::bindattr($obj,RakuAST::Block,'$!body',
+          $body // RakuAST::Blockoid.new
+        );
+        $obj.set-may-have-signature($may-have-signature);
+        nqp::bindattr_i($obj,RakuAST::Block,'$!may-have-signature',
+          $may-have-signature ?? 1 !! 0
+        );
+        $obj.set-implicit-topic(
+          $implicit-topic // True,
+          :required($required-topic),
+          :$exception
+        );
         $obj.set-WHY($WHY);
         $obj
     }
@@ -2599,45 +2608,52 @@ class RakuAST::Block
     # either directly, or in any embedded blocks.
     method any-whenevers() { self.body.statement-list.any-whenevers }
 
-    method may-have-signature() {
-        $!may-have-signature ?? True !! False
+    method may-have-signature(--> Bool) { $!may-have-signature }
+
+    method set-may-have-signature(Bool $state) {
+        nqp::bindattr_i(self,RakuAST::Block,'$!may-have-signature',
+          $state ?? 1 !! 0
+        );
     }
 
-    method set-may-have-signature(Bool $may-have-signature) {
-        nqp::bindattr_i(self, RakuAST::Block, '$!may-have-signature', $may-have-signature ?? 1 !! 0);
-    }
-
-    method replace-body(RakuAST::Blockoid $new-body) {
-        nqp::bindattr(self, RakuAST::Block, '$!body', $new-body);
+    method replace-body(RakuAST::Blockoid $body) {
+        nqp::bindattr(self,RakuAST::Block,'$!body',$body);
         Nil
     }
 
-    method set-implicit-topic(Bool $implicit, Bool :$required, Bool :$exception, Bool :$local) {
-        nqp::bindattr_i(self, RakuAST::Block, '$!implicit-topic-mode', $implicit
-            ?? ($exception ?? 3 !!
-                $required  ?? 2 !!
-                              1)
-            !! $local ?? -1 !! 0);
+    method set-implicit-topic(
+      Bool  $implicit,
+      Bool :$required,
+      Bool :$exception,
+      Bool :$local
+    ) {
+        nqp::bindattr_i(self,RakuAST::Block,'$!implicit-topic-mode',
+          $implicit
+            ?? ($exception ?? 3 !! $required ?? 2 !! 1)
+            !! $local ?? -1 !! 0
+        );
         Nil
     }
 
-    method implicit-topic(--> Bool) { $!implicit-topic-mode == 1 ?? Bool !! $!implicit-topic-mode > 1 }
+    method implicit-topic(--> Bool) {
+        $!implicit-topic-mode == 1
+          ?? Bool
+          !! $!implicit-topic-mode > 1
+    }
     method required-topic() { $!implicit-topic-mode > 1 ?? True !! Bool }
     method exception()      { $!implicit-topic-mode > 2 ?? True !! Bool }
 
     method set-fresh-variables(Bool :$match, Bool :$exception) {
-        nqp::bindattr_i(self, RakuAST::Block, '$!fresh-match', $match ?? 1 !! 0);
-        nqp::bindattr_i(self, RakuAST::Block, '$!fresh-exception', $exception ?? 1 !! 0);
+        nqp::bindattr_i(self,RakuAST::Block,'$!fresh-match',$match);
+        nqp::bindattr_i(self,RakuAST::Block,'$!fresh-exception',$exception);
     }
 
     method set-no-implicit-match() {
-        nqp::bindattr_i(self, RakuAST::Block, '$!no-implicit-match', 1);
+        nqp::bindattr_i(self,RakuAST::Block,'$!no-implicit-match',1);
         Nil
     }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['block'])
-    }
+    method attach-target-names() { self.IMPL-WRAP-LIST(['block']) }
 
     method propagate-sink(Bool $is-sunk) {
         my $body-sunk := $is-sunk && !self.needs-result;
@@ -2656,7 +2672,7 @@ class RakuAST::Block
     }
 
     method IMPL-SET-FLATTEN-APPROVED() {
-        nqp::bindattr_i(self, RakuAST::Block, '$!flatten-approved', 1)
+        nqp::bindattr_i(self,RakuAST::Block,'$!flatten-approved',1)
     }
 
     method IMPL-FLATTEN-APPROVED() { $!flatten-approved }
@@ -2672,29 +2688,35 @@ class RakuAST::Block
     # As IMPL-QAST-FLATTENED, but binding the given argument QAST into
     # the block's argument declaration, the way calling the block with
     # one positional would have.
-    method IMPL-QAST-FLATTENED-WITH-ARG(RakuAST::IMPL::QASTContext $context, Mu $arg-qast) {
-        my $param := self.IMPL-FLATTEN-ARG-PARAMETER;
+    method IMPL-QAST-FLATTENED-WITH-ARG(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $param   := self.IMPL-FLATTEN-ARG-PARAMETER;
         my $nominal := nqp::isnull($param)
-            ?? Mu
-            !! nqp::getattr($param.meta-object, Parameter, '$!type');
+          ?? Mu
+          !! nqp::getattr((my $meta := $param.meta-object),Parameter,'$!type');
+
+        # Hllize argument QAST
+        $qast := QAST::Op.new(:op<hllize>,
+          QAST::Op.new(:op<decont>, $qast)
+        );
 
         # A parameter of nominal type Mu binds any value, so no check is
         # needed. Bind as the parameter binder would have. Hllize, since
         # an iterator driven from nqp code can hand out unboxed values.
         # Wrap in a fresh read-only Scalar so an Iterable value stays a
         # single item and assignment to the parameter dies.
-        if $nominal =:= Mu {
-            return self.IMPL-QAST-FLATTENED-ENTRY($context, QAST::Op.new(
-                :op('p6bindattrinvres'),
-                QAST::Op.new(
-                    :op('create'),
-                    QAST::WVal.new( :value(Scalar) )
-                ),
-                QAST::WVal.new( :value(Scalar) ),
-                QAST::SVal.new( :value('$!value') ),
-                QAST::Op.new( :op('hllize'),
-                    QAST::Op.new( :op('decont'), $arg-qast ) )
-            ));
+        if nqp::eqaddr($nominal,Mu) {
+            self.IMPL-QAST-FLATTENED-ENTRY(
+              $context,
+              QAST::Op.new(:op<p6bindattrinvres>,
+                QAST::Op.new(:op<create>, QAST::WVal.new(:value(Scalar))),
+                QAST::WVal.new(:value(Scalar) ),
+                QAST::SVal.new(:value('$!value')),
+                $qast
+              )
+            )
         }
 
         # An '@', '%' or '&' parameter carries a nominal type that the
@@ -2705,156 +2727,138 @@ class RakuAST::Block
         # that is neither throws the binder's type error. The worklist
         # loop carries no handlers, so a loop control in the body
         # reaches the loop the body belongs to.
-        my str $val-name   := QAST::Node.unique('flat_arg');
-        my str $queue-name := QAST::Node.unique('flat_arg_queue');
-        my $param-obj := $param.meta-object;
-        $context.ensure-sc($param-obj);
-        $context.ensure-sc($nominal);
-        my str $var-name := nqp::getattr_s($param-obj, Parameter, '$!variable_name');
-        my $dispatch := QAST::Op.new(
-            :op('if'),
-            QAST::Op.new(
-                :op('istype'),
-                QAST::Var.new( :name($val-name), :scope('local') ),
-                QAST::WVal.new( :value($nominal) )
-            ),
-            self.IMPL-QAST-FLATTENED-ENTRY($context,
-                QAST::Var.new( :name($val-name), :scope('local') )),
-            QAST::Op.new(
-                :op('if'),
-                QAST::Op.new(
-                    :op('if'),
-                    QAST::Op.new(
-                        :op('istype'),
-                        QAST::Var.new( :name($val-name), :scope('local') ),
-                        QAST::WVal.new( :value(Junction) )
-                    ),
-                    QAST::Op.new(
-                        :op('isconcrete'),
-                        QAST::Var.new( :name($val-name), :scope('local') )
-                    ),
-                    QAST::IVal.new( :value(0) )
+        else {
+            my str $val-name   := QAST::Node.unique('flat_arg');
+            my str $queue-name := QAST::Node.unique('flat_arg_queue');
+            $context.ensure-sc($meta);
+            $context.ensure-sc($nominal);
+            my str $name := nqp::getattr_s($meta,Parameter,'$!variable_name');
+
+            my $dispatch := QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<istype>,
+                QAST::Var.new(:name($val-name), :scope<local>),
+                QAST::WVal.new(:value($nominal))
+              ),
+              self.IMPL-QAST-FLATTENED-ENTRY(
+                $context,
+                QAST::Var.new(:name($val-name), :scope<local>)
+              ),
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<if>,
+                  QAST::Op.new(:op<istype>,
+                    QAST::Var.new(:name($val-name), :scope<local>),
+                    QAST::WVal.new(:value(Junction))
+                  ),
+                  QAST::Op.new(:op<isconcrete>,
+                    QAST::Var.new(:name($val-name), :scope<local>)
+                  ),
+                  QAST::IVal.new  # XXX 0 produced by failing condition?
                 ),
                 QAST::Stmts.new(
-                    QAST::Op.new(
-                        :op('if'),
-                        QAST::Op.new(
-                            :op('isnull'),
-                            QAST::Var.new( :name($queue-name), :scope('local') )
-                        ),
-                        QAST::Op.new(
-                            :op('bind'),
-                            QAST::Var.new( :name($queue-name), :scope('local') ),
-                            QAST::Op.new( :op('list') )
-                        )
+                  QAST::Op.new(:op<if>,
+                    QAST::Op.new(:op<isnull>,
+                      QAST::Var.new(:name($queue-name), :scope<local>)
                     ),
-                    QAST::Op.new(
-                        :op('splice'),
-                        QAST::Var.new( :name($queue-name), :scope('local') ),
-                        QAST::Op.new(
-                            :op('getattr'),
-                            QAST::Var.new( :name($val-name), :scope('local') ),
-                            QAST::WVal.new( :value(Junction) ),
-                            QAST::SVal.new( :value('$!eigenstates') )
-                        ),
-                        QAST::IVal.new( :value(0) ),
-                        QAST::IVal.new( :value(0) )
+                    QAST::Op.new(:op<bind>,
+                      QAST::Var.new(:name($queue-name), :scope<local>),
+                      QAST::Op.new(:op<list>)
                     )
+                  ),
+                  QAST::Op.new(:op<splice>,
+                    QAST::Var.new(:name($queue-name), :scope<local>),
+                    QAST::Op.new(:op<getattr>,
+                      QAST::Var.new(:name($val-name), :scope<local>),
+                      QAST::WVal.new(:value(Junction)),
+                      QAST::SVal.new(:value('$!eigenstates'))
+                    ),
+                    QAST::IVal.new,
+                    QAST::IVal.new
+                  )
                 ),
-                QAST::Op.new(
-                    :op('callmethod'), :name('throw_or_die'),
-                    QAST::WVal.new( :value(Metamodel::Configuration) ),
-                    QAST::SVal.new( :value('X::TypeCheck::Binding::Parameter') ),
-                    QAST::SVal.new( :value(
-                        "Nominal type check failed for parameter '" ~ $var-name ~ "'"
-                    ) ),
-                    QAST::Var.new( :name($val-name), :scope('local'), :named('got') ),
-                    QAST::WVal.new( :value($nominal), :named('expected') ),
-                    QAST::SVal.new( :value($var-name), :named('symbol') ),
-                    QAST::WVal.new( :value($param-obj), :named('parameter') )
+                QAST::Op.new(:op<callmethod>, :name<throw_or_die>,
+                  QAST::WVal.new(:value(Metamodel::Configuration)),
+                  QAST::SVal.new(:value('X::TypeCheck::Binding::Parameter')),
+                  QAST::SVal.new(:value(
+                    "Nominal type check failed for parameter '$name'"
+                  )),
+                  QAST::Var.new(:name($val-name), :scope<local>, :named<got>),
+                  QAST::WVal.new(:value($nominal), :named<expected>),
+                  QAST::SVal.new(:value($name), :named<symbol>),
+                  QAST::WVal.new(:value($meta), :named<parameter>)
                 )
-            )
-        );
-        # The binder gives a Positional parameter one failover ahead
-        # of the nominal type check: a value that does
-        # PositionalBindFailover binds as its cached List, which is
-        # how a Seq binds to an '@' parameter.
-        my $lookups := $param.get-implicit-lookups;
-        if $nominal =:= $lookups[0].resolution.compile-time-value {
-            my $failover := $lookups[1].resolution.compile-time-value;
-            $context.ensure-sc($failover);
-            $dispatch := QAST::Stmts.new(
-                QAST::Op.new(
-                    :op('if'),
-                    QAST::Op.new(
-                        :op('istype'),
-                        QAST::Var.new( :name($val-name), :scope('local') ),
-                        QAST::WVal.new( :value($failover) )
-                    ),
-                    QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new( :name($val-name), :scope('local') ),
-                        QAST::Op.new(
-                            :op('decont'),
-                            QAST::Op.new(
-                                :op('callmethod'), :name('cache'),
-                                QAST::Var.new( :name($val-name), :scope('local') )
-                            )
-                        )
-                    )
-                ),
-                $dispatch
+              )
             );
-        }
-        my $advance := QAST::Op.new(
-            :op('if'),
-            QAST::Op.new(
-                :op('if'),
-                QAST::Op.new(
-                    :op('not_i'),
-                    QAST::Op.new(
-                        :op('isnull'),
-                        QAST::Var.new( :name($queue-name), :scope('local') )
+            # The binder gives a Positional parameter one failover ahead
+            # of the nominal type check: a value that does
+            # PositionalBindFailover binds as its cached List, which is
+            # how a Seq binds to an '@' parameter.
+            my $lookups := $param.get-implicit-lookups;
+            if nqp::eqaddr(
+                 $nominal,
+                 nqp::atpos($lookups,0).resolution.compile-time-value
+               ) {
+                my $failover :=
+                  nqp::atpos($lookups,1).resolution.compile-time-value;
+                $context.ensure-sc($failover);
+                $dispatch := QAST::Stmts.new(
+                  QAST::Op.new(:op<if>,
+                    QAST::Op.new(:op<istype>,
+                      QAST::Var.new(:name($val-name), :scope<local>),
+                      QAST::WVal.new(:value($failover))
+                    ),
+                    QAST::Op.new(:op<bind>,
+                      QAST::Var.new(:name($val-name), :scope<local>),
+                      QAST::Op.new(:op<decont>,
+                        QAST::Op.new(:op<callmethod>, :name<cache>,
+                          QAST::Var.new(:name($val-name), :scope<local>)
+                        )
+                      )
                     )
+                  ),
+                  $dispatch
+                );
+            }
+
+            my $advance := QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<not_i>,
+                  QAST::Op.new(:op<isnull>,
+                    QAST::Var.new(:name($queue-name), :scope<local>)
+                  )
                 ),
-                QAST::Op.new(
-                    :op('elems'),
-                    QAST::Var.new( :name($queue-name), :scope('local') )
+                QAST::Op.new(:op<elems>,
+                  QAST::Var.new(:name($queue-name), :scope<local>)
                 ),
-                QAST::IVal.new( :value(0) )
-            ),
+                QAST::IVal.new
+              ),
+              QAST::Stmts.new(
+                QAST::Op.new(:op<bind>,
+                  QAST::Var.new(:name($val-name), :scope<local>),
+                  QAST::Op.new(:op<shift>,
+                    QAST::Var.new(:name($queue-name), :scope<local>)
+                  )
+                ),
+                QAST::IVal.new(:value(1))
+              ),
+              QAST::IVal.new
+            );
+
             QAST::Stmts.new(
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :name($val-name), :scope('local') ),
-                    QAST::Op.new(
-                        :op('shift'),
-                        QAST::Var.new( :name($queue-name), :scope('local') )
-                    )
-                ),
-                QAST::IVal.new( :value(1) )
-            ),
-            QAST::IVal.new( :value(0) )
-        );
-        QAST::Stmts.new(
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($val-name), :scope('local'), :decl('var') ),
-                QAST::Op.new( :op('hllize'),
-                    QAST::Op.new( :op('decont'), $arg-qast ) )
-            ),
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($queue-name), :scope('local'), :decl('var') ),
-                QAST::Op.new( :op('null') )
-            ),
-            QAST::Op.new(
-                :op('repeat_while'),
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name($val-name), :scope<local>, :decl<var>),
+                $qast
+              ),
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name($queue-name), :scope<local>, :decl<var>),
+                QAST::Op.new(:op<null>)
+              ),
+              QAST::Op.new(:op<repeat_while>,
                 $advance,
                 $dispatch,
-                QAST::IVal.new( :value(1), :named('nohandler') )
+                QAST::IVal.new(:value(1), :named<nohandler>)
+              )
             )
-        )
+        }
     }
 
     # The statements run on each entry of a flattened invocation: the

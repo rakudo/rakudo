@@ -1309,7 +1309,7 @@ role RakuAST::Code
             $context.ensure-sc($throwaway_block);
 
             # Create a list and put it in the SC.
-            my $fixup_list := FixupList.new($context.sc-handle);
+            my $fixup_list := RakuAST::IMPL::FixupList.new($context.sc-handle);
             $context.ensure-sc($fixup_list);
 
             # Set up capturing code.
@@ -1367,8 +1367,8 @@ class RakuAST::LexicalFixup
   does RakuAST::Declaration
 {
     has RakuAST::Block $!block;
-    has FixupList $!fixup-list;
-    has Mu $!role;
+    has RakuAST::IMPL::FixupList      $!fixup-list;
+    has Mu             $!role;
 
     method new(Mu $role) {
         my $obj := nqp::create(self);
@@ -1379,7 +1379,7 @@ class RakuAST::LexicalFixup
         $obj
     }
 
-    method set-block(RakuAST::Block $block, FixupList $fixup-list) {
+    method set-block(RakuAST::Block $block, RakuAST::IMPL::FixupList $fixup-list) {
         nqp::bindattr(self, RakuAST::LexicalFixup, '$!block', $block);
         nqp::bindattr(self, RakuAST::LexicalFixup, '$!fixup-list', $fixup-list);
     }
@@ -6482,59 +6482,73 @@ class RakuAST::WhereThunk
     }
 }
 
-class FixupList {
-    has Mu $!list;
-    has Mu $!resolved;
-    has Mu $!resolver;
+class RakuAST::IMPL::FixupList {
+    has Mu  $!list;
+    has Mu  $!resolved;
+    has Mu  $!resolver;
+    has int $!moar;
 
     method new(Str $sc-handle) {
-        my $obj := nqp::create(FixupList);
-        nqp::bindattr($obj, FixupList, '$!list', nqp::list());
-        nqp::bindattr($obj, FixupList, '$!resolved', Mu);
-        nqp::bindattr($obj, FixupList, '$!resolver', $sc-handle);
+        my $obj := nqp::create(RakuAST::IMPL::FixupList);
+        nqp::bindattr($obj,RakuAST::IMPL::FixupList,'$!list', nqp::list);
+        nqp::bindattr($obj,RakuAST::IMPL::FixupList,'$!resolved',Mu);
+        nqp::bindattr($obj,RakuAST::IMPL::FixupList,'$!resolver',$sc-handle);
+        nqp::bindattr_i($obj,RakuAST::IMPL::FixupList,'$!moar',
+          nqp::getcomp('Raku').backend.name eq 'moar'
+        );
         $obj
     }
 
     method add_unresolved($code) {
-        nqp::scwbdisable();
+        nqp::scwbdisable;
         nqp::push($!list, $code);
-        nqp::scwbenable();
+        nqp::scwbenable;
+
         if nqp::isconcrete($!resolved) {
             my $CU := $*CU;
-            if nqp::can($CU, 'context') && nqp::can($CU.context, "sc-handle") && $CU.context.sc-handle ne $!resolver {
+            if nqp::can($CU,'context')
+              && nqp::can($CU.context,"sc-handle")
+              && $CU.context.sc-handle ne $!resolver {
                 $CU.context.ensure-sc($code);
-                $CU.context.add-deserialize-task(-> { QAST::Op.new(
-                    :op('callmethod'), :name('update'),
-                    QAST::WVal.new( :value(self) ),
-                    QAST::WVal.new( :value($code) )
-                ) });
+                $CU.context.add-deserialize-task(-> {
+                    QAST::Op.new(:op<callmethod>, :name<update>,
+                      QAST::WVal.new(:value(self)),
+                      QAST::WVal.new(:value($code))
+                    );
+                });
             }
             else {
-                my $do := nqp::getattr($code, Code, '$!do');
-                nqp::p6captureouters2([$do], $!resolved);
+                nqp::p6captureouters2(
+                  [nqp::getattr($code,Code,'$!do')],
+                  $!resolved
+                );
             }
         }
     }
     method resolve($resolved) {
-        nqp::scwbdisable();
-        nqp::bindattr(self, FixupList, '$!resolved', $resolved);
-        nqp::scwbenable();
-        my $do-list := nqp::list();
-        my int $i;
+        nqp::scwbdisable;
+        nqp::bindattr(self,RakuAST::IMPL::FixupList,'$!resolved',$resolved);
+        nqp::scwbenable;
+
+        my $code-list := $!list;
+        my $do-list   := nqp::list;
+        my int $i := -1;
         my int $n := nqp::elems($!list);
-        while $i < $n {
-            nqp::bindpos($do-list, $i, nqp::getattr(nqp::atpos($!list, $i), Code, '$!do'));
-            $i++;
-        }
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::bindpos($do-list,$i,
+            nqp::getattr(nqp::atpos($code-list,$i),Code,'$!do')
+          )
+        );
         nqp::p6captureouters2($do-list, $resolved);
     }
     method update($code) {
-        if !nqp::isnull($!resolved) && !nqp::istype($!resolved, Mu) {
-            my $do := nqp::getattr($code, Code, '$!do');
-            nqp::p6captureouters2([$do],
-                nqp::getcomp('Raku').backend.name eq 'moar'
-                    ?? nqp::getstaticcode($!resolved)
-                    !! $!resolved);
-        }
+        my $resolved := $!resolved;
+
+        nqp::p6captureouters2(
+          [nqp::getattr($code,Code,'$!do')],
+          $!moar ?? nqp::getstaticcode($resolved) !! $resolved
+        ) if nqp::not_i(nqp::isnull($resolved))
+          && nqp::not_i(nqp::istype($resolved,Mu));
     }
 }

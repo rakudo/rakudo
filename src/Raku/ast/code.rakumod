@@ -2861,36 +2861,50 @@ class RakuAST::Block
         }
     }
 
+    # Helper method to add the flattening epilogue
+    method IMPL-FINISH-FLATTENING(
+      RakuAST::IMPL::QASTContext $context,
+                     QAST::Stmts $stmts
+    ) {
+        my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
+        $stmts.push($nested-blocks) if $nested-blocks;
+        $stmts.push($!body.IMPL-TO-QAST($context));
+        $stmts.annotate('flattened-body', 1);
+        $stmts
+    }
+
     # The statements run on each entry of a flattened invocation: the
     # argument declaration bound to the given value, the other lowered
     # declarations with fresh containers, and the body.
-    method IMPL-QAST-FLATTENED-ENTRY(RakuAST::IMPL::QASTContext $context, Mu $value-qast) {
+    method IMPL-QAST-FLATTENED-ENTRY(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
         my $arg-decl := self.IMPL-FLATTEN-ARG-DECLARATION;
-        my $stmts := QAST::Stmts.new();
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
-            if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
+        my $stmts    := QAST::Stmts.new;
+
+        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
+            if (nqp::istype($_,RakuAST::VarDeclaration::Simple)
                 || nqp::istype($_, RakuAST::VarDeclaration::Term))
-                && $_.IMPL-LOWERED-LOCAL-NAME {
-                if !nqp::isnull($arg-decl) && nqp::eqaddr($_, $arg-decl) {
-                    my str $local-name := $_.IMPL-LOWERED-LOCAL-NAME;
-                    $stmts.push(QAST::Var.new(
-                        :scope('local'), :decl('var'), :name($local-name) ));
-                    $stmts.push(QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new( :name($local-name), :scope('local') ),
-                        $value-qast
-                    ));
+                && (my str $name := $_.IMPL-LOWERED-LOCAL-NAME) {
+
+                if nqp::eqaddr($_,$arg-decl) {
+                    $stmts.push(
+                      QAST::Var.new(:$name, :scope<local>, :decl<var>)
+                    );
+                    $stmts.push(
+                      QAST::Op.new(:op<bind>,
+                        QAST::Var.new(:$name, :scope<local>),
+                        $qast
+                      )
+                    );
                 }
                 else {
                     $stmts.push($_.IMPL-QAST-DECL-FLATTENED($context));
                 }
             }
         }
-        my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
-        $stmts.push($nested-blocks) if nqp::elems($nested-blocks.list);
-        $stmts.push($!body.IMPL-TO-QAST($context));
-        $stmts.annotate('flattened-body', 1);
-        $stmts
+        self.IMPL-FINISH-FLATTENING($context, $stmts)
     }
 
     # The body emitted for inlining into the frame of the block's user:
@@ -2900,52 +2914,64 @@ class RakuAST::Block
     # list. The by-name sentinel lexicals are deliberately absent, since
     # the enclosing frame's symbols are not this block's to declare.
     method IMPL-QAST-FLATTENED(RakuAST::IMPL::QASTContext $context) {
-        my $stmts := QAST::Stmts.new();
+        my $stmts := QAST::Stmts.new;
+
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
             if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
-                || nqp::istype($_, RakuAST::VarDeclaration::Term))
-                && $_.IMPL-LOWERED-LOCAL-NAME {
+                 || nqp::istype($_, RakuAST::VarDeclaration::Term)
+               ) && $_.IMPL-LOWERED-LOCAL-NAME {
                 $stmts.push($_.IMPL-QAST-DECL-FLATTENED($context));
             }
         }
-        my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
-        $stmts.push($nested-blocks) if nqp::elems($nested-blocks.list);
-        $stmts.push($!body.IMPL-TO-QAST($context));
-        $stmts.annotate('flattened-body', 1);
-        $stmts
+        self.IMPL-FINISH-FLATTENING($context, $stmts)
     }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
         my @implicit;
+
         unless self.IMPL-HAS-PARAMETER('$_') {
-            if $!implicit-topic-mode == 1 {
-                @implicit[0] := RakuAST::VarDeclaration::Implicit::BlockTopic.new:
-                    parameter => self.signature ?? False !! True;
-            }
-            elsif $!implicit-topic-mode == -1 {
-                @implicit[0] := RakuAST::VarDeclaration::Implicit::BlockTopic.new:
-                    parameter => False, loop => True;
-            }
-            elsif $!implicit-topic-mode == 2 {
-                @implicit[0] := RakuAST::VarDeclaration::Implicit::BlockTopic.new:
-                    :required,
-                    parameter => self.signature ?? False !! True;
-            }
-            elsif $!implicit-topic-mode == 3 {
-                @implicit[0] := RakuAST::VarDeclaration::Implicit::BlockTopic.new(:required,
-                    :exception);
-            }
+            my int $mode := $!implicit-topic-mode;
+            my $declaration := $mode == 1
+              ?? RakuAST::VarDeclaration::Implicit::BlockTopic.new(
+                   :parameter(!self.signature)
+                 )
+              !! $mode == -1
+                ?? RakuAST::VarDeclaration::Implicit::BlockTopic.new(
+                     :!parameter, :loop
+                   )
+                !! $mode == 2
+                  ?? RakuAST::VarDeclaration::Implicit::BlockTopic.new(
+                      :parameter(!self.signature), :required
+                     )
+                  !! $mode == 3
+                    ?? RakuAST::VarDeclaration::Implicit::BlockTopic.new(
+                         :required, :exception
+                       )
+                    !! nqp::null;
+
+            nqp::push(@implicit,$declaration)
+              unless nqp::isnull($declaration);
         }
+
         if self.IMPL-LANGUAGE-REVISION >= 3 && !$!no-implicit-match {
-            nqp::push(@implicit, RakuAST::VarDeclaration::Implicit::BlockMatch.new(:name('$/')))
-                unless self.IMPL-HAS-PARAMETER('$/');
+            nqp::push(
+              @implicit,
+              RakuAST::VarDeclaration::Implicit::BlockMatch.new(:name('$/'))
+            ) unless self.IMPL-HAS-PARAMETER('$/');
         }
+
         elsif $!fresh-match {
-            nqp::push(@implicit, RakuAST::VarDeclaration::Implicit::Special.new(:name('$/')));
+            nqp::push(
+              @implicit,
+              RakuAST::VarDeclaration::Implicit::Special.new(:name('$/'))
+            );
         }
-        if $!fresh-exception {
-            nqp::push(@implicit, RakuAST::VarDeclaration::Implicit::Special.new(:name('$!')));
-        }
+
+        nqp::push(
+          @implicit,
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$!'))
+        ) if $!fresh-exception;
+
         # Declare a parameter's type captures block-local, so they shadow
         # rather than rebind an outer same-named capture. A sub-signature can
         # declare captures too, so descend into it.

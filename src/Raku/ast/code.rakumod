@@ -1903,17 +1903,19 @@ role RakuAST::PlaceholderParameterOwner {
     # Cached generated placeholder signature.
     has RakuAST::Signature $!placeholder-signature;
 
-    method IMPL-IS-IN-METHOD() {
-        False
-    }
+    method add-placeholder-parameter(
+      RakuAST::VarDeclaration::Placeholder $placeholder
+    ) {
+        nqp::bindattr(self,RakuAST::PlaceholderParameterOwner,
+         '$!attached-placeholder-parameters',[]
+        ) unless nqp::islist($!attached-placeholder-parameters);
 
-    method add-placeholder-parameter(RakuAST::VarDeclaration::Placeholder $placeholder) {
-        unless nqp::islist($!attached-placeholder-parameters) {
-            nqp::bindattr(self, RakuAST::PlaceholderParameterOwner,
-                '$!attached-placeholder-parameters', []);
-        }
-        my $name := $placeholder.lexical-name;
-        if self.IMPL-HAS-PARAMETER($name) || (self.IMPL-IS-IN-METHOD || nqp::istype(self, RakuAST::Methodish)) && $name eq '%_' {
+        my str $name := $placeholder.lexical-name;
+        if self.IMPL-HAS-PARAMETER($name)
+          || (self.IMPL-IS-IN-METHOD
+                || nqp::istype(self, RakuAST::Methodish)
+             ) && $name eq '%_' {
+
             # matches an explicitly declared parameter
             $placeholder.IMPL-ALREADY-DECLARED(True);
         }
@@ -1922,93 +1924,110 @@ role RakuAST::PlaceholderParameterOwner {
                 if $_.lexical-name eq $name {
                     # same placeholder is used multiple times
                     $placeholder.IMPL-ALREADY-DECLARED(True);
-                    return Nil
+                    return Nil;
                 }
             }
-            nqp::push($!attached-placeholder-parameters, $placeholder);
+            nqp::push($!attached-placeholder-parameters,$placeholder);
         }
         Nil
     }
 
     method has-placeholder-parameters() {
-        my $params := $!attached-placeholder-parameters;
-        nqp::islist($params) && nqp::elems($params) ?? True !! False
+        $!attached-placeholder-parameters
     }
 
-    method IMPL-HAS-PARAMETER(Str $name) {
-        False
+    # Gets the placeholder signature. Only reliable after resolution
+    # has taken place.
+    method placeholder-signature() {
+        if self.has-placeholder-parameters {
+            if $!placeholder-signature {
+                $!placeholder-signature
+            }
+            else {
+                # Helper sub to insert placeholder at correct sorted location
+                my sub insert($placeholder, @target) {
+                    my str $name := nqp::substr($placeholder.lexical-name,1);
+
+                    my int $i := -1;
+                    my int $n := nqp::elems(@target);
+                    nqp::while(
+                      nqp::islt_i(++$i,$n)
+                        && nqp::isge_s(
+                             $name,
+                             nqp::substr(nqp::atpos(@target,$i).lexical-name,1)
+                           ),
+                      nqp::null
+                    );
+
+                    nqp::splice(@target,[$placeholder],$i,0);
+                }
+
+            # Group and sort parameters.
+                my @positionals;
+                my @nameds;
+                my @slurpies;
+                for self.IMPL-PLACEHOLDER-MAP {
+                    my $placeholder := nqp::atpos($_.value,0);
+
+                    nqp::istype(
+                       $placeholder,
+                       RakuAST::VarDeclaration::Placeholder::Positional
+                    ) ?? insert($placeholder, @positionals)
+                      !! nqp::istype(
+                           $placeholder,
+                           RakuAST::VarDeclaration::Placeholder::Named
+                         ) ?? insert($placeholder, @nameds)
+                           !! $placeholder.lexical-name eq '@_'  # @_ before %_
+                             ?? @slurpies.unshift($placeholder)
+                             !! @slurpies.push($placeholder);
+                }
+
+                # Add to signature.
+                my @parameters;
+                for @positionals, @nameds, @slurpies -> @placeholders {
+                    for @placeholders {
+                        nqp::push(@parameters,$_.generate-parameter);
+                    }
+                }
+
+                nqp::bindattr(self,RakuAST::PlaceholderParameterOwner,
+                  '$!placeholder-signature',
+                  RakuAST::Signature.new(:@parameters)
+                )
+            }
+        }
+
+        # no placeholders
+        else {
+            Nil
+        }
     }
+
+    method IMPL-IS-IN-METHOD() { False }
+    method IMPL-HAS-PARAMETER(Str $name) { False }
 
     method IMPL-PLACEHOLDER-MAP() {
-        unless nqp::ishash($!placeholder-map) {
+        if nqp::ishash($!placeholder-map) {
+            $!placeholder-map
+        }
+        else {
             my %map;
             if self.has-placeholder-parameters {
                 for $!attached-placeholder-parameters -> $param {
                     my str $key := $param.lexical-name;
-                    (%map{$key} || (%map{$key} := [])).push($param);
+                    nqp::push(
+                      nqp::ifnull(
+                        nqp::atkey(%map,$key),
+                        nqp::bindkey(%map,$key,nqp::list)
+                      ),
+                      $param
+                    );
                 }
             }
-            nqp::bindattr(self, RakuAST::PlaceholderParameterOwner,
-                '$!placeholder-map', %map);
+            nqp::bindattr(self,RakuAST::PlaceholderParameterOwner,
+              '$!placeholder-map',%map
+            )
         }
-        $!placeholder-map
-    }
-
-    # Gets the placeholder signature. Only reliable after resolution has taken
-    # place.
-    method placeholder-signature() {
-        # Return Nil if there isn't one to generate, or the cached one if we have
-        # it.
-        return Nil unless self.has-placeholder-parameters();
-        return $!placeholder-signature if $!placeholder-signature;
-
-        # Group and sort parameters.
-        my @positionals;
-        my @nameds;
-        my @slurpies;
-        for self.IMPL-PLACEHOLDER-MAP() {
-            my $placeholder := $_.value[0];
-            if nqp::istype($placeholder, RakuAST::VarDeclaration::Placeholder::Positional) {
-                my int $insert-at;
-                my str $desigil-insert := nqp::substr($placeholder.lexical-name, 1);
-                while $insert-at < nqp::elems(@positionals) {
-                    my str $desigil-cur := nqp::substr(@positionals[$insert-at].lexical-name, 1);
-                    last if $desigil-insert lt $desigil-cur;
-                    ++$insert-at;
-                }
-                nqp::splice(@positionals, [$placeholder], $insert-at, 0);
-            }
-            elsif nqp::istype($placeholder, RakuAST::VarDeclaration::Placeholder::Named) {
-                my int $insert-at;
-                my str $desigil-insert := nqp::substr($placeholder.lexical-name, 1);
-                while $insert-at < nqp::elems(@nameds) {
-                    my str $desigil-cur := nqp::substr(@nameds[$insert-at].lexical-name, 1);
-                    last if $desigil-insert lt $desigil-cur;
-                    ++$insert-at;
-                }
-                nqp::splice(@nameds, [$placeholder], $insert-at, 0);
-            }
-            else {
-                if $placeholder.lexical-name eq '@_' { # @_ before %_
-                    @slurpies.unshift($placeholder);
-                }
-                else {
-                    @slurpies.push($placeholder);
-                }
-            }
-        }
-
-        # Add to signature.
-        my @parameters;
-        for @positionals, @nameds, @slurpies -> @placeholders {
-            for @placeholders {
-                @parameters.push($_.generate-parameter());
-            }
-        }
-        my $signature := RakuAST::Signature.new(:@parameters);
-        nqp::bindattr(self, RakuAST::PlaceholderParameterOwner,
-            '$!placeholder-signature', $signature);
-        $signature
     }
 }
 

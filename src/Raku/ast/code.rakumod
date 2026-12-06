@@ -3218,19 +3218,34 @@ class RakuAST::Block
         False
     }
 
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         self.IMPL-MAYBE-FATALIZE-QAST(
-            self.IMPL-QAST-FORM-BLOCK-FOR-BODY($context, :$blocktype, :$expression,
-                self.IMPL-APPEND-SIGNATURE-RETURN($context,
-                $!body.IMPL-TO-QAST($context))));
+          self.IMPL-QAST-FORM-BLOCK-FOR-BODY(
+            $context,
+            self.IMPL-APPEND-SIGNATURE-RETURN(
+              $context, $!body.IMPL-TO-QAST($context)
+            ),
+            :$blocktype,
+            :$expression
+          )
+        )
     }
-    method IMPL-QAST-FORM-BLOCK-FOR-BODY(RakuAST::IMPL::QASTContext $context, Mu $body-qast,
-            str :$blocktype, RakuAST::Expression :$expression) {
+
+    method IMPL-QAST-FORM-BLOCK-FOR-BODY(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $body-qast,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
+        my int $mode := $!implicit-topic-mode;
+
         # Form block with declarations.
         my $block := QAST::Block.new(
-            :$blocktype,
-            self.IMPL-QAST-DECLS($context)
+          self.IMPL-QAST-DECLS($context), :$blocktype
         );
         self.IMPL-ADD-LOWERED-DEBUG-MAPPINGS($block);
 
@@ -3238,58 +3253,73 @@ class RakuAST::Block
         # exception rethrow logic.
         my $signature := self.signature || self.placeholder-signature;
         if $signature {
-            $block.push(self.IMPL-SET-NODE($signature.IMPL-QAST-BINDINGS($context, :needs-full-binder(self.custom-args))));
+            $block.push(
+              self.IMPL-SET-NODE(
+                $signature.IMPL-QAST-BINDINGS(
+                  $context, :needs-full-binder(self.custom-args)
+                )
+              )
+            );
             $block.custom_args(1) if self.custom-args;
             $block.arity($signature.arity);
             $block.annotate('count', $signature.count);
         }
-        elsif $!implicit-topic-mode == 1 {
+
+        elsif $mode == 1 {
             $block.arity(0);
             $block.annotate('count', 1);
         }
-        elsif $!implicit-topic-mode >= 2 {
+
+        elsif $mode >= 2 {
             $block.arity(1);
             $block.annotate('count', 1);
         }
 
-        my $is-handler := $!implicit-topic-mode == 3 ?? True !! False;
-        $block.push(self.IMPL-WRAP-SCOPE-HANDLER-QAST($context, $body-qast, :$is-handler));
+        $block.push(
+          self.IMPL-WRAP-SCOPE-HANDLER-QAST(
+            $context, $body-qast, :is-handler($mode == 3)
+          )
+        );
 
         self.add-phasers-handling-code($context, $block);
-
         $block
     }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
         # Form the block itself and link it with the meta-object.
-        self.IMPL-QAST-BLOCK($context, :blocktype('declaration_static'));
+        self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context, :$immediate) {
+
+        # The QAST compiler gives an immediate block correct closure
+        # semantics itself, so unlike the branch below, no closure clone
+        # of the code object is emitted. The meta-object is still linked:
+        # constructs like &?BLOCK reach it through getcodeobj at run time.
         if $immediate {
-            # The QAST compiler gives an immediate block correct closure
-            # semantics itself, so unlike the branch below, no closure clone
-            # of the code object is emitted. The meta-object is still linked:
-            # constructs like &?BLOCK reach it through getcodeobj at run time.
-            my $block := self.IMPL-QAST-FORM-BLOCK($context, :blocktype<immediate>);
+            my $block :=
+              self.IMPL-QAST-FORM-BLOCK($context, :blocktype<immediate>);
             self.IMPL-LINK-META-OBJECT($context, $block);
             $block
         }
-        else {
-            # A frame-independent bare block statement runs inline, with
-            # no closure clone and no call.
-            return self.IMPL-QAST-FLATTENED($context)
-                if self.bare-block && self.IMPL-FLATTEN-APPROVED;
 
-            # Not immediate, so already produced as a declaration above; just
-            # closure clone it. Only invoke if it's a bare block.
-            # Ensure the block is linked when our outer block gets cloned before
-            # our IMPL-QAST-DECL-CODE is called.
+        # Not immediate, but a frame-independent bare block statement
+        # that runs inline, with no closure clone and no call.
+        elsif self.bare-block && self.IMPL-FLATTEN-APPROVED {
+            self.IMPL-QAST-FLATTENED($context)
+        }
+
+        # Not immediate, so already produced as a declaration above; just
+        # closure clone it. Only invoke if it's a bare block.
+        # Ensure the block is linked when our outer block gets cloned before
+        # our IMPL-QAST-DECL-CODE is called.
+        else {
             self.IMPL-QAST-BLOCK($context, :blocktype('declaration_static'));
-            my $ast := self.IMPL-CLOSURE-QAST($context);
+
+            my $qast := self.IMPL-CLOSURE-QAST($context);
             self.bare-block
-                ?? QAST::Op.new( :op('call'), $ast )
-                !! $ast
+              ?? QAST::Op.new(:op<call>, $qast)
+              !! $qast
         }
     }
 
@@ -3298,7 +3328,6 @@ class RakuAST::Block
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         self.meta-object
     }
-
 }
 
 # A pointy block (-> $foo { ... }).

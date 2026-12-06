@@ -3847,21 +3847,25 @@ class RakuAST::Routine
         $resolver.pop-scope();
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.add-trait-sorries;
 
         self.IMPL-CHECK-DECLARATIONS($resolver, $context);
 
-        if $!multiness && !$!name {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Anon::Multi', multiness => $!multiness, routine-type => self.declaration-kind;
-        }
+        my str $multiness := $!multiness;
+        self.add-sorry(
+          $resolver.build-exception('X::Anon::Multi',
+            :$multiness, :routine-type(self.declaration-kind)
+          )
+        ) if $multiness && !$!name;
 
-        if $!multiness eq 'proto' {
+        if $multiness eq 'proto' {
             my $meta-object := self.meta-object;
-            if nqp::can($meta-object, 'sort_dispatchees') {
-                $meta-object.sort_dispatchees();
-            }
+            $meta-object.sort_dispatchees
+              if nqp::can($meta-object,'sort_dispatchees');
         }
     }
 

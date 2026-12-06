@@ -3943,9 +3943,10 @@ class RakuAST::Routine
     # The implicit self declaration of this routine, or null for a
     # routine without one.
     method IMPL-SELF-DECLARATION() {
-        if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) {
-                return $_ if nqp::istype($_, RakuAST::VarDeclaration::Implicit::Self);
+        if nqp::istype(self,RakuAST::ImplicitDeclarations) {
+            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations) {
+                return $_
+                  if nqp::istype($_,RakuAST::VarDeclaration::Implicit::Self);
             }
         }
         nqp::null

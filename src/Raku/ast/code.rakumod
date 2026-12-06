@@ -4394,14 +4394,14 @@ class RakuAST::Routine
     method IMPL-RETURN-VALUE-NODE(Mu $body) {
         my $node := $body;
         while 1 {
-            if nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
+            if nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
                 my int $n := nqp::elems($node.list);
-                return nqp::null() unless $n;
+                return nqp::null unless $n;
                 my $rc := $node.resultchild;
-                $node := $node[nqp::defined($rc) ?? $rc !! $n - 1];
+                $node := nqp::atpos($node,nqp::defined($rc) ?? $rc !! $n - 1);
             }
-            elsif nqp::istype($node, QAST::Op) && $node.op eq 'p6typecheckrv' {
-                $node := $node[0];
+            elsif nqp::istype($node,QAST::Op) && $node.op eq 'p6typecheckrv' {
+                $node := nqp::atpos($node,0);
             }
             else {
                 return $node;
@@ -4413,15 +4413,19 @@ class RakuAST::Routine
     # assignment, which yields the container it stored into, or the empty
     # string for any other body.
     method IMPL-RETURN-NATIVE-DEREF(Mu $body) {
+        my constant DECONT := nqp::hash(
+          'assign_i', 'decont_i',
+          'assign_n', 'decont_n',
+          'assign_s', 'decont_s',
+          'assign_u', 'decont_u'
+        );
+
         my $node := self.IMPL-RETURN-VALUE-NODE($body);
-        if nqp::istype($node, QAST::Op) {
-            my str $op := $node.op;
-            return 'decont_i' if $op eq 'assign_i';
-            return 'decont_n' if $op eq 'assign_n';
-            return 'decont_s' if $op eq 'assign_s';
-            return 'decont_u' if $op eq 'assign_u';
-        }
-        ''
+        nqp::if(
+          nqp::istype($node,QAST::Op),
+          nqp::ifnull(nqp::atkey(DECONT,$node.op),''),
+          ''
+        )
     }
 
     # Whether the value a body ends with is already in the native form of

@@ -4430,38 +4430,67 @@ class RakuAST::Routine
 
     # Whether the value a body ends with is already in the native form of
     # the return, so a native return has nothing to coerce.
-    method IMPL-RETURN-IS-NATIVE(Mu $body, int $prim) {
+    method IMPL-RETURN-IS-NATIVE(Mu $body, int $primspec) {
+        my constant WANTS := nqp::list_s(
+          '', 'Ii', 'Nn', 'Ss', 'Ii', 'Ii', 'Ii', 'Ii', 'Ii', 'Ii', 'Ii'
+        );
+
         my $node := self.IMPL-RETURN-VALUE-NODE($body);
-        return 0 if nqp::isnull($node);
-        my str $want := $prim == 2 ?? 'Nn' !! $prim == 3 ?? 'Ss' !! 'Ii';
-        if nqp::istype($node, QAST::Want) {
+        if nqp::isnull($node) {
+            0
+        }
+
+        elsif nqp::istype($node,QAST::Want) {
+            my str $want := nqp::atpos_s(WANTS,$primspec);
             my int $i := 1;
             my int $n := nqp::elems($node.list);
-            while $i < $n {
-                return 1 if $node[$i] eq $want;
-                $i := $i + 2;
-            }
-            return 0;
+
+            nqp::while(
+              nqp::islt_i($i,$n),
+              nqp::if(
+                nqp::iseq_s(nqp::atpos($node,$i),$want),
+                (return 1),
+                ($i := $i + 2)
+              )
+            );
+            0
         }
-        if nqp::istype($node, QAST::Op) {
-            my str $op := $node.op;
-            return $prim == 2 ?? nqp::eqat($op, '_n', -2)
-                !! $prim == 3 ?? nqp::eqat($op, '_s', -2)
-                !! nqp::eqat($op, '_i', -2) || nqp::eqat($op, '_u', -2);
+
+        elsif nqp::istype($node,QAST::Op) {
+            my constant NATIVES := nqp::hash(
+              '_i', 1, '_n', 2, '_s', 3, '_u', 10
+            );
+
+            nqp::iseq_i(
+              $primspec,
+              nqp::ifnull(
+                nqp::atkey(NATIVES,nqp::substr($node.op,-2)),
+                0
+              )
+            )
         }
-        if nqp::istype($node, QAST::Var) {
+
+        elsif nqp::istype($node, QAST::Var) {
             my int $have := nqp::objprimspec($node.returns);
-            return 0 unless $prim == 2 || $prim == 3 ?? $have == $prim !! $have == 1 || $have == 10;
+            return 0
+              unless $primspec == 2
+                  || $primspec == 3
+                  ?? $have == $primspec !! $have == 1 || $have == 10;
+
             # A reference to the variable would hand out the variable
             # itself, so the return reads its value.
             my str $scope := $node.scope;
-            $node.scope('lexical') if $scope eq 'lexicalref';
+            $node.scope('lexical')   if $scope eq 'lexicalref';
             $node.scope('attribute') if $scope eq 'attributeref';
-            return 1;
+            1
         }
-        $prim == 2 ?? nqp::istype($node, QAST::NVal)
-            !! $prim == 3 ?? nqp::istype($node, QAST::SVal)
-            !! nqp::istype($node, QAST::IVal)
+        else {
+            $primspec == 2
+              ?? nqp::istype($node,QAST::NVal)
+              !! $primspec == 3
+                ?? nqp::istype($node,QAST::SVal)
+                !! nqp::istype($node,QAST::IVal)
+        }
     }
 
     # The value coerced to the routine's native return. Anything but a concrete

@@ -3607,9 +3607,7 @@ class RakuAST::Routine
     }
 
     method lexical-name() {
-        (my $name := self.name)
-          ?? '&' ~ $name.canonicalize
-          !! Nil
+        (my $name := self.name) ?? '&' ~ $name.canonicalize !! ''
     }
 
     method declaration-name() { self.name.canonicalize }
@@ -3952,25 +3950,42 @@ class RakuAST::Routine
         nqp::null
     }
 
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         # RegexThunk needs the body compiled first
         my $body := self.IMPL-COMPILE-BODY($context);
 
-        my $block :=
-            self.IMPL-SET-NODE(
-                QAST::Block.new(
-                    :name(self.name ?? self.name.canonicalize !! ''),
-                    :blocktype('declaration_static'),
-                    self.IMPL-QAST-DECLS($context)
-                ), :key);
+        my $block := self.IMPL-SET-NODE(
+          QAST::Block.new(
+            self.IMPL-QAST-DECLS($context),
+            # XXX not sure why, but self.lexical-name make tests fail
+            :name(self.name ?? self.name.canonicalize !! ''),
+            :blocktype<declaration_static>
+          ),
+          :key
+        );
         self.IMPL-ADD-LOWERED-DEBUG-MAPPINGS($block);
+
         my $signature := self.placeholder-signature || $!signature;
-        $block.push(self.IMPL-SET-NODE($signature.IMPL-QAST-BINDINGS($context, :needs-full-binder(self.custom-args), :multi(self.multiness eq 'multi'), :invocant-decl(self.IMPL-SELF-DECLARATION))));
+
+        $block.push(
+          self.IMPL-SET-NODE(
+            $signature.IMPL-QAST-BINDINGS(
+              $context,
+              :needs-full-binder(self.custom-args),
+              :multi(self.multiness eq 'multi'),
+              :invocant-decl(self.IMPL-SELF-DECLARATION)
+            )
+          )
+        );
         $block.custom_args(1) if self.custom-args;
         $block.arity($signature.arity);
         $block.annotate('count', $signature.count);
         $block.push($body);
+
         self.add-phasers-handling-code($context, $block);
         my $formed := self.IMPL-MAYBE-FATALIZE-QAST($block);
         self.IMPL-MAYBE-SET-INLINE-INFO($formed);

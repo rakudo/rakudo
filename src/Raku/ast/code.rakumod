@@ -3539,14 +3539,14 @@ class RakuAST::Routine
   does RakuAST::Declaration::Mergeable
   does RakuAST::AttachTarget
 {
-    has RakuAST::Name $.name;
+    has RakuAST::Name      $.name;
     has RakuAST::Signature $.signature;
-    has str $!multiness;
-    has RakuAST::Package $!package;
-    has RakuAST::Code $!outer;
-    has Bool $.need-routine-variable;
-    has Bool $!replace-stub;
-    has Bool $!may-use-return;
+    has str                $!multiness;
+    has RakuAST::Package   $!package;
+    has RakuAST::Code      $!outer;
+    has Bool               $.need-routine-variable;
+    has Bool               $!replace-stub;
+    has Bool               $!may-use-return;
 
     # The lexical a multi candidate's scope binds its closure to on entry.
     has str $!candidate-lexical;
@@ -3559,8 +3559,6 @@ class RakuAST::Routine
     # pragma is a scope property, and code generation, where the info is
     # recorded, no longer has the scope stack.
     has int $!in-soft-scope;
-
-    method IMPL-REBUILD-ELIGIBLE() { 1 }
 
     method multiness() {
         my $multiness := $!multiness;
@@ -3586,31 +3584,92 @@ class RakuAST::Routine
     }
 
     method declaration-kind() { 'routine' }
-
     method needs-sink-call() { False }
+    method is-stub() { False }
 
     method attach-target-names() {
         self.IMPL-WRAP-LIST(['routine', 'block', 'also'])
-    }
-
-    method is-stub() {
-        False
-    }
-
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $package := $resolver.find-attach-target('package');
-        nqp::bindattr(self, RakuAST::Routine, '$!package', $package // $resolver.global-package);
-        my $block := $resolver.find-attach-target('block', :skip-first);
-        nqp::bindattr(self, RakuAST::Routine, '$!outer', $block);
     }
 
     method set-need-routine-variable() {
         nqp::bindattr(self, RakuAST::Routine, '$!need-routine-variable', True);
     }
 
+    method set-value(Mu $value) {
+        self.IMPL-SET-STUBBED-META-OBJECT($value);
+        self.IMPL-SET-META-OBJECT($value);
+    }
+
     method build-bind-exception(RakuAST::Resolver $resolver) {
-        $resolver.build-exception: 'X::Bind::Rebind',
-            :target(self.lexical-name)
+        $resolver.build-exception('X::Bind::Rebind',
+          :target(self.lexical-name)
+        )
+    }
+
+    method lexical-name() {
+        (my $name := self.name)
+          ?? '&' ~ $name.canonicalize
+          !! Nil
+    }
+
+    method declaration-name() { self.name.canonicalize }
+
+    method is-lexical(--> Bool) {
+        my constant SCOPES := nqp::hash(
+          'my', 0, 'state', 0, 'our', 0, 'unit', 0
+        );
+        nqp::existskey(SCOPES,self.scope)
+    }
+
+    method is-simple-lexical-declaration(--> Bool) {
+        self.is-lexical
+          && self.multiness ne 'multi'
+          && self.multiness ne 'proto'
+    }
+
+    method generate-lookup() {
+        if self.is-lexical {
+            my $lookup := RakuAST::Var::Lexical.new(self.lexical-name);
+            $lookup.set-resolution(self);
+            $lookup
+        }
+        else {
+            nqp::die(
+              'Cannot generate lookup of a routine for scope ' ~ self.scope
+            );
+        }
+    }
+
+    method visit-children(Code $visitor) {
+        $visitor($!name)      if nqp::isconcrete($!name);
+        # must be before signature
+        $visitor(self.WHY)    if nqp::isconcrete(self.WHY);
+        $visitor($!signature) if nqp::isconcrete($!signature);
+        self.visit-traits($visitor);
+        self.IMPL-VISIT-HEADER($visitor);
+        $visitor(self.body);
+    }
+
+    method IMPL-REBUILD-ELIGIBLE() { 1 }
+    method IMPL-CAN-INTERPRET() { True }
+
+    # A routine is not an operator unless it's a Sub with a special name
+    method OPERATOR-CATEGORY() { '' }
+
+    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
+        self.meta-object
+    }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $package := $resolver.find-attach-target('package');
+        nqp::bindattr(self,RakuAST::Routine,'$!package',
+          $package // $resolver.global-package
+        );
+        my $block := $resolver.find-attach-target('block', :skip-first);
+        nqp::bindattr(self,RakuAST::Routine,'$!outer',$block);
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -3621,49 +3680,45 @@ class RakuAST::Routine
     }
 
     method IMPL-FATALIZE() {
-        self.get-implicit-lookups[1].resolution.compile-time-value;
+        nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value
     }
 
     method PRODUCE-STUBBED-META-OBJECT(:$resolver, :$context) {
         nqp::create(self.IMPL-META-OBJECT-TYPE)
     }
 
-    # A routine is not an operator unless it's a Sub with a special name
-    method OPERATOR-CATEGORY() { '' }
-
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        my $routine := self.stubbed-meta-object;
-        my $signature := self.placeholder-signature || self.signature;
-        nqp::bindattr($routine, Code, '$!signature', $signature.meta-object);
-        nqp::bindattr($signature.meta-object, Signature, '$!code', $routine);
+        my $routine   := self.stubbed-meta-object;
+        my $signature :=
+          (self.placeholder-signature || self.signature).meta-object;
 
-        if $signature.meta-object.has_returns {
-            my $Callable := self.get-implicit-lookups[0].compile-time-value;
+        nqp::bindattr($routine,Code,'$!signature',$signature);
+        nqp::bindattr($signature,Signature,'$!code',$routine);
+
+        if $signature.has_returns {
+            my $Callable :=
+              nqp::atpos(self.get-implicit-lookups,0).compile-time-value;
+
             # Parameterizations intern by argument identity, so a constant
             # return value would create a distinct Callable parameterization
             # and mixin type per literal. Use its type instead.
-            my $returns := $signature.meta-object.returns;
+            my $returns := $signature.returns;
             $returns := nqp::what($returns) if nqp::isconcrete($returns);
             {
+                CATCH { nqp::die($_) unless $*COMPILING_CORE_SETTING }
                 $routine.HOW.mixin(
                   $routine,
                   $Callable.HOW.parameterize($Callable, $returns)
                 );
-                CATCH {
-                    if $*COMPILING_CORE_SETTING != 1 {
-                        nqp::die($_);
-                    }
-                }
             }
         }
 
-        if $!package {
-            nqp::bindattr($routine, Routine, '$!package', $!package.compile-time-value);
-        }
+        nqp::bindattr($routine,Routine,'$!package',$!package.compile-time-value)
+          if $!package;
 
-        if nqp::istype(self.body, RakuAST::OnlyStar) && !nqp::istype(self, RakuAST::RegexDeclaration) {
-            $routine.set_onlystar;
-        }
+        $routine.set_onlystar
+          if nqp::istype(self.body,RakuAST::OnlyStar)
+          && nqp::not_i(nqp::istype(self,RakuAST::RegexDeclaration));
 
         # Make sure that any operator-type and OperatorProperties are set
         # on the meta-object if it is an Operator.
@@ -3790,11 +3845,6 @@ class RakuAST::Routine
         $resolver.push-scope(self);
         self.apply-traits($resolver, $context, self);
         $resolver.pop-scope();
-    }
-
-    method set-value(Mu $value) {
-        self.IMPL-SET-STUBBED-META-OBJECT($value);
-        self.IMPL-SET-META-OBJECT($value);
     }
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
@@ -4472,31 +4522,6 @@ class RakuAST::Routine
         $name
     }
 
-    method lexical-name() {
-        my $name := self.name;
-        if $name {
-            '&' ~ $name.canonicalize
-        }
-        else {
-            Nil
-        }
-    }
-
-    method declaration-name() {
-        self.name.canonicalize
-    }
-
-    method is-lexical(--> Bool) {
-        my constant SCOPES := nqp::hash(
-          'my', 1, 'state', 1, 'our', 1, 'unit', 1
-        );
-        nqp::existskey(SCOPES,self.scope)
-    }
-
-    method is-simple-lexical-declaration(--> Bool) {
-        ?self.is-lexical && self.multiness ne 'multi' && self.multiness ne 'proto'
-    }
-
     # A proto has a lexical too, and a multi candidate joins one. A routine
     # moved out of the block it sits in to keep its lexical alive, as -n does,
     # still closes over that block, unless a FIRST or POST phaser moved it.
@@ -4505,37 +4530,8 @@ class RakuAST::Routine
           && (!self.is-hoisted-to-outer || self.IMPL-HOISTED-BY-PHASER) ?? True !! False
     }
 
-    method generate-lookup() {
-        if self.is-lexical {
-            my $lookup := RakuAST::Var::Lexical.new(self.lexical-name);
-            $lookup.set-resolution(self);
-            $lookup
-        }
-        else {
-            nqp::die('Cannot generate lookup of a routine for scope ' ~ self.scope);
-        }
-    }
-
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         QAST::Var.new( :scope('lexical'), :name(self.lexical-name) )
-    }
-
-    method visit-children(Code $visitor) {
-        $visitor($!name)      if nqp::isconcrete($!name);
-        # must be before signature
-        $visitor(self.WHY)    if nqp::isconcrete(self.WHY);
-        $visitor($!signature) if nqp::isconcrete($!signature);
-        self.visit-traits($visitor);
-        self.IMPL-VISIT-HEADER($visitor);
-        $visitor(self.body);
-    }
-
-    method IMPL-CAN-INTERPRET() {
-        True
-    }
-
-    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.meta-object
     }
 }
 

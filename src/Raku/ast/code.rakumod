@@ -3969,63 +3969,91 @@ class RakuAST::Routine
     # be a plain one: a custom invocation protocol, phasers, or the `soft`
     # pragma's wrappability promise all keep the call.
     method IMPL-MAYBE-SET-INLINE-INFO(Mu $block) {
-        return Nil unless nqp::istype(self, RakuAST::Sub)
+        return Nil unless nqp::istype(self,RakuAST::Sub)
             && self.name
-            && !$!in-soft-scope;
-        my $code := self.meta-object;
-        return Nil unless nqp::isconcrete($code);
-        return Nil if nqp::can($code, 'CALL-ME');
-        return Nil if nqp::can($code, 'soft') && $code.soft;
-        return Nil if nqp::isconcrete(nqp::getattr($code, Block, '$!phasers'));
-        return Nil unless nqp::elems($block.list) == 3;
+            && nqp::not_i($!in-soft-scope);
 
-        my $signature := nqp::getattr($code, Code, '$!signature');
-        my @params := nqp::getattr($signature, Signature, '@!params');
-        my int $n := nqp::elems(@params);
+        my $code := self.meta-object;
+        return Nil
+          if nqp::not_i(nqp::isconcrete($code))
+          || nqp::can($code,'CALL-ME')
+          || (nqp::can($code,'soft') && $code.soft)
+          || nqp::isconcrete(nqp::getattr($code,Block,'$!phasers'))
+          || nqp::isne_i(nqp::elems($block.list),3);
+
+        my $signature := nqp::getattr($code,Code,'$!signature');
+        my @params    := nqp::getattr($signature,Signature,'@!params');
+        my int $n     := nqp::elems(@params);
         return Nil unless $n;
+
         my %placeholders;
         my int $i := -1;
-        while ++$i < $n {
+        while nqp::islt_i(++$i,$n) {
             my $param := nqp::atpos(@params, $i);
+
             # Only a full-width signed int, full-width num, or str parameter
             # binds any argument the trial bind accepts unchanged. An
             # unsigned or narrower native wraps or truncates on binding,
             # which argument code standing in for the parameter would skip.
-            my $param-type := nqp::getattr($param, Parameter, '$!type');
-            my int $ps := nqp::objprimspec($param-type);
-            return Nil unless $ps == 3
-                || ($ps == 1 || $ps == 2) && nqp::objprimbits($param-type) == 64;
-            my int $flags := nqp::getattr_i($param, Parameter, '$!flags');
-            return Nil if $flags +& (nqp::const::SIG_ELEM_IS_OPTIONAL
-                +| nqp::const::SIG_ELEM_IS_COPY
-                +| nqp::const::SIG_ELEM_BIND_PRIVATE_ATTR
-                +| nqp::const::SIG_ELEM_BIND_PUBLIC_ATTR);
-            return Nil if nqp::isconcrete(nqp::getattr($param, Parameter, '@!named_names'))
-                || nqp::isconcrete(nqp::getattr($param, Parameter, '@!type_captures'))
-                || nqp::isconcrete(nqp::getattr($param, Parameter, '@!post_constraints'))
-                || nqp::isconcrete(nqp::getattr($param, Parameter, '$!sub_signature'))
-                || nqp::isconcrete(nqp::getattr($param, Parameter, '$!default_value'))
-                || nqp::isconcrete(nqp::getattr($param, Parameter, '$!signature_constraint'));
-            my str $name := nqp::getattr_s($param, Parameter, '$!variable_name');
-            %placeholders{$name} := QAST::InlinePlaceholder.new(:position($i))
-                unless nqp::isnull_s($name) || $name eq '';
+            my $param-type := nqp::getattr($param,Parameter,'$!type');
+            return Nil
+              unless nqp::objprimspec($param-type)
+              # Note: native str also returns 64 for primbits
+              && nqp::iseq_i(nqp::objprimbits($param-type),64);
+
+            return Nil
+              if nqp::getattr_i($param,Parameter,'$!flags')
+                   +& (nqp::const::SIG_ELEM_IS_OPTIONAL
+                        +| nqp::const::SIG_ELEM_IS_COPY
+                        +| nqp::const::SIG_ELEM_BIND_PRIVATE_ATTR
+                        +| nqp::const::SIG_ELEM_BIND_PUBLIC_ATTR
+                      );
+
+            return Nil
+              if nqp::isconcrete(
+                   nqp::getattr($param,Parameter,'@!named_names')
+                 )
+              || nqp::isconcrete(
+                   nqp::getattr($param,Parameter,'@!type_captures')
+                 )
+              || nqp::isconcrete(
+                   nqp::getattr($param,Parameter,'@!post_constraints')
+                 )
+              || nqp::isconcrete(
+                   nqp::getattr($param,Parameter,'$!sub_signature')
+                 )
+              || nqp::isconcrete(
+                   nqp::getattr($param,Parameter,'$!default_value')
+                 )
+              || nqp::isconcrete(
+                   nqp::getattr($param, Parameter, '$!signature_constraint')
+                 );
+
+            my str $name := nqp::getattr_s($param,Parameter,'$!variable_name');
+            nqp::bindkey(
+              %placeholders,$name,QAST::InlinePlaceholder.new(:position($i))
+            ) if $name;
         }
 
         # The block's declarations may hold only the implicits a routine
         # always gets and the parameters themselves. Anything else, and in
         # particular any nested block, means the body depends on its frame.
-        for $block.list[0].list {
-            if nqp::istype($_, QAST::Var) && $_.scope eq 'lexical' {
+        for nqp::atpos($block.list,0).list {
+            if nqp::istype($_,QAST::Var) && $_.scope eq 'lexical' {
+                my constant OKS := nqp::hash(
+                  '$_', 0, '$/', 0, '$!', 0, '$¢', 0, '$*DISPATCHER', 0
+                );
                 my str $name := $_.name;
-                return Nil unless $name eq '$_' || $name eq '$/' || $name eq '$!'
-                    || $name eq '$¢' || $name eq '$*DISPATCHER'
-                    || nqp::existskey(%placeholders, $name);
+                return Nil
+                  unless nqp::existskey(OKS,$name)
+                      || nqp::existskey(%placeholders,$name);
             }
-            elsif nqp::istype($_, QAST::Block) {
+            elsif nqp::istype($_,QAST::Block) {
                 return Nil;
             }
-            elsif (nqp::istype($_, QAST::Stmt) || nqp::istype($_, QAST::Stmts))
-                && nqp::elems($_.list) && nqp::istype($_.list[0], QAST::Block) {
+            elsif (nqp::istype($_,QAST::Stmt) || nqp::istype($_,QAST::Stmts))
+              && nqp::elems($_.list)
+              && nqp::istype(nqp::atpos($_.list,0),QAST::Block) {
                 return Nil;
             }
         }
@@ -4049,7 +4077,6 @@ class RakuAST::Routine
         }
         Nil
     }
-
     method IMPL-INLINE-INFO-CLEAR(Mu $node) {
         $node.node(nqp::null());
         $node.clear_annotations();

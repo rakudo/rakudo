@@ -3134,7 +3134,10 @@ class RakuAST::Block
     # with $returned set, is any value the expression can take. A later operand
     # is returned or tested, or for the andthen family called as
     # IMPL-CALLS-OPERAND says.
-    method IMPL-WHATEVERCODE-IN(RakuAST::Expression $expression, int $returned) {
+    method IMPL-WHATEVERCODE-IN(
+      RakuAST::Expression $expression,
+                      int $returned
+    ) {
         my constant LATER-OPERANDS := nqp::hash(
           'and',        'returned',
           'or',         'returned',
@@ -3142,67 +3145,75 @@ class RakuAST::Block
           'xor',        'tested',
           'then',       'called',
         );
-        my constant TESTED := nqp::hash('?|', 1, '?&', 1, '?^', 1);
+        my constant TESTED := nqp::hash('?|', 0, '?&', 0, '?^', 0);
         my constant BOOLIFIERS := nqp::hash(
-          '?',    1,
-          '!',    1,
-          '?^',   1,
-          'so',   1,
-          'not',  1,
-          'Bool', 1,
+          '?', 0, '!', 0, '?^', 0, 'so', 0, 'not', 0, 'Bool', 0
         );
+
         my $expr := self.IMPL-UNWRAP-PARENS($expression);
         return True if $expr.IMPL-PRIMED;
+
         # A boolifying prefix or method tests the value it is applied to.
-        if nqp::istype($expr, RakuAST::ApplyPrefix)
-          && nqp::istype($expr.prefix, RakuAST::Prefix)
-          && nqp::existskey(BOOLIFIERS, $expr.prefix.operator)
-          || nqp::istype($expr, RakuAST::ApplyPostfix)
-            && nqp::istype($expr.postfix, RakuAST::Call::Method)
-            && $expr.postfix.name.is-identifier
-            && nqp::existskey(BOOLIFIERS, $expr.postfix.name.canonicalize)
-            && !$expr.postfix.args.has-args {
-            return self.IMPL-WHATEVERCODE-IN($expr.operand, 1);
-        }
-        if nqp::istype($expr, RakuAST::Ternary) {
-            return self.IMPL-WHATEVERCODE-IN($expr.condition, 1)
-              || $returned && (self.IMPL-WHATEVERCODE-IN($expr.then, 1)
-                                || self.IMPL-WHATEVERCODE-IN($expr.else, 1));
-        }
-        my @operands;
-        if nqp::istype($expr, RakuAST::ApplyInfix) {
-            @operands := [$expr.left, $expr.right];
-        }
-        elsif nqp::istype($expr, RakuAST::ApplyListInfix) {
-            @operands := self.IMPL-UNWRAP-LIST($expr.operands);
-        }
-        else {
-            return False;
-        }
+        return self.IMPL-WHATEVERCODE-IN($expr.operand, 1)
+          if nqp::istype($expr, RakuAST::ApplyPrefix)
+          && nqp::istype((my $prefix := $expr.prefix),RakuAST::Prefix)
+          && nqp::existskey(BOOLIFIERS,$prefix.operator)
+            || nqp::istype($expr,RakuAST::ApplyPostfix)
+            && nqp::istype((my $postfix := $expr.postfix),RakuAST::Call::Method)
+            && (my $name := $postfix.name).is-identifier
+            && nqp::existskey(BOOLIFIERS,$name.canonicalize)
+            && !$postfix.args.has-args;
+
+        # Ternary tests any of the 3 parts
+        return self.IMPL-WHATEVERCODE-IN($expr.condition, 1)
+          || $returned && (self.IMPL-WHATEVERCODE-IN($expr.then, 1)
+                            || self.IMPL-WHATEVERCODE-IN($expr.else, 1)
+                          ) if nqp::istype($expr,RakuAST::Ternary);
+
+        my @operands := nqp::istype($expr,RakuAST::ApplyInfix)
+          ?? [$expr.left, $expr.right]
+          !! nqp::istype($expr,RakuAST::ApplyListInfix)
+            ?? self.IMPL-UNWRAP-LIST($expr.operands)
+            !! (return False);
+
         my $infix := $expr.infix.IMPL-UNBRACKETED;
-        while nqp::istype($infix, RakuAST::MetaInfix::Reverse)
-          || nqp::istype($infix, RakuAST::MetaInfix::Sequence) {
-            if nqp::istype($infix, RakuAST::MetaInfix::Reverse) {
+        while nqp::istype($infix,RakuAST::MetaInfix::Reverse)
+          || nqp::istype($infix,RakuAST::MetaInfix::Sequence) {
+            if nqp::istype($infix,RakuAST::MetaInfix::Reverse) {
                 my @reversed;
-                nqp::unshift(@reversed, $_) for @operands;
+                nqp::unshift(@reversed,$_) for @operands;
                 @operands := @reversed;
             }
             $infix := $infix.infix.IMPL-UNBRACKETED;
         }
-        return False unless nqp::istype($infix, RakuAST::Infix);
-        my str $later := nqp::existskey(TESTED, $infix.operator)
-          ?? 'tested'
-          !! LATER-OPERANDS{$infix.IMPL-SHORT-CIRCUIT-KIND} // '';
-        return False unless $later;
-        my int $last := nqp::elems(@operands) - 1;
-        my int $i;
-        for @operands {
-            my int $decides := $later eq 'tested'
-              || $i < $last && !($i && $later eq 'called' && $infix.IMPL-CALLS-OPERAND($_));
-            my int $can-return := $returned
-              && ($later eq 'returned' || $later eq 'called' && !$infix.IMPL-CALLS-OPERAND($_));
-            return True if ($decides || $can-return) && self.IMPL-WHATEVERCODE-IN($_, 1);
-            ++$i;
+
+        # XXX should be possible to do smarter
+        if nqp::istype($infix,RakuAST::Infix) {
+            my str $later := nqp::existskey(TESTED, $infix.operator)
+              ?? 'tested'
+              !! LATER-OPERANDS{$infix.IMPL-SHORT-CIRCUIT-KIND} // '';
+
+            if $later {
+                my int $last := nqp::elems(@operands) - 1;
+                my int $i;
+
+                for @operands {
+                    my int $decides := $later eq 'tested'
+                      || $i < $last
+                      && !($i
+                            && $later eq 'called'
+                            && $infix.IMPL-CALLS-OPERAND($_)
+                          );
+                    my int $can-return := $returned
+                      && ($later eq 'returned' || $later eq 'called'
+                           && !$infix.IMPL-CALLS-OPERAND($_)
+                         );
+                    return True
+                      if ($decides || $can-return)
+                      && self.IMPL-WHATEVERCODE-IN($_, 1);
+                    ++$i;
+                }
+            }
         }
         False
     }

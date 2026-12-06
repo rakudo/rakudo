@@ -4314,62 +4314,75 @@ class RakuAST::Routine
         $full
     }
 
-    method IMPL-WRAP-RETURN-HANDLER(RakuAST::IMPL::QASTContext $context, QAST::Node $body) {
-        my $result := $body;
-        my $routine := self.compile-time-value;
-        my $signature := nqp::getattr($routine, Code, '$!signature');
+    method IMPL-WRAP-RETURN-HANDLER(
+      RakuAST::IMPL::QASTContext $context,
+                      QAST::Node $body
+    ) {
+        my $result    := $body;
+        my $routine   := self.compile-time-value;
+        my $signature := nqp::getattr($routine,Code,'$!signature');
         $context.ensure-sc($routine);
 
         # Add return exception and decont handler if needed.
-        my str $decont-rv-op := $context.lang-version lt 'd' && $context.is-moar
-            ?? 'p6decontrv_6c'
-            !! 'p6decontrv';
+        my str $decont-rv-op := $context.lang-version lt 'd'
+          && $context.is-moar
+          ?? 'p6decontrv_6c'
+          !! 'p6decontrv';
+
         # A native return coerces the value the routine ends with, unless
         # that value is already native, or is a Nil or a Failure, which
         # every return type lets through.
         my int $native-return := nqp::objprimspec($signature.returns);
-        if $native-return && !$routine.rw {
+        my $readonly := !$routine.rw;
+
+        if $native-return && $readonly {
             my str $deref := self.IMPL-RETURN-NATIVE-DEREF($body);
             if $deref {
-                $result := QAST::Op.new( :op($deref), $result );
+                $result := QAST::Op.new(:op($deref), $result);
             }
             elsif !self.IMPL-RETURN-IS-NATIVE($body, $native-return) {
-                $result := self.IMPL-NATIVE-RETURN-QAST($context, $routine, $native-return, $body);
+                $result := self.IMPL-NATIVE-RETURN-QAST(
+                  $context, $routine, $native-return, $body
+                );
             }
         }
-        elsif !$routine.rw {
+
+        elsif $readonly {
             my str $decont-op := $!elide-return-decont
-                ?? self.IMPL-RETURN-DECONT-OP($body, $decont-rv-op)
-                !! $decont-rv-op;
+              ?? self.IMPL-RETURN-DECONT-OP($body, $decont-rv-op)
+              !! $decont-rv-op;
             if $decont-op eq $decont-rv-op {
-                $result := QAST::Op.new( :op($decont-rv-op),
-                    QAST::WVal.new( :value($routine) ), $result );
+                $result := QAST::Op.new(:op($decont-rv-op),
+                  QAST::WVal.new(:value($routine)), $result
+                );
             }
             elsif $decont-op {
-                $result := QAST::Op.new( :op($decont-op), $result );
+                $result := QAST::Op.new(:op($decont-op), $result);
             }
         }
+
         if $!may-use-return {
-            my $payload := QAST::Op.new( :op<lastexpayload> );
-            $payload := self.IMPL-NATIVE-RETURN-QAST($context, $routine, $native-return, $payload)
-                if $native-return && !$routine.rw;
-            $result := QAST::Op.new(
-                :op<handlepayload>,
-                $result,
-                'RETURN',
-                $payload
+            my $payload := QAST::Op.new(:op<lastexpayload>);
+            $payload := self.IMPL-NATIVE-RETURN-QAST(
+              $context, $routine, $native-return, $payload
+            ) if $native-return && $readonly;
+
+            $result := QAST::Op.new(:op<handlepayload>,
+              $result,
+              'RETURN', $payload
             );
         }
 
         # Add return type check if needed.
-        my $returns := nqp::ifnull($signature.returns, Mu);
-        unless $returns =:= Mu || $returns =:= Nil || nqp::isconcrete($returns) {
+        my $returns := nqp::ifnull($signature.returns,Mu);
+        unless nqp::eqaddr($returns,Mu)
+          || nqp::eqaddr($returns,Nil)
+          || nqp::isconcrete($returns) {
             $context.ensure-sc($returns);
-            $result := QAST::Op.new(
-                :op('p6typecheckrv'),
-                $result,
-                QAST::WVal.new( :value($routine) ),
-                QAST::WVal.new( :value(Nil) )
+            $result := QAST::Op.new(:op<p6typecheckrv>,
+              $result,
+              QAST::WVal.new(:value($routine)),
+              QAST::WVal.new(:value(Nil))
             );
         }
 

@@ -4242,48 +4242,73 @@ class RakuAST::Routine
     # this op either way, so only the fall-through value is at stake.
     method IMPL-RETURN-DECONT-OP(Mu $body, str $full) {
         my $node := $body;
-        while nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
+        while nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
             my int $n := nqp::elems($node.list);
             return $full unless $n;
+
             my $rc := $node.resultchild;
-            $node := $node[nqp::defined($rc) ?? $rc !! $n - 1];
+            $node := nqp::atpos($node,nqp::defined($rc) ?? $rc !! $n - 1);
         }
-        $node := $node[0]
-            if nqp::istype($node, QAST::Want) && nqp::elems($node.list);
-        if nqp::istype($node, QAST::Op) {
+
+        $node := nqp::atpos($node,0)
+          if nqp::istype($node,QAST::Want)
+          && nqp::elems($node.list);
+
+        if nqp::istype($node,QAST::Op) {
+            my constant ACCEPTED := nqp::hash(
+              'assign_i', 'decont_i',
+              'assign_n', 'decont_n',
+              'assign_s', 'decont_s',
+              'assign_u', 'decont_u',
+              'hllbool',  ''
+            );
+            my constant NATIVES := nqp::hash(
+              '_i', '', '_n', '', '_s', '', '_u', ''
+            );
+
             my str $op := $node.op;
-            return '' if $op eq 'hllbool' || nqp::eqat($op, 'I', -1);
-            if nqp::eqat($op, 'assign_', 0) {
-                return 'decont_i' if $op eq 'assign_i';
-                return 'decont_n' if $op eq 'assign_n';
-                return 'decont_s' if $op eq 'assign_s';
-                return 'decont_u' if $op eq 'assign_u';
-            }
-            return '' if nqp::eqat($op, '_i', -2) || nqp::eqat($op, '_u', -2)
-                || nqp::eqat($op, '_n', -2) || nqp::eqat($op, '_s', -2);
+            my $decont := nqp::ifnull(
+              nqp::atkey(ACCEPTED,$op),
+              nqp::ifnull(
+                nqp::atkey(NATIVES,nqp::substr($op,-2)),
+                nqp::if(
+                  nqp::eqat($op,'I',-1),
+                  '',
+                  nqp::null
+                )
+              )
+            );
+            return $decont unless nqp::isnull($decont);
         }
-        elsif nqp::istype($node, QAST::Var) {
+
+        elsif nqp::istype($node,QAST::Var) {
             my str $scope := $node.scope;
             if $scope eq 'lexicalref' {
                 $node.scope('lexical');
                 return '';
             }
-            if $scope eq 'attributeref' {
+            elsif $scope eq 'attributeref' {
                 $node.scope('attribute');
                 return '';
             }
-            return '' if $scope eq 'lexical' && $node.name eq 'self';
-            if $scope eq 'local' {
+            elsif $scope eq 'lexical' && $node.name eq 'self' {
+                return '';
+            }
+            elsif $scope eq 'local' {
                 my $self-decl := self.IMPL-SELF-DECLARATION;
-                return '' if nqp::isconcrete($self-decl)
-                    && $node.name eq $self-decl.IMPL-LOWERED-LOCAL-NAME;
+                return ''
+                  if nqp::isconcrete($self-decl)
+                  && $node.name eq $self-decl.IMPL-LOWERED-LOCAL-NAME;
             }
         }
-        elsif nqp::istype($node, QAST::WVal) {
+
+        elsif nqp::istype($node,QAST::WVal) {
             return '' unless nqp::iscont($node.value);
         }
-        elsif nqp::istype($node, QAST::IVal) || nqp::istype($node, QAST::NVal)
-            || nqp::istype($node, QAST::SVal) {
+
+        elsif nqp::istype($node,QAST::IVal)
+          || nqp::istype($node,QAST::NVal)
+          || nqp::istype($node,QAST::SVal) {
             return '';
         }
         $full

@@ -3870,51 +3870,69 @@ class RakuAST::Routine
     }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
-        my int $slash := 1;
-        my int $exclamation-mark := 1;
-        my int $underscore := 1;
+        my int $slash :=
+          my int $exclamation-mark :=
+            my int $underscore :=
+              my int $cursor := 1;
+
         my @declarations;
-        if $!signature {
-            my $implicit-invocant := $!signature.implicit-invocant;
+        my $signature := $!signature;
+        if $signature {
+            my $implicit-invocant := $signature.implicit-invocant;
             if $implicit-invocant {
-                my $type-captures := self.IMPL-UNWRAP-LIST($implicit-invocant.type-captures);
-                for $type-captures {
-                    nqp::push(@declarations, $_);
-                }
+                nqp::push(@declarations,$_)
+                  for self.IMPL-UNWRAP-LIST($implicit-invocant.type-captures);
             }
-            for self.IMPL-UNWRAP-LIST($!signature.parameters) {
-                if ($_.target) {
-                    my $name := $_.target.lexical-name;
+
+            for self.IMPL-UNWRAP-LIST($signature.parameters) {
+                if $_.target {
+                    my str $name := $_.target.lexical-name;
                     $slash := 0            if $name eq '$/';
                     $exclamation-mark := 0 if $name eq '$!';
                     $underscore := 0       if $name eq '$_';
                 }
             }
-            $!signature.IMPL-COLLECT-TYPE-CAPTURES(@declarations);
-            # A special variable bound inside a sub-signature, such as the $_ in
-            # `(:value($_))`, is not a top-level parameter, so catch it too.
-            $slash := 0            if $slash && $!signature.IMPL-HAS-PARAMETER('$/');
-            $exclamation-mark := 0 if $exclamation-mark && $!signature.IMPL-HAS-PARAMETER('$!');
-            $underscore := 0       if $underscore && $!signature.IMPL-HAS-PARAMETER('$_');
+            $signature.IMPL-COLLECT-TYPE-CAPTURES(@declarations);
+
+            # A special variable bound inside a sub-signature, such as the
+            # $_ in `(:value($_))`, is not a top-level parameter, so catch
+            # it too.
+            $slash := 0
+              if $slash && $signature.IMPL-HAS-PARAMETER('$/');
+            $exclamation-mark := 0
+              if $exclamation-mark && $signature.IMPL-HAS-PARAMETER('$!');
+            $underscore := 0
+              if $underscore && $signature.IMPL-HAS-PARAMETER('$_');
         }
 
         # An onlystar body only ever runs the dispatcher, so it has no use
         # for the special variables. A regex declaration's {*} instead calls
         # the proto regex machinery, which does need them.
-        my int $cursor := 1;
-        if nqp::istype(self.body, RakuAST::OnlyStar)
-          && !nqp::istype(self, RakuAST::RegexDeclaration) {
-            $slash            := 0;
-            $exclamation-mark := 0;
-            $underscore       := 0;
-            $cursor           := 0;
-        }
+        $slash := $exclamation-mark := $underscore := $cursor := 0
+          if nqp::istype(self.body,RakuAST::OnlyStar)
+          && nqp::not_i(nqp::istype(self,RakuAST::RegexDeclaration));
 
-        nqp::push(@declarations, RakuAST::VarDeclaration::Implicit::Special.new(:name('$/'))) if $slash;
-        nqp::push(@declarations, RakuAST::VarDeclaration::Implicit::Special.new(:name('$!'))) if $exclamation-mark;
-        nqp::push(@declarations, RakuAST::VarDeclaration::Implicit::Special.new(:name('$_'))) if $underscore;
-        nqp::push(@declarations, RakuAST::VarDeclaration::Implicit::Routine.new()) if $!need-routine-variable;
-        nqp::push(@declarations, RakuAST::VarDeclaration::Implicit::Cursor.new()) if $cursor;
+        nqp::push(
+          @declarations,
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$/'))
+        ) if $slash;
+        nqp::push(
+          @declarations,
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$!'))
+        ) if $exclamation-mark;
+        nqp::push(
+          @declarations,
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$_'))
+        ) if $underscore;
+        nqp::push(
+          @declarations,
+          RakuAST::VarDeclaration::Implicit::Routine.new
+        ) if $!need-routine-variable;
+        nqp::push(
+          @declarations,
+          RakuAST::VarDeclaration::Implicit::Cursor.new
+        ) if $cursor;
+
         @declarations
     }
 
@@ -4077,6 +4095,7 @@ class RakuAST::Routine
         }
         Nil
     }
+
     method IMPL-INLINE-INFO-CLEAR(Mu $node) {
         $node.node(nqp::null());
         $node.clear_annotations();

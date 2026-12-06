@@ -4126,59 +4126,93 @@ class RakuAST::Routine
     # copies, as they describe the routine, not the call site the tree
     # will be spliced into.
     method IMPL-INLINE-INFO-NODE(Mu $node, %placeholders, @budget) {
-        nqp::bindpos(@budget, 0, nqp::atpos(@budget, 0) - 1);
-        nqp::die('Body too large to inline') if nqp::atpos(@budget, 0) < 0;
-        if nqp::istype($node, QAST::IVal) || nqp::istype($node, QAST::SVal)
-            || nqp::istype($node, QAST::NVal) {
-            $node.node ?? self.IMPL-INLINE-INFO-CLEAR($node.shallow_clone) !! $node
+        my int $budget := nqp::atpos(@budget,0) - 1;
+        nqp::bindpos(@budget,0,$budget);
+        nqp::die('Body too large to inline') if $budget < 0;
+
+        if nqp::istype($node,QAST::IVal)
+          || nqp::istype($node,QAST::SVal)
+          || nqp::istype($node, QAST::NVal) {
+            $node.node
+              ?? self.IMPL-INLINE-INFO-CLEAR($node.shallow_clone)
+              !! $node
         }
-        elsif nqp::istype($node, QAST::WVal) {
+
+        elsif nqp::istype($node,QAST::WVal) {
             nqp::die('Routines using pseudo-stashes are not inlinable')
                 if $node.value.HOW.name($node.value) eq 'PseudoStash';
-            $node.node ?? self.IMPL-INLINE-INFO-CLEAR($node.shallow_clone) !! $node
+            $node.node
+              ?? self.IMPL-INLINE-INFO-CLEAR($node.shallow_clone)
+              !! $node
         }
-        elsif nqp::istype($node, QAST::Op) {
+        elsif nqp::istype($node,QAST::Op) {
             nqp::die('Non-inlinable op encountered')
-                unless nqp::getcomp('QAST').operations.is_inlinable('Raku', $node.op);
+                unless nqp::getcomp('QAST').operations.is_inlinable(
+                         'Raku', $node.op
+                       );
+
             my $replacement := $node.shallow_clone;
-            my int $n := nqp::elems($node.list);
+            my @replacements := $replacement.list;
+
+            my @infos := $node.list;
+            my int $n := nqp::elems(@infos);
             my int $i := -1;
-            while ++$i < $n {
-                nqp::bindpos($replacement.list, $i,
-                    self.IMPL-INLINE-INFO-NODE($node.list[$i], %placeholders, @budget));
-            }
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::bindpos(@replacements,$i,
+                self.IMPL-INLINE-INFO-NODE(
+                  nqp::atpos(@infos,$i), %placeholders, @budget
+                )
+              )
+            );
             self.IMPL-INLINE-INFO-CLEAR($replacement)
         }
-        elsif nqp::istype($node, QAST::Var) && ($node.scope eq 'lexical' || $node.scope eq '') {
+
+        elsif nqp::istype($node,QAST::Var)
+          && ($node.scope eq 'lexical' || $node.scope eq '') {
             nqp::die('Cannot inline with non-argument variables')
-                unless nqp::existskey(%placeholders, $node.name);
-            my $replacement := %placeholders{$node.name};
+              unless my $replacement := nqp::atkey(%placeholders,$node.name);
+
             if $node.named || $node.flat {
                 $replacement := $replacement.shallow_clone;
                 $replacement.named($node.named) if $node.named;
-                $replacement.flat($node.flat) if $node.flat;
+                $replacement.flat($node.flat)   if $node.flat;
             }
             $replacement
         }
-        elsif nqp::istype($node, QAST::Stmt) || nqp::istype($node, QAST::Stmts) {
-            my $replacement := $node.shallow_clone;
-            my int $n := nqp::elems($node.list);
+
+        elsif nqp::istype($node,QAST::Stmt) || nqp::istype($node,QAST::Stmts) {
+            my $replacement  := $node.shallow_clone;
+            my @replacements := $replacement.list;
+
+            my @infos := $node.list;
+            my int $n := nqp::elems(@infos);
             my int $i := -1;
-            while ++$i < $n {
-                nqp::bindpos($replacement.list, $i,
-                    self.IMPL-INLINE-INFO-NODE($node.list[$i], %placeholders, @budget));
-            }
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::bindpos(@replacements,$i,
+                self.IMPL-INLINE-INFO-NODE(
+                  nqp::atpos(@infos,$i), %placeholders, @budget
+                )
+              )
+            );
             self.IMPL-INLINE-INFO-CLEAR($replacement)
         }
         elsif nqp::istype($node, QAST::Want) {
             my $replacement := $node.shallow_clone;
-            my int $n := nqp::elems($node.list);
-            my int $i;
-            while $i < $n {
-                nqp::bindpos($replacement.list, $i,
-                    self.IMPL-INLINE-INFO-NODE($node.list[$i], %placeholders, @budget));
-                $i := $i + 2;
-            }
+            my @replacements := $replacement.list;
+
+            my @infos := $node.list;
+            my int $n := nqp::elems(@infos);
+            my int $i := -2;
+            nqp::while(
+              nqp::islt_i(($i := $i + 2),$n),
+              nqp::bindpos(@replacements,$i,
+                self.IMPL-INLINE-INFO-NODE(
+                  nqp::atpos(@infos,$i), %placeholders, @budget
+                )
+              )
+            );
             self.IMPL-INLINE-INFO-CLEAR($replacement)
         }
         else {

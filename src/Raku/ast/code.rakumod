@@ -3336,38 +3336,6 @@ class RakuAST::PointyBlock
 {
     has RakuAST::Signature $.signature;
 
-    # The single plain positional parameter, when the signature is
-    # simple enough that binding a flattened invocation's argument to
-    # the parameter's local matches what the call would have done: no
-    # explicit type, no default, no where, no adverbs, no traits.
-    method IMPL-FLATTEN-ARG-PARAMETER() {
-        my @params := self.IMPL-UNWRAP-LIST($!signature.parameters);
-        return nqp::null unless nqp::elems(@params) == 1;
-        my $param := @params[0];
-        return nqp::null if nqp::isconcrete($param.type)
-            || nqp::isconcrete($param.default)
-            || nqp::isconcrete($param.where)
-            || nqp::isconcrete($param.array-shape)
-            || nqp::isconcrete($param.sub-signature)
-            || $param.optional
-            || $param.invocant
-            || $param.default-rw
-            || $param.default-raw
-            || !($param.slurpy =:= RakuAST::Parameter::Slurpy)
-            || nqp::elems($param.IMPL-UNWRAP-LIST($param.names))
-            || nqp::elems($param.IMPL-UNWRAP-LIST($param.traits));
-        my $target := $param.target;
-        return nqp::null unless nqp::istype($target, RakuAST::ParameterTarget::Var)
-            && nqp::isconcrete($target.declaration)
-            && !nqp::elems($target.declaration.IMPL-UNWRAP-LIST($target.declaration.traits));
-        $param
-    }
-
-    method IMPL-FLATTEN-ARG-DECLARATION() {
-        my $param := self.IMPL-FLATTEN-ARG-PARAMETER;
-        nqp::isnull($param) ?? nqp::null() !! $param.target.declaration
-    }
-
     method new(RakuAST::Signature :$signature,
                 RakuAST::Blockoid :$body,
          RakuAST::Doc::Declarator :$WHY
@@ -3382,12 +3350,11 @@ class RakuAST::PointyBlock
     }
 
     method replace-signature(RakuAST::Signature $new-signature) {
-        nqp::bindattr(self, RakuAST::PointyBlock, '$!signature', $new-signature);
+        nqp::bindattr(self,RakuAST::PointyBlock,'$!signature',$new-signature);
         Nil
     }
 
     method may-have-signature() { True }
-
     method bare-block() { False }
 
     method propagate-sink(Bool $is-sunk) {
@@ -3406,6 +3373,44 @@ class RakuAST::PointyBlock
         $visitor(self.WHY) if nqp::isconcrete(self.WHY);
     }
 
+    # The single plain positional parameter, when the signature is
+    # simple enough that binding a flattened invocation's argument to
+    # the parameter's local matches what the call would have done: no
+    # explicit type, no default, no where, no adverbs, no traits.
+    method IMPL-FLATTEN-ARG-PARAMETER() {
+        my @params := self.IMPL-UNWRAP-LIST($!signature.parameters);
+        return nqp::null unless nqp::elems(@params) == 1;
+
+        my $param := nqp::atpos(@params,0);
+        return nqp::null
+          if nqp::isconcrete($param.type)
+          || nqp::isconcrete($param.default)
+          || nqp::isconcrete($param.where)
+          || nqp::isconcrete($param.array-shape)
+          || nqp::isconcrete($param.sub-signature)
+          || $param.optional
+          || $param.invocant
+          || $param.default-rw
+          || $param.default-raw
+          || nqp::not_i(nqp::eqaddr($param.slurpy,RakuAST::Parameter::Slurpy))
+          || nqp::elems($param.IMPL-UNWRAP-LIST($param.names))
+          || nqp::elems($param.IMPL-UNWRAP-LIST($param.traits));
+
+        my $target := $param.target;
+        nqp::istype($target, RakuAST::ParameterTarget::Var)
+          && nqp::isconcrete(my $declaration := $target.declaration)
+          && nqp::not_i(nqp::elems(
+               $declaration.IMPL-UNWRAP-LIST($declaration.traits)
+             ))
+          ?? $param
+          !! nqp::null
+    }
+
+    method IMPL-FLATTEN-ARG-DECLARATION() {
+        my $param := self.IMPL-FLATTEN-ARG-PARAMETER;
+        nqp::isnull($param) ?? nqp::null() !! $param.target.declaration
+    }
+
     method IMPL-HAS-PARAMETER(Str $name) {
         $!signature.IMPL-HAS-PARAMETER($name)
     }
@@ -3418,81 +3423,102 @@ class RakuAST::PointyBlock
     }
 
     method IMPL-FATALIZE() {
-        self.get-implicit-lookups[1].resolution.compile-time-value;
+        nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value;
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        my $block := self.IMPL-PRODUCE-META-OBJECT();
-        my $signature := self.signature || self.placeholder-signature;
+        my $block     := self.IMPL-PRODUCE-META-OBJECT();
+        my $signature :=
+          (self.signature || self.placeholder-signature).meta-object;
 
-        if $signature.meta-object.has_returns {
-            my $Callable := self.get-implicit-lookups[0].compile-time-value;
+        if $signature.has_returns {
+            my $Callable :=
+              nqp::atpos(self.get-implicit-lookups,0).compile-time-value;
+
             # Parameterizations intern by argument identity, so a constant
             # return value would create a distinct Callable parameterization
             # and mixin type per literal. Use its type instead.
-            my $returns := $signature.meta-object.returns;
+            my $returns := $signature.returns;
             $returns := nqp::what($returns) if nqp::isconcrete($returns);
+
             {
+                CATCH { nqp::die($_) unless $*COMPILING_CORE_SETTING }
                 $block.HOW.mixin(
                   $block,
                   $Callable.HOW.parameterize($Callable, $returns)
                 );
-                CATCH {
-                    if $*COMPILING_CORE_SETTING != 1 {
-                        nqp::die($_);
-                    }
-                }
             }
         }
         $block
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        self.body.to-begin-time($resolver, $context); # In case it's the default we created in the ctor.
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # In case it's the default we created in the ctor.
+        self.body.to-begin-time($resolver, $context);
 
-        if $!signature {
-            $!signature.set-parameters-initialized;
-            $!signature.PERFORM-PARSE($resolver, $context);
-            self.add-generated-lexical-declaration($_) for $!signature.IMPL-ENSURE-IMPLICITS($resolver, $context);
-            $!signature.to-begin-time($resolver, $context);
+        if (my $signature := $!signature) {
+            $signature.set-parameters-initialized;
+            $signature.PERFORM-PARSE($resolver, $context);
+            self.add-generated-lexical-declaration($_)
+              for $signature.IMPL-ENSURE-IMPLICITS($resolver, $context);
+            $signature.to-begin-time($resolver, $context);
         }
+
         my $placeholder-signature := self.placeholder-signature;
-        $placeholder-signature.to-begin-time($resolver, $context) if $placeholder-signature;
+        $placeholder-signature.to-begin-time($resolver, $context)
+          if $placeholder-signature;
 
         self.IMPL-STUB-PHASERS($resolver, $context);
-
         self.IMPL-STUB-CODE($resolver, $context);
-
         Nil
     }
 
-    method IMPL-WRAP-RETURN-HANDLER(RakuAST::IMPL::QASTContext $context, QAST::Node $body) {
-        my $result := $body;
-        my $block := self.compile-time-value;
-        my $signature := nqp::getattr($block, Code, '$!signature');
+    method IMPL-WRAP-RETURN-HANDLER(
+      RakuAST::IMPL::QASTContext $context,
+                      QAST::Node $body
+    ) {
+        my $result    := $body;
+        my $block     := self.compile-time-value;
+        my $signature := nqp::getattr($block,Code,'$!signature');
         $context.ensure-sc($block);
 
         # Add return type check if needed.
-        my $returns := nqp::ifnull($signature.returns, Mu);
-        unless $returns =:= Mu || $returns =:= Nil || nqp::isconcrete($returns) {
+        my $returns := nqp::ifnull($signature.returns,Mu);
+        unless nqp::isconcrete($returns)
+          || nqp::eqaddr($returns,Mu)
+          || nqp::eqaddr($returns,Nil) {
             $context.ensure-sc($returns);
-            $result := QAST::Op.new(
-                :op('p6typecheckrv'),
-                $result,
-                QAST::WVal.new( :value($block) ),
-                QAST::WVal.new( :value(Nil) )
+            $result := QAST::Op.new(:op<p6typecheckrv>,
+              $result,
+              QAST::WVal.new(:value($block)),
+              QAST::WVal.new(:value(Nil))
             );
         }
 
         $result
     }
 
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         self.IMPL-MAYBE-FATALIZE-QAST(
-            self.IMPL-QAST-FORM-BLOCK-FOR-BODY($context, :$blocktype, :$expression,
-                self.IMPL-WRAP-RETURN-HANDLER($context,
-                    self.IMPL-APPEND-SIGNATURE-RETURN($context, self.body.IMPL-TO-QAST($context)))))
+          self.IMPL-QAST-FORM-BLOCK-FOR-BODY(
+            $context,
+            self.IMPL-WRAP-RETURN-HANDLER(
+              $context,
+              self.IMPL-APPEND-SIGNATURE-RETURN(
+                $context, self.body.IMPL-TO-QAST($context)
+              )
+            ),
+            :$blocktype,
+            :$expression
+          )
+        )
     }
 }
 

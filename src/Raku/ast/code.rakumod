@@ -4496,31 +4496,54 @@ class RakuAST::Routine
     # The value coerced to the routine's native return. Anything but a concrete
     # instance of its box type goes through raku-rv-native. An unsigned value
     # is boxed as the signed kind, as a native return reaching a caller is.
-    method IMPL-NATIVE-RETURN-QAST(RakuAST::IMPL::QASTContext $context, Mu $routine,
-            int $prim, Mu $value) {
-        my str $rv := QAST::Node.unique('native_rv');
-        my $coerced := QAST::Op.new(
-            :op($prim == 2 ?? 'unbox_n' !! $prim == 3 ?? 'unbox_s' !! $prim == 10 ?? 'unbox_u' !! 'unbox_i'),
-            QAST::Var.new( :name($rv), :scope<local> ) );
-        $coerced := QAST::Op.new( :op<box_i>, $coerced, QAST::WVal.new( :value(Int) ) )
-            if $prim == 10;
-        my $returns := nqp::getattr($routine, Code, '$!signature').returns;
+    method IMPL-NATIVE-RETURN-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $routine,
+                             int $primspec,
+                              Mu $value
+    ) {
+        my constant UNBOXES := nqp::list_s(
+          '', 'unbox_i', 'unbox_n', 'unbox_s', 'unbox_i', 'unbox_i',
+          'unbox_i', 'unbox_i', 'unbox_i', 'unbox_i', 'unbox_u'
+        );
+        my constant TYPES := nqp::list(
+          Mu, Int, Num, Str, Int, Int, Int, Int, Int, Int, Int
+        );
+
+        my str $name := QAST::Node.unique('native_rv');
+        my $coerced  := QAST::Op.new(:op(nqp::atpos_s(UNBOXES,$primspec)),
+          QAST::Var.new(:$name, :scope<local>)
+        );
+        $coerced := QAST::Op.new(:op<box_i>,
+          $coerced,
+          QAST::WVal.new(:value(Int))
+        ) if $primspec == 10;
+
+        my $returns := nqp::getattr($routine,Code,'$!signature').returns;
         $context.ensure-sc($returns);
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($rv), :scope<local>, :decl<var> ),
-                QAST::Op.new( :op<decont>, $value ) ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            QAST::Op.new(:op<decont>, $value)
+          ),
+          QAST::Op.new(:op<if>,
             QAST::Op.new( :op<if>,
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<isconcrete>, QAST::Var.new( :name($rv), :scope<local> ) ),
-                    QAST::Op.new( :op<istype>,
-                        QAST::Var.new( :name($rv), :scope<local> ),
-                        QAST::WVal.new( :value($prim == 2 ?? Num !! $prim == 3 ?? Str !! Int) ) ) ),
-                $coerced,
-                QAST::Op.new( :op<dispatch>,
-                    QAST::SVal.new( :value<raku-rv-native> ),
-                    QAST::Var.new( :name($rv), :scope<local> ),
-                    QAST::WVal.new( :value($returns) ) ) ) )
+              QAST::Op.new(:op<isconcrete>,
+                QAST::Var.new(:$name, :scope<local>)
+              ),
+              QAST::Op.new(:op<istype>,
+                QAST::Var.new(:$name, :scope<local>),
+                QAST::WVal.new(:value(nqp::atpos(TYPES,$primspec)))
+              )
+            ),
+            $coerced,
+            QAST::Op.new(:op<dispatch>,
+              QAST::SVal.new(:value<raku-rv-native>),
+              QAST::Var.new(:$name, :scope<local>),
+              QAST::WVal.new(:value($returns))
+            )
+          )
+        )
     }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
@@ -4528,43 +4551,54 @@ class RakuAST::Routine
         my $block := self.IMPL-QAST-BLOCK($context);
 
         # Set a name, if there is one.
-        if $!name {
-            my $canon-name := $!name.canonicalize;
-            $block.name($canon-name);
-        }
+        $block.name($!name.canonicalize) if $!name;
 
-        my $name := self.lexical-name;
-        if $name && (self.scope eq 'our' || self.scope eq 'unit') && self.multiness ne 'multi' {
-            my $stmts := self.IMPL-SET-NODE(QAST::Stmts.new(), :key);
+        my str $name      := self.lexical-name;
+        my str $scope     := self.scope;
+        my str $multiness := self.multiness;
+
+        if $name
+          && ($scope eq 'our' || $scope eq 'unit')
+          && $multiness ne 'multi' {
+            my $stmts := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
             $stmts.push($block);
-            $stmts.push(QAST::Op.new(
-                :op('bindkey'),
-                QAST::Op.new( :op('who'), QAST::WVal.new( :value($!package.meta-object) ) ),
-                QAST::SVal.new( :value($name) ),
-                QAST::Var.new( :name($name), :scope('lexical') )
-            ));
-            return $stmts;
+            $stmts.push(
+              QAST::Op.new(:op<bindkey>,
+                QAST::Op.new(:op<who>,
+                  QAST::WVal.new(:value($!package.meta-object))
+                ),
+                QAST::SVal.new(:value($name)),
+                QAST::Var.new(:$name, :scope<lexical>)
+              )
+            );
+            $stmts
         }
 
         # A multi candidate's placement in the enclosing block is where its do
         # gets bound to the running compilation and where each entry takes its
         # closure, keeping a clone in a lexical of its own for a value it gives.
-        if self.multiness eq 'multi' {
+        elsif $multiness eq 'multi' {
             my $stmts := QAST::Stmts.new($block);
+            my $value := self.meta-object;
             if $!outer {
-                $context.ensure-sc(self.meta-object);
-                $stmts.push(QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL), :scope<lexical>,
-                  :decl<static>, :value(self.meta-object)))
-                  if self.IMPL-CANDIDATE-VALUE-USED;
+                $context.ensure-sc($value);
+                $stmts.push(
+                  QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
+                    :scope<lexical>, :decl<static>, :$value
+                  )
+                ) if self.IMPL-CANDIDATE-VALUE-USED;
                 $stmts.push(self.IMPL-QAST-ENTRY-CLOSURE($context));
             }
-            elsif self.IMPL-DYNAMICALLY-COMPILED && !$context.is-precompilation-mode {
+            elsif self.IMPL-DYNAMICALLY-COMPILED
+              && !$context.is-precompilation-mode {
                 $stmts.push(self.IMPL-DYNAMIC-DO-REBIND-QAST($context));
             }
-            return $stmts;
+            $stmts
         }
 
-        $block
+        else {
+            $block
+        }
     }
 
     # A routine in a default or where of a signature literal, whose block the

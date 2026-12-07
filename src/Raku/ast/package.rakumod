@@ -678,7 +678,7 @@ class RakuAST::Package
         # absent on the degraded compose path. The body's cached block
         # survives a re-formation of an enclosing routine, so this can
         # run against the same block twice and the splice goes in once.
-        if nqp::isconcrete($!accessor-qast) && nqp::elems($!accessor-qast.list)
+        if nqp::isconcrete($!accessor-qast) && $!accessor-qast.elems
             && !$body.ann('accessor-qast-added') {
             $body.annotate('accessor-qast-added', 1);
             $body[0].push($!accessor-qast);
@@ -1483,7 +1483,7 @@ class RakuAST::CompilerServices
     }
 
     method IMPL-ADD-QAST(QAST::Node $target) {
-        $target.push: $!qast if nqp::elems($!qast.list);
+        $target.push($!qast) if $!qast.elems;
     }
 
     # Return the accumulated accessor QAST so Package can keep it and

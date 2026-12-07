@@ -162,7 +162,7 @@ role RakuAST::LexicalScope
         }
 
         my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
-        $stmts.push($nested-blocks) if nqp::elems($nested-blocks.list);
+        $stmts.push($nested-blocks) if $nested-blocks.elems;
 
         # If there's handler block declarations, add those.
         if $!catch-handlers {
@@ -877,7 +877,7 @@ role RakuAST::LexicalScope
             # native kinds, which can never be a Failure, so only the primary
             # is walked. The primary may appear again as an alternate, and
             # walking it once keeps the cost linear.
-            self.IMPL-FATALIZE-QAST($qast[0], 0) if nqp::elems($qast.list);
+            self.IMPL-FATALIZE-QAST($qast[0], 0) if $qast.elems;
         }
         elsif nqp::istype($qast, QAST::Block) || nqp::istype($qast, QAST::Stmt) || nqp::istype($qast, QAST::Stmts) {
             self.IMPL-FATALIZE-QAST($_, 0) for @($qast);
@@ -1526,7 +1526,7 @@ role RakuAST::Lookup {
 
         # The callee is the first child when the call is not made by name.
         my int $start := $call.name ?? 0 !! 1;
-        my int $n := nqp::elems($call.list);
+        my int $n     := $call.elems;
         # The positional count decides which candidates the call can
         # reach. A flattened argument makes it, and the positions of the
         # arguments after it, unknowable at compile time.
@@ -1584,7 +1584,7 @@ role RakuAST::Lookup {
                     }
                 }
                 elsif !$past-flat && self.IMPL-ARG-IS-SLOT($arg) {
-                    nqp::push(@reads, $arg.list[nqp::elems($arg.list) - 1]);
+                    nqp::push(@reads, $arg.list[$arg.elems - 1]);
                     $first-read := $child if $first-read < 0;
                 }
                 elsif !$past-flat
@@ -1622,7 +1622,7 @@ role RakuAST::Lookup {
             my $left := $call.list[$start];
             if nqp::istype($left, QAST::Op)
                 && ($left.op eq 'chain' || $left.op eq 'chainstatic') {
-                self.IMPL-RESTORE-REF($left.list[nqp::elems($left.list) - 1]);
+                self.IMPL-RESTORE-REF($left.list[$left.elems - 1]);
             }
         }
         elsif !$chained && $first-read >= 0 {
@@ -1690,7 +1690,7 @@ role RakuAST::Lookup {
         }
         if nqp::istype($node, QAST::Want) {
             my int $i;
-            my int $n := nqp::elems($node.list);
+            my int $n := $node.elems;
             while $i < $n {
                 return 0 unless self.IMPL-ARG-IS-PURE($node.list[$i]);
                 $i := $i + 2;
@@ -1707,8 +1707,8 @@ role RakuAST::Lookup {
     # conditional whose condition is one.
     method IMPL-ARG-IS-SLOT(Mu $node) {
         return 0 unless nqp::istype($node, QAST::Stmts)
-            && nqp::elems($node.list);
-        my $last := $node.list[nqp::elems($node.list) - 1];
+            && $node.elems;
+        my $last := $node.list[$node.elems - 1];
         $last := self.IMPL-ARG-CONDITION-READ($last) unless nqp::istype($last, QAST::Var);
         nqp::istype($last, QAST::Var) && $last.ann('native-value-read') ?? 1 !! 0
     }
@@ -1718,11 +1718,11 @@ role RakuAST::Lookup {
     # Only a pure branch, as an impure one could write the variable first.
     method IMPL-ARG-CONDITION-READ(Mu $node) {
         while (nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt))
-            && nqp::elems($node.list) == 1 {
+            && $node.elems == 1 {
             $node := $node.list[0];
         }
         if nqp::istype($node, QAST::Op) && ($node.op eq 'if' || $node.op eq 'unless')
-            && nqp::elems($node.list) == 2 && self.IMPL-ARG-IS-PURE($node.list[1]) {
+            && $node.elems == 2 && self.IMPL-ARG-IS-PURE($node.list[1]) {
             my $cond := $node.list[0];
             if nqp::istype($cond, QAST::Var) && !$cond.decl && nqp::objprimspec($cond.returns) {
                 my str $scope := $cond.scope;
@@ -1865,7 +1865,7 @@ role RakuAST::Lookup {
     # wrappers.
     method IMPL-ARG-RESULT-NODE(Mu $node) {
         while nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
-            my int $n := nqp::elems($node.list);
+            my int $n := $node.elems;
             return $node unless $n;
             my $rc := $node.resultchild;
             $node := $node.list[nqp::defined($rc) ?? $rc !! $n - 1];
@@ -1965,7 +1965,7 @@ role RakuAST::Lookup {
                 if $ps {
                     my str $want := $ps == 1 ?? 'Ii' !! $ps == 2 ?? 'Nn' !! 'Ss';
                     my int $j := 1;
-                    my int $alts := nqp::elems($arg.list);
+                    my int $alts := $arg.elems;
                     while $j < $alts {
                         if nqp::atpos($arg.list, $j) eq $want {
                             $arg := nqp::atpos($arg.list, $j + 1);

@@ -32,7 +32,7 @@ class RakuAST::Blockoid
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, :$immediate) {
         my $stmts := $!statement-list.IMPL-TO-QAST($context);
         $stmts.push(QAST::WVal.new( :value(Nil) ))
-          if nqp::elems($stmts.list) == 0;
+          if $stmts.elems == 0;
         $stmts
     }
 
@@ -241,7 +241,7 @@ role RakuAST::Code
                     my $phaser-binds := self.IMPL-PHASER-DO-REBINDS(
                       $context, :captured
                     );
-                    $stmts.push($phaser-binds) if nqp::elems($phaser-binds.list);
+                    $stmts.push($phaser-binds) if $phaser-binds.elems;
                 }
                 $stmts.push($closure);
                 $stmts
@@ -2213,7 +2213,7 @@ role RakuAST::ScopePhaser {
 
         unless $context.is-precompilation-mode {
             my $rebinds := self.IMPL-PHASER-DO-REBINDS($context);
-            $qast[0].push($rebinds) if nqp::elems($rebinds.list);
+            $qast[0].push($rebinds) if $rebinds.elems;
         }
 
         if $!has-exit-handler || self.needs-result > 1 || $phasers && (nqp::istype($phasers, Code) || nqp::existskey($phasers, 'LEAVE') || nqp::existskey($phasers, 'POST')) {
@@ -4013,7 +4013,7 @@ class RakuAST::Routine
           || nqp::can($code,'CALL-ME')
           || (nqp::can($code,'soft') && $code.soft)
           || nqp::isconcrete(nqp::getattr($code,Block,'$!phasers'))
-          || nqp::isne_i(nqp::elems($block.list),3);
+          || nqp::isne_i($block.elems,3);
 
         my $signature := nqp::getattr($code,Code,'$!signature');
         my @params    := nqp::getattr($signature,Signature,'@!params');
@@ -4086,7 +4086,7 @@ class RakuAST::Routine
                 return Nil;
             }
             elsif (nqp::istype($_,QAST::Stmt) || nqp::istype($_,QAST::Stmts))
-              && nqp::elems($_.list)
+              && $_.elems
               && nqp::istype(nqp::atpos($_.list,0),QAST::Block) {
                 return Nil;
             }
@@ -4243,7 +4243,7 @@ class RakuAST::Routine
     method IMPL-RETURN-DECONT-OP(Mu $body, str $full) {
         my $node := $body;
         while nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
-            my int $n := nqp::elems($node.list);
+            my int $n := $node.elems;
             return $full unless $n;
 
             my $rc := $node.resultchild;
@@ -4252,7 +4252,7 @@ class RakuAST::Routine
 
         $node := nqp::atpos($node,0)
           if nqp::istype($node,QAST::Want)
-          && nqp::elems($node.list);
+          && $node.elems;
 
         if nqp::istype($node,QAST::Op) {
             my constant ACCEPTED := nqp::hash(
@@ -4395,7 +4395,7 @@ class RakuAST::Routine
         my $node := $body;
         while 1 {
             if nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
-                my int $n := nqp::elems($node.list);
+                my int $n := $node.elems;
                 return nqp::null unless $n;
                 my $rc := $node.resultchild;
                 $node := nqp::atpos($node,nqp::defined($rc) ?? $rc !! $n - 1);
@@ -4443,7 +4443,7 @@ class RakuAST::Routine
         elsif nqp::istype($node,QAST::Want) {
             my str $want := nqp::atpos_s(WANTS,$primspec);
             my int $i := 1;
-            my int $n := nqp::elems($node.list);
+            my int $n := $node.elems;
 
             nqp::while(
               nqp::islt_i($i,$n),
@@ -6580,7 +6580,7 @@ class RakuAST::Substitution
                 ),
             );
         if $!immutable {
-            $result.resultchild(nqp::elems($result.list) - 2);
+            $result.resultchild($result.elems - 2);
         }
         else {
             $result.push: QAST::Var.new( :name('$/'), :scope('lexical') );

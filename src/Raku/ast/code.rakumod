@@ -5145,41 +5145,44 @@ class RakuAST::Methodish
     # A %_ in the body is the implicit slurpy parameter rather than a
     # placeholder that builds a signature. The 'method' target says so.
     method attach-target-names() {
-        self.IMPL-WRAP-LIST(['method', 'routine', 'block', 'also'])
+        self.IMPL-WRAP-LIST(<method routine block also>)
     }
 
-    method default-scope() {
-        self.name ?? 'has' !! 'anon'
-    }
+    method default-scope() { self.name ?? 'has' !! 'anon' }
 
     method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['has', 'my', 'anon', 'our'])
+        self.IMPL-WRAP-LIST(<has my anon our>)
     }
 
     # A method the metamodel generates while composing is added by the
     # metamodel, so it must not also attach to its package.
     method IMPL-ATTACHES-TO-PACKAGE() { True }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $package := $resolver.find-attach-target('package');
-        if self.scope eq 'has' || self.scope eq 'our' {
-            if $package {
-                nqp::bindattr(self, RakuAST::Routine, '$!package', $package);
-            }
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my str $scope := self.scope;
+        my $package  := $resolver.find-attach-target('package');
+
+        if $scope eq 'has' || $scope eq 'our' {
+            nqp::bindattr(self,RakuAST::Routine,'$!package',$package)
+              if $package;
         }
+        # An anonymous or lexical method literal still records its enclosing
+        # package, matching a sub and the legacy frontend. It is not attached
+        # as a method of that package (see PERFORM-BEGIN).
         else {
-            # An anonymous or lexical method literal still records its enclosing
-            # package, matching a sub and the legacy frontend. It is not attached
-            # as a method of that package (see PERFORM-BEGIN).
-            nqp::bindattr(self, RakuAST::Routine, '$!package',
-                $package // $resolver.global-package);
+            nqp::bindattr(self,RakuAST::Routine,'$!package',
+                $package // $resolver.global-package
+            );
         }
+
         # A lexical method or regex takes a closure on each entry to the block
         # around it, as a sub does.
-        if self.scope eq 'my' || self.scope eq 'our' {
-            nqp::bindattr(self, RakuAST::Routine, '$!outer',
-                $resolver.find-attach-target('block', :skip-first));
-        }
+        nqp::bindattr(self,RakuAST::Routine,'$!outer',
+          $resolver.find-attach-target('block', :skip-first)
+        ) if $scope eq 'my' || $scope eq 'our';
     }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {

@@ -5163,7 +5163,7 @@ class RakuAST::Methodish
       RakuAST::IMPL::QASTContext $context
     ) {
         my str $scope := self.scope;
-        my $package  := $resolver.find-attach-target('package');
+        my $package   := $resolver.find-attach-target('package');
 
         if $scope eq 'has' || $scope eq 'our' {
             nqp::bindattr(self,RakuAST::Routine,'$!package',$package)
@@ -5185,33 +5185,49 @@ class RakuAST::Methodish
         ) if $scope eq 'my' || $scope eq 'our';
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        self.body.to-begin-time($resolver, $context); # In case it's the default created in the ctor.
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # In case it's the default created in the ctor.
+        self.body.to-begin-time($resolver, $context);
 
-        my $package := nqp::getattr(self, RakuAST::Routine, '$!package');
+        my str $scope := self.scope;
+        my $package   := nqp::getattr(self,RakuAST::Routine,'$!package');
+
         # `has`/`our` are the scopes that make this a method of the package;
         # `my`/`anon` merely record the enclosing package for `.package`.
-        my $is-package-method := self.scope eq 'has' || self.scope eq 'our';
-        my $package-is-role := $package && $is-package-method && $package.declarator eq 'role';
-        my $placeholder-signature := self.placeholder-signature;
-        if $placeholder-signature {
+        my $is-package-method := $scope eq 'has' || $scope eq 'our';
+
+        my $package-is-role := $package
+          && $is-package-method
+          && $package.declarator eq 'role';
+
+        if (my $placeholder-signature := self.placeholder-signature) {
             $placeholder-signature.set-is-on-method(True);
-            $placeholder-signature.set-is-on-named-method(True) if self.name;
-            $placeholder-signature.set-is-on-meta-method(True) if nqp::can(self, 'meta') && self.meta;
-            $placeholder-signature.set-is-on-role-method(True) if $package-is-role;
-            $placeholder-signature.set-invocant-type-check(self.IMPL-INVOCANT-TYPE-CHECK);
+            $placeholder-signature.set-is-on-named-method(True)
+              if self.name;
+            $placeholder-signature.set-is-on-meta-method(True)
+              if nqp::can(self,'meta') && self.meta;
+            $placeholder-signature.set-is-on-role-method(True)
+              if $package-is-role;
+            $placeholder-signature.set-invocant-type-check(
+              self.IMPL-INVOCANT-TYPE-CHECK
+            );
             $placeholder-signature.to-parse-time($resolver, $context);
-            self.add-generated-lexical-declaration($_) for $placeholder-signature.IMPL-ENSURE-IMPLICITS($resolver, $context);
+            self.add-generated-lexical-declaration($_)
+              for $placeholder-signature.IMPL-ENSURE-IMPLICITS(
+                    $resolver, $context
+                  );
             $placeholder-signature.to-begin-time($resolver, $context);
         }
 
-        unless $placeholder-signature || self.signature {
-            nqp::bindattr(self, RakuAST::Routine, '$!signature', RakuAST::Signature.new);
-        }
+        nqp::bindattr(self,RakuAST::Routine,'$!signature',
+          RakuAST::Signature.new
+        ) unless $placeholder-signature || self.signature;
 
         # Make sure that our signature has resolutions performed.
-        my $signature := self.signature;
-        if $signature {
+        if (my $signature := self.signature) {
             $signature.set-parameters-initialized;
             $signature.set-default-type(
               RakuAST::Type::Setting.from-identifier(
@@ -5219,20 +5235,26 @@ class RakuAST::Methodish
               ).to-begin-time($resolver, $context)
             );
             $signature.set-is-on-method(True);
-            $signature.set-is-on-named-method(True) if self.name;
-            $signature.set-is-on-meta-method(True) if nqp::can(self, 'meta') && self.meta;
-            $signature.set-is-on-role-method(True) if $package-is-role;
+            $signature.set-is-on-named-method(True)
+              if self.name;
+            $signature.set-is-on-meta-method(True)
+              if nqp::can(self,'meta') && self.meta;
+            $signature.set-is-on-role-method(True)
+              if $package-is-role;
             $signature.set-invocant-type-check(self.IMPL-INVOCANT-TYPE-CHECK);
             $signature.to-parse-time($resolver, $context);
-            self.add-generated-lexical-declaration($_) for $signature.IMPL-ENSURE-IMPLICITS($resolver, $context);
+            self.add-generated-lexical-declaration($_)
+              for $signature.IMPL-ENSURE-IMPLICITS($resolver, $context);
             $signature.to-begin-time($resolver, $context);
         }
 
-        my str $name := self.name ?? self.name.canonicalize !! '';
+        my str $name      := self.name ?? self.name.canonicalize !! '';
+        my str $multiness := self.multiness;
 
-        if self.multiness eq 'proto' {
-            nqp::bindattr(self.meta-object, Routine, '@!dispatchees', []);
-            $resolver.outer-scope.add-generated-lexical-declaration(self) if self.scope ne 'has';
+        if $multiness eq 'proto' {
+            nqp::bindattr(self.meta-object,Routine,'@!dispatchees',[]);
+            $resolver.outer-scope.add-generated-lexical-declaration(self)
+              if $scope ne 'has';
         }
 
         # Install `our` multi/proto methods into the package's OUR stash
@@ -5241,31 +5263,33 @@ class RakuAST::Methodish
         # `our method` is handled by LexicalScope.PERFORM-CHECK.  Skip
         # roles and non-method-capable packages: their existing role-scope
         # / useless-declaration errors already report the issue.
-        if self.lexical-name && self.scope eq 'our'
-                && (self.multiness eq 'multi' || self.multiness eq 'proto') {
+        if $name
+          && $scope eq 'our'
+          && ($multiness eq 'multi' || $multiness eq 'proto') {
             my $install-pkg := $package;
+
             # Mainline (no enclosing package) falls back to GLOBAL.  Skip
             # during CORE.setting compile: GLOBAL's `.WHO` isn't wired up
             # that early in bootstrap.
-            if !$install-pkg && !($*COMPILING_CORE_SETTING // 0) {
-                $install-pkg := $resolver.global-package;
-            }
+            $install-pkg := $resolver.global-package
+              unless $install-pkg || $*COMPILING_CORE_SETTING;
+
             # GLOBAL is wrapped in a non-Package Implicit::Constant; only
             # real RakuAST::Package nodes carry `can-have-methods`.
             if $install-pkg
-                    && !$package-is-role
-                    && (!nqp::istype($install-pkg, RakuAST::Package)
-                            || $install-pkg.can-have-methods) {
-                my $stash := $install-pkg.stubbed-meta-object.WHO;
-                if nqp::existskey($stash, self.lexical-name) {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Redeclaration',
-                            :symbol(self.declaration-name),
-                            :what(self.declaration-kind);
-                }
-                else {
-                    $stash{self.lexical-name} := self.meta-object;
-                }
+              && !$package-is-role
+              && (nqp::not_i(nqp::istype($install-pkg,RakuAST::Package))
+                   || $install-pkg.can-have-methods
+                 ) {
+                my $stash := nqp::who($install-pkg.stubbed-meta-object);
+                nqp::existskey($stash,$name)
+                  ?? self.add-sorry(
+                       $resolver.build-exception('X::Redeclaration',
+                         :symbol(self.declaration-name),
+                         :what(self.declaration-kind)
+                       )
+                     )
+                  !! nqp::bindkey($stash,$name,self.meta-object);
             }
         }
 
@@ -5281,40 +5305,45 @@ class RakuAST::Methodish
         # Apply any traits.
         self.apply-traits($resolver, $context, self);
 
-        if $package && nqp::can($package, 'can-have-methods') {
+        if $package && nqp::can($package,'can-have-methods') {
             if $package.can-have-methods {
-                if self.scope eq 'has' && self.IMPL-ATTACHES-TO-PACKAGE {
+                if $scope eq 'has' && self.IMPL-ATTACHES-TO-PACKAGE {
                     CATCH {
-                        self.add-sorry: $resolver.convert-exception($_);
+                        self.add-sorry($resolver.convert-exception($_));
                         $resolver.note-deferred-begin-sorry;
                     }
                     $package.ATTACH-METHOD(self);
                 }
             }
-            elsif self.scope eq 'has' {
-                self.add-worry:
-                  $resolver.build-exception: 'X::Useless::Declaration',
-                    name  => $name,
-                    where => "a " ~ $package.parsed-declarator
+            elsif $scope eq 'has' {
+                self.add-worry(
+                  $resolver.build-exception('X::Useless::Declaration',
+                    :$name, :where("a " ~ $package.parsed-declarator)
+                  )
+                );
             }
         }
-        elsif self.scope eq 'has' {
-            self.add-worry:
-              $resolver.build-exception: 'X::Useless::Declaration',
-                name  => $name,
-                where => 'the mainline';
+        elsif $scope eq 'has' {
+            self.add-worry(
+              $resolver.build-exception('X::Useless::Declaration',
+                :$name, :where<the mainline>
+              )
+            );
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::findmethod(RakuAST::Routine, 'PERFORM-CHECK')(self, $resolver, $context);
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::findmethod(RakuAST::Routine,'PERFORM-CHECK')(
+          self, $resolver, $context
+        );
 
         self.check-scope($resolver, self.declarator);
     }
 
-    method IMPL-INVOCANT-TYPE-CHECK() {
-        True
-    }
+    method IMPL-INVOCANT-TYPE-CHECK() { True }
 }
 
 # A method.

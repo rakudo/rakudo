@@ -4852,11 +4852,11 @@ class RakuAST::Sub
     method is-stub(--> Bool) {
         my @code := self.body.statement-list.code-statements;
         nqp::iseq_i(nqp::elems(@code),1)
-         && nqp::istype(
-              (my $first := nqp::atpos(@code,0)),
-              RakuAST::Statement::Expression
-            )
-         && nqp::istype($first.expression,RakuAST::Stub)
+          && nqp::istype(
+               (my $first := nqp::atpos(@code,0)),
+               RakuAST::Statement::Expression
+             )
+          && nqp::istype($first.expression,RakuAST::Stub)
     }
 
     # Return operator type if Routine is really a Sub that looks like
@@ -5296,7 +5296,7 @@ class RakuAST::Methodish
         self.IMPL-STUB-PHASERS($resolver, $context);
 
         my $stub := self.IMPL-STUB-CODE($resolver, $context);
-        nqp::setcodename($stub, $name) if $name;
+        nqp::setcodename($stub,$name) if $name;
 
         self.meta-object.set_yada if self.is-stub;
 
@@ -5374,6 +5374,7 @@ class RakuAST::Method
         nqp::bindattr($obj, RakuAST::Method, '$!meta', $meta ?? True !! False);
         nqp::bindattr($obj, RakuAST::Routine, '$!name', $name // RakuAST::Name);
         nqp::bindattr($obj, RakuAST::Routine, '$!signature', $signature);
+
         # Doesn't look like we can find out whether we actually need &?ROUTINE
         # in time, so better be safe than sorry.
         nqp::bindattr($obj, RakuAST::Routine, '$!need-routine-variable', True);
@@ -5386,6 +5387,7 @@ class RakuAST::Method
 
     method declarator() { 'method' }
     method declaration-kind() { 'method' }
+    method get-boundary-sink-propagator() { $!body.statement-list }
 
     method replace-body(RakuAST::Blockoid $new-body) {
         nqp::bindattr(self, RakuAST::Method, '$!body', $new-body);
@@ -5403,6 +5405,24 @@ class RakuAST::Method
         nqp::bindattr(self, RakuAST::Method, '$!private', $private ?? True !! False);
     }
 
+    method is-boundary-sunk() {
+        self.needs-result
+          ?? (my $signature := self.signature)
+            ?? $signature.provides-return-value
+            !! False
+          !! False
+    }
+
+    method is-stub(--> Bool) {
+        my @code := self.body.statement-list.code-statements;
+        nqp::iseq_i(nqp::elems(@code),1)
+          && nqp::istype(
+               (my $first := nqp::atpos(@code,0)),
+               RakuAST::Statement::Expression
+             )
+          && nqp::istype($first.expression,RakuAST::Stub)
+    }
+
     method IMPL-META-OBJECT-TYPE() { Method }
 
     # The one self declaration of this method. The grammar declares it
@@ -5411,51 +5431,43 @@ class RakuAST::Method
     # reaches the instance its frame declares.
     method IMPL-SELF-DECLARATION() {
         $!self-declaration
-            // nqp::bindattr(self, RakuAST::Method, '$!self-declaration',
-                RakuAST::VarDeclaration::Implicit::Self.new)
+          // nqp::bindattr(self,RakuAST::Method,'$!self-declaration',
+               RakuAST::VarDeclaration::Implicit::Self.new
+             )
     }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
-        my $list := nqp::findmethod(RakuAST::Routine, 'PRODUCE-IMPLICIT-DECLARATIONS')(self);
-        self.IMPL-UNWRAP-LIST($list).push: self.IMPL-SELF-DECLARATION;
+        my $list := nqp::findmethod(
+          RakuAST::Routine,'PRODUCE-IMPLICIT-DECLARATIONS'
+        )(self);
+        self.IMPL-UNWRAP-LIST($list).push(self.IMPL-SELF-DECLARATION);
         $list
     }
 
-    method get-boundary-sink-propagator() {
-        $!body.statement-list
-    }
-
-    method is-boundary-sunk() {
-        return False if self.needs-result;
-        my $signature := self.signature;
-        $signature ?? $signature.provides-return-value !! False
-    }
-
-    method is-stub(--> Bool) {
-        my @code := self.body.statement-list.code-statements;
-        nqp::elems(@code) == 1
-            && nqp::istype(@code[0], RakuAST::Statement::Expression)
-            && nqp::istype(@code[0].expression, RakuAST::Stub)
-    }
-
     method IMPL-COMPILE-BODY(RakuAST::IMPL::QASTContext $context) {
+
         # If our first expression is a stub object (!!!, ..., ???),
         # set the yada bit on the Method itself
-        if (my $first-statement := nqp::atpos($!body.statement-list.code-statements, 0))
-            && nqp::istype($first-statement, RakuAST::Statement::Expression)
-            && nqp::istype($first-statement.expression, RakuAST::Stub)
-        {
-            self.meta-object.set_yada;
-        }
+        self.meta-object.set_yada
+          if (my $first := nqp::atpos($!body.statement-list.code-statements,0))
+          && nqp::istype($first,RakuAST::Statement::Expression)
+          && nqp::istype($first.expression,RakuAST::Stub);
 
         self.IMPL-CALCULATE-SINK unless self.sink-calculated;
-        self.IMPL-WRAP-RETURN-HANDLER($context,
-            self.IMPL-WRAP-SCOPE-HANDLER-QAST($context,
-                self.IMPL-APPEND-SIGNATURE-RETURN($context, $!body.IMPL-TO-QAST($context))))
+        self.IMPL-WRAP-RETURN-HANDLER(
+          $context,
+          self.IMPL-WRAP-SCOPE-HANDLER-QAST(
+            $context,
+            self.IMPL-APPEND-SIGNATURE-RETURN(
+              $context, $!body.IMPL-TO-QAST($context)
+            )
+          )
+        )
     }
 }
 
-# Just exists so we know this method is an attribute initializer, for better error messages.
+# Just exists so we know this method is an attribute initializer,
+# for better error messages.
 class RakuAST::Method::Initializer
   is RakuAST::Method
 {
@@ -5473,26 +5485,44 @@ class RakuAST::Submethod
 class RakuAST::Method::AttributeAccessor
   is RakuAST::Method
 {
-    has str $!attr-name;
-    has Mu $!type;
-    has Mu $!package-type;
+    has str  $!attr-name;
+    has Mu   $!type;
+    has Mu   $!package-type;
     has Bool $!rw;
 
-    method new(RakuAST::Name :$name, str :$attr-name, Mu :$type, Mu :$package-type, Bool :$rw) {
+    method new(
+      RakuAST::Name :$name!,
+                str :$attr-name,
+                 Mu :$type,
+                 Mu :$package-type,
+               Bool :$rw
+    ) {
         my $obj := nqp::create(self);
         $obj.replace-scope('has');
-        nqp::bindattr_s($obj, RakuAST::Routine, '$!multiness', '');
-        nqp::bindattr($obj, RakuAST::Method, '$!private', False);
-        nqp::bindattr($obj, RakuAST::Method, '$!meta', False);
-        nqp::bindattr($obj, RakuAST::Routine, '$!need-routine-variable', False);
-        nqp::bindattr($obj, RakuAST::Method, '$!body', RakuAST::Blockoid.new);
-        nqp::bindattr($obj, RakuAST::Routine, '$!signature', RakuAST::Signature.new);
+        nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness','');
+        nqp::bindattr($obj,RakuAST::Routine,'$!need-routine-variable',False);
+        nqp::bindattr($obj,RakuAST::Routine,'$!signature',
+          RakuAST::Signature.new
+        );
+
         nqp::die('Accessor needs a name') unless $name;
-        nqp::bindattr($obj, RakuAST::Routine, '$!name', $name);
-        nqp::bindattr_s($obj, RakuAST::Method::AttributeAccessor, '$!attr-name', $attr-name);
-        nqp::bindattr($obj, RakuAST::Method::AttributeAccessor, '$!type', $type);
-        nqp::bindattr($obj, RakuAST::Method::AttributeAccessor, '$!package-type', $package-type);
-        nqp::bindattr($obj, RakuAST::Method::AttributeAccessor, '$!rw', $rw // False);
+        nqp::bindattr($obj,RakuAST::Routine,'$!name',$name);
+        nqp::bindattr($obj,RakuAST::Method,'$!private',False);
+        nqp::bindattr($obj,RakuAST::Method,'$!meta',False);
+        nqp::bindattr($obj,RakuAST::Method,'$!body',RakuAST::Blockoid.new);
+
+        nqp::bindattr_s($obj,RakuAST::Method::AttributeAccessor,'$!attr-name',
+          $attr-name
+        );
+        nqp::bindattr($obj,RakuAST::Method::AttributeAccessor,'$!type',
+          $type
+        );
+        nqp::bindattr($obj,RakuAST::Method::AttributeAccessor,'$!package-type',
+          $package-type
+        );
+        nqp::bindattr($obj,RakuAST::Method::AttributeAccessor,'$!rw',
+          $rw // False
+        );
         $obj
     }
 
@@ -5502,12 +5532,12 @@ class RakuAST::Method::AttributeAccessor
 
     # The body is fully synthetic: nothing in it can reach the special
     # variables, so only self is declared.
-    method PRODUCE-IMPLICIT-DECLARATIONS() {
-        [ self.IMPL-SELF-DECLARATION ]
-    }
+    method PRODUCE-IMPLICIT-DECLARATIONS() { [ self.IMPL-SELF-DECLARATION ] }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        my $meta := nqp::findmethod(RakuAST::Routine, 'PRODUCE-META-OBJECT')(self);
+        my $meta := nqp::findmethod(
+          RakuAST::Routine,'PRODUCE-META-OBJECT'
+        )(self);
         $meta.set_rw if $!rw;
         $meta
     }
@@ -5520,17 +5550,21 @@ class RakuAST::Method::AttributeAccessor
     # body, where the attribute access dies. The lexical %_ stays
     # declared without per call setup, as the legacy frontend leaves
     # it.
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         my $block := QAST::Block.new(
-            :name(self.name.canonicalize), :blocktype('declaration_static'),
-            QAST::Stmts.new(
-                QAST::Var.new( :decl<param>, :scope<local>, :name('self') ),
-                QAST::Var.new( :decl<param>, :scope<local>, :name('_'),
-                    :slurpy, :named ),
-                QAST::Var.new( :decl<static>, :scope<lexical>, :name('%_') )
+          :name(self.name.canonicalize), :blocktype<declaration_static>,
+          QAST::Stmts.new(
+            QAST::Var.new(:name('self'), :scope<local>, :decl<param>),
+            QAST::Var.new(:name(' '), :scope<local>, :decl<param>,
+              :slurpy, :named
             ),
-            self.IMPL-COMPILE-BODY($context)
+            QAST::Var.new(:name('%_'), :scope<lexical>, :decl<static>)
+          ),
+          self.IMPL-COMPILE-BODY($context)
         );
         $block.arity(1);
         $block.annotate('count', 1);
@@ -5538,26 +5572,25 @@ class RakuAST::Method::AttributeAccessor
     }
 
     method IMPL-COMPILE-BODY(RakuAST::IMPL::QASTContext $context) {
-        # Is it a native attribute? (primpspec != 0)
-        my $native := nqp::objprimspec($!type);
+        my int $native := nqp::objprimspec($!type);
         $context.ensure-sc($!package-type);
 
         # Set up the actual statements, starting with "self"
         # nqp::attribute(self, $package_type, $attr_name)
         my $accessor := QAST::Var.new(
-            :scope($native && $!rw ?? 'attributeref' !! 'attribute'),
-            :name($!attr-name),
-            :returns($!type),
-            QAST::Op.new( :op<decont>, QAST::Var.new( :scope<local>, :name('self') ) ),
-            QAST::WVal.new( :value($!package-type) ),
+          :name($!attr-name),
+          :scope($native && $!rw ?? 'attributeref' !! 'attribute'),
+          :returns($!type),
+          QAST::Op.new(:op<decont>,
+            QAST::Var.new(:name('self'), :scope<local>)
+          ),
+          QAST::WVal.new(:value($!package-type))
         );
 
         # Opaque and read-only accessors need a decont
-        unless $native || $!rw {
-            $accessor := QAST::Op.new( :op<decont>, $accessor );
-        }
-
-        $accessor
+        $native || $!rw
+          ?? $accessor
+          !! QAST::Op.new(:op<decont>, $accessor)
     }
 }
 

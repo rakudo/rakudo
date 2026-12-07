@@ -4716,57 +4716,76 @@ class RakuAST::Routine
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         if self.IMPL-DECLARED-BY-ITS-SCOPE && !self.is-stub {
             if self.multiness ne 'multi' {
-                return QAST::Op.new(:op<callmethod>, :name<clone>,
-                  QAST::Var.new(:name(self.lexical-name), :scope<lexical>));
+                QAST::Op.new(:op<callmethod>, :name<clone>,
+                  QAST::Var.new(:name(self.lexical-name), :scope<lexical>)
+                )
             }
-            $context.ensure-sc(self.meta-object);
-            my $candidate := QAST::WVal.new(:value(self.meta-object));
-            return !self.IMPL-CANDIDATE-VALUE-USED
-              ?? $candidate
-              !! QAST::Op.new(:op<callmethod>, :name<clone>, $!outer
-                   ?? QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL), :scope<lexical>)
-                   !! $candidate);
+            else {
+                my $value := self.meta-object;
+                $context.ensure-sc($value);
+                my $candidate := QAST::WVal.new(:$value);
+
+                self.IMPL-CANDIDATE-VALUE-USED
+                  ?? QAST::Op.new(:op<callmethod>, :name<clone>,
+                       $!outer
+                         ?? QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
+                              :scope<lexical>
+                            )
+                         !! $candidate
+                     )
+                  !! $candidate
+            }
         }
-        self.IMPL-CLOSURE-QAST($context)
+        else {
+            self.IMPL-CLOSURE-QAST($context)
+        }
     }
 
     # Whether a multi candidate's declaration gives a value, settled on first
     # asking, so its scope and the code evaluating it agree however apart
     # their blocks are formed.
     method IMPL-CANDIDATE-VALUE-USED() {
-        nqp::bindattr_i(self, RakuAST::Routine, '$!candidate-value-used', self.sunk ?? 1 !! 2)
-          unless $!candidate-value-used;
+        nqp::bindattr_i(self,RakuAST::Routine,'$!candidate-value-used',
+          self.sunk ?? 1 !! 2
+        ) unless $!candidate-value-used;
         $!candidate-value-used == 2
     }
 
     # A compilation at BEGIN time that its scope is outside of declares the
     # candidate's lexical holding the candidate itself.
     method IMPL-CANDIDATE-BEGIN-TIME-DECL(RakuAST::IMPL::QASTContext $context) {
-        return Mu unless $!outer && self.IMPL-CANDIDATE-VALUE-USED;
-        $context.ensure-sc(self.meta-object);
-        QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL), :scope<lexical>, :decl<static>,
-          :value(self.meta-object))
+        if $!outer && self.IMPL-CANDIDATE-VALUE-USED {
+            my $value := self.meta-object;
+            $context.ensure-sc($value);
+            QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
+              :scope<lexical>, :decl<static>, :$value
+            )
+        }
+        else {
+            Mu
+        }
     }
 
     method IMPL-CANDIDATE-LEXICAL() {
-        my str $name := $!candidate-lexical;
-        if nqp::isnull_s($name) || $name eq '' {
-            $name := QAST::Node.unique('!multi_candidate_');
-            nqp::bindattr_s(self, RakuAST::Routine, '$!candidate-lexical', $name);
-        }
-        $name
+        (my str $name := $!candidate-lexical)
+          ?? $name
+          !! nqp::bindattr_s(self,RakuAST::Routine,'$!candidate-lexical',
+              QAST::Node.unique('!multi_candidate_')
+             )
     }
 
     # A proto has a lexical too, and a multi candidate joins one. A routine
     # moved out of the block it sits in to keep its lexical alive, as -n does,
     # still closes over that block, unless a FIRST or POST phaser moved it.
     method IMPL-DECLARED-BY-ITS-SCOPE() {
-        self.is-lexical && self.lexical-name && !$!declared-by-evaluating-code
-          && (!self.is-hoisted-to-outer || self.IMPL-HOISTED-BY-PHASER) ?? True !! False
+        self.is-lexical
+          && self.lexical-name
+          && !$!declared-by-evaluating-code
+          && (!self.is-hoisted-to-outer || self.IMPL-HOISTED-BY-PHASER)
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        QAST::Var.new( :scope('lexical'), :name(self.lexical-name) )
+        QAST::Var.new(:name(self.lexical-name), :scope<lexical>)
     }
 }
 

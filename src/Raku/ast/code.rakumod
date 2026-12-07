@@ -4967,24 +4967,27 @@ class RakuAST::Sub
     method IMPL-SIGNATURE-STATICALLY-COMPARABLE($signature) {
         for self.IMPL-UNWRAP-LIST($signature.params) {
             return False if $_.constraint_list;
-            my $type := $_.type;
-            unless nqp::isnull($type) {
+
+            unless nqp::isnull(my $type := $_.type) {
+
                 # A coercion type erases to its target under the smartmatch,
                 # so distinct coercions would compare as equivalent.
                 return False if $type.HOW.archetypes.coercive;
+
                 # A metamodel role has no method lookup at all, so neither
                 # the ACCEPTS probe nor the smartmatch can run on it.
-                return False unless nqp::can($type.HOW, 'find_method');
-                my $accepts := nqp::tryfindmethod($type, 'ACCEPTS');
+                return False unless nqp::can($type.HOW,'find_method');
+
+                my $accepts := nqp::tryfindmethod($type,'ACCEPTS');
                 return False
                   if nqp::defined($accepts)
-                  && nqp::istype($accepts, Code)
+                  && nqp::istype($accepts,Code)
                   && !$accepts.file.starts-with('SETTING::');
             }
+
             # Apply the same checks through a sub-signature destructure.
-            my $sub-signature := $_.sub_signature;
             return False
-              if nqp::isconcrete($sub-signature)
+              if nqp::isconcrete(my $sub-signature := $_.sub_signature)
               && !self.IMPL-SIGNATURE-STATICALLY-COMPARABLE($sub-signature);
         }
         True
@@ -4996,30 +4999,10 @@ class RakuAST::RoleBody
 {
     has RakuAST::LexicalFixup $.fixup;
 
-    # the body of a role is a routine, an also statement in it targets
-    # the role
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['routine', 'block'])
-    }
-
-    # The role's lexical fixup declares the body.
-    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
-
     # The lexical fixup nodes IMPL-FINISH-ROLE-BODY appended to the
     # formed block. The throwaway block's outer annotation names the
     # block object the graft keeps.
     has Mu $!fixup-nodes;
-
-    # A re-formation reproduces the body's statements only, so the fixup
-    # nodes go back, and the accessor QAST the package splices in is
-    # spliced again once its marker, which the graft kept, is cleared.
-    method IMPL-ON-BLOCK-REBUILT(Mu $block) {
-        for $!fixup-nodes {
-            $block[1].push($_);
-        }
-        $block.annotate('accessor-qast-added', 0);
-        Nil
-    }
 
     method new(          str :$scope,
                          str :$multiness,
@@ -5031,45 +5014,80 @@ class RakuAST::RoleBody
     ) {
         my $obj := nqp::create(self);
         $obj.replace-scope($scope);
-        nqp::bindattr_s($obj, RakuAST::Routine, '$!multiness', $multiness //'');
-        nqp::bindattr($obj, RakuAST::Routine, '$!name', $name // RakuAST::Name);
-        $signature := RakuAST::Signature.new unless nqp::isconcrete($signature);
+        nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness',$multiness // '');
+        nqp::bindattr($obj,RakuAST::Routine,'$!name',$name // RakuAST::Name);
+        $signature := RakuAST::Signature.new
+          unless nqp::isconcrete($signature);
         $signature.set-is-on-role-body(True);
-        nqp::bindattr($obj, RakuAST::Routine, '$!signature', $signature);
+        nqp::bindattr($obj,RakuAST::Routine,'$!signature',$signature);
+
         $obj.set-traits($traits);
-        nqp::bindattr($obj, RakuAST::Sub, '$!body',
+        nqp::bindattr($obj,RakuAST::Sub,'$!body',
           $body // RakuAST::Blockoid.new);
-        nqp::bindattr($obj, RakuAST::RoleBody, '$!fixup', RakuAST::LexicalFixup);
-        nqp::bindattr($obj, RakuAST::RoleBody, '$!fixup-nodes', []);
+        nqp::bindattr($obj,RakuAST::RoleBody,'$!fixup',RakuAST::LexicalFixup);
+        nqp::bindattr($obj,RakuAST::RoleBody,'$!fixup-nodes', []);
         $obj.set-WHY($WHY);
         $obj
     }
 
+    # The body of a role is a routine, an also statement in it targets
+    # the role
+    method attach-target-names() { self.IMPL-WRAP-LIST(<routine block>) }
+
     method set-fixup(RakuAST::LexicalFixup $fixup) {
-        nqp::bindattr(self, RakuAST::RoleBody, '$!fixup', $fixup);
+        nqp::bindattr(self,RakuAST::RoleBody,'$!fixup',$fixup);
     }
 
-    method replace-signature(RakuAST::Signature $new-signature) {
-        $new-signature.set-is-on-role-body(True);
-        nqp::bindattr(self, RakuAST::Routine, '$!signature', $new-signature);
+    method replace-signature(RakuAST::Signature $signature) {
+        $signature.set-is-on-role-body(True);
+        nqp::bindattr(self,RakuAST::Routine,'$!signature',$signature);
         Nil
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::findmethod(RakuAST::Routine, 'PERFORM-PARSE')(self, $resolver, $context);
-        nqp::findmethod(RakuAST::Routine, 'PERFORM-BEGIN')(self, $resolver, $context);
+    # The role's lexical fixup declares the body.
+    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
+
+    # A re-formation reproduces the body's statements only, so the fixup
+    # nodes go back, and the accessor QAST the package splices in is
+    # spliced again once its marker, which the graft kept, is cleared.
+    method IMPL-ON-BLOCK-REBUILT(Mu $block) {
+        if $!fixup-nodes {
+            my $first := nqp::atpos($block,1);
+            $first.push($_) for $!fixup-nodes;
+        }
+        $block.annotate('accessor-qast-added',0);
+        Nil
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::findmethod(RakuAST::Routine,'PERFORM-PARSE')(
+          self, $resolver, $context
+        );
+        nqp::findmethod(RakuAST::Routine,'PERFORM-BEGIN')(
+          self, $resolver, $context
+        );
+    }
+
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Everything already done at parse time
         Nil
     }
 
-    method IMPL-FINISH-ROLE-BODY(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-FINISH-ROLE-BODY(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless self.is-stub {
             self.IMPL-RESOLVE-FORWARD-LEXICALS($resolver);
             my $*IMPL-COMPILE-DYNAMICALLY := 1;
-            my $*IMPL-DYNAMIC-COMPILATION := nqp::list();
+            my $*IMPL-DYNAMIC-COMPILATION := nqp::list;
+
             # The body compiles here ahead of the unit, so it takes the
             # optimize walk and the lowering a BEGIN-time routine takes
             # in its compiler thunk.
@@ -5077,9 +5095,10 @@ class RakuAST::RoleBody
                 self.IMPL-OPTIMIZE-AHEAD-OF-UNIT($resolver, $context);
                 RakuAST::IMPL::VarLowering.analyze-routine(self, $resolver);
             }
-            my $body-qast := self.IMPL-QAST-BLOCK($context, :blocktype<immediate>);
-            nqp::bindattr(self, RakuAST::RoleBody, '$!fixup-nodes',
-                self.IMPL-BEGIN-TIME-LEXICAL-FIXUP($context, $body-qast, $!fixup));
+            my $qast := self.IMPL-QAST-BLOCK($context, :blocktype<immediate>);
+            nqp::bindattr(self,RakuAST::RoleBody,'$!fixup-nodes',
+              self.IMPL-BEGIN-TIME-LEXICAL-FIXUP($context, $qast, $!fixup)
+            );
         }
     }
 
@@ -5096,11 +5115,15 @@ class RakuAST::RoleBody
         self.IMPL-RESOLVE-FORWARD-LEXICALS-IN($resolver, self);
     }
 
-    method IMPL-RESOLVE-FORWARD-LEXICALS-IN(RakuAST::Resolver $resolver, $node) {
-        my int $is-scope := nqp::istype($node, RakuAST::LexicalScope);
+    method IMPL-RESOLVE-FORWARD-LEXICALS-IN(
+      RakuAST::Resolver $resolver,
+                        $node
+    ) {
+        my int $is-scope := nqp::istype($node,RakuAST::LexicalScope);
         $resolver.push-scope($node) if $is-scope;
+
         my $visit := -> $child {
-            if nqp::istype($child, RakuAST::Var::Lexical)
+            if nqp::istype($child,RakuAST::Var::Lexical)
               && $child.needs-resolution && !$child.is-resolved {
                 my $resolved := $resolver.resolve-lexical($child.name);
                 $child.set-resolution($resolved) if $resolved;
@@ -5110,7 +5133,7 @@ class RakuAST::RoleBody
         $is-scope
           ?? $node.IMPL-VISIT-CHILDREN-RESOLVING($visit)
           !! $node.visit-children($visit);
-        $resolver.pop-scope() if $is-scope;
+        $resolver.pop-scope if $is-scope;
     }
 }
 

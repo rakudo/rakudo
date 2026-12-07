@@ -4605,79 +4605,109 @@ class RakuAST::Routine
     # binder does not enter, so the code evaluating the routine declares it and
     # takes its closure.
     method IMPL-SET-DECLARED-BY-EVALUATING-CODE() {
-        nqp::bindattr_i(self, RakuAST::Routine, '$!declared-by-evaluating-code', 1);
+        nqp::bindattr_i(self,RakuAST::Routine,
+          '$!declared-by-evaluating-code',1
+        );
         Nil
     }
 
     # The closure the scope declaring the routine takes on each entry. A default
     # or where holding the routine takes it too, over the frame being bound,
     # which is the current frame or one of its callers.
-    method IMPL-QAST-ENTRY-CLOSURE(RakuAST::IMPL::QASTContext $context, Bool :$callers) {
+    method IMPL-QAST-ENTRY-CLOSURE(
+      RakuAST::IMPL::QASTContext  $context,
+                            Bool :$callers) {
         if self.multiness eq 'multi' {
-            $context.ensure-sc(self.meta-object);
+            my $value := self.meta-object;
+            $context.ensure-sc($value);
             my $stmts := QAST::Stmts.new;
             $stmts.push(self.IMPL-DYNAMIC-DO-REBIND-QAST($context))
-              if self.IMPL-DYNAMICALLY-COMPILED && !$context.is-precompilation-mode;
-            $stmts.push(QAST::Op.new(:op($callers ?? 'p6capturelexwhere' !! 'p6capturelex'),
-              QAST::WVal.new(:value(self.meta-object))));
-            $stmts.push(QAST::Op.new(:op<bind>,
-                QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL), :scope<lexical>),
-                QAST::Op.new(:op<callmethod>, :name<clone>, QAST::WVal.new(:value(self.meta-object)))))
-              if self.IMPL-CANDIDATE-VALUE-USED;
+              if self.IMPL-DYNAMICALLY-COMPILED
+              && !$context.is-precompilation-mode;
+
+            $stmts.push(
+              QAST::Op.new(
+                :op($callers ?? 'p6capturelexwhere' !! 'p6capturelex'),
+                QAST::WVal.new(:$value)
+              )
+            );
+
+            $stmts.push(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
+                  :scope<lexical>
+                ),
+                QAST::Op.new(:op<callmethod>, :name<clone>,
+                  QAST::WVal.new(:$value)
+                )
+              )
+            ) if self.IMPL-CANDIDATE-VALUE-USED;
+
             $stmts
         }
         else {
-            QAST::Op.new(:op('bind'),
-                QAST::Var.new(:scope<lexical>, :name(self.lexical-name)),
-                self.IMPL-CLOSURE-QAST($context, :$callers))
+            QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name(self.lexical-name), :scope<lexical>),
+              self.IMPL-CLOSURE-QAST($context, :$callers)
+            )
         }
     }
 
     # Whether a scope takes the closure of the routine on each entry.
     method IMPL-TAKES-ENTRY-CLOSURE() {
-        nqp::isconcrete($!outer) && self.IMPL-DECLARED-BY-ITS-SCOPE && !self.is-stub
+        nqp::isconcrete($!outer)
+          && self.IMPL-DECLARED-BY-ITS-SCOPE
+          && !self.is-stub
     }
 
     # A routine in a role's signature, parsed ahead of the role body, which the
     # body takes the closure of on each entry.
     method IMPL-SET-OUTER(RakuAST::Code $outer) {
-        nqp::bindattr(self, RakuAST::Routine, '$!outer', $outer) unless nqp::isconcrete($!outer);
+        nqp::bindattr(self,RakuAST::Routine,'$!outer',$outer)
+          unless nqp::isconcrete($!outer);
         Nil
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         # If we're a named lexical thing, install us in the block.
-        my $name := self.lexical-name;
+        my str $name := self.lexical-name;
         if $name && self.multiness ne 'multi' {
+            my $value := self.meta-object;
+
             if $!replace-stub {
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :scope<lexical>, :$name ),
-                    self.IMPL-CLOSURE-QAST($context)
+                QAST::Op.new(:op<bind>,
+                  QAST::Var.new(:$name, :scope<lexical>),
+                  self.IMPL-CLOSURE-QAST($context)
                 )
             }
+            # Ensure each block invocation gets own closure clone of routine
+            elsif $!outer {
+                QAST::Stmts.new(
+                  QAST::Var.new(:$name,
+                    :scope<lexical>, :decl<static>, :$value
+                  ),
+                  self.IMPL-QAST-ENTRY-CLOSURE($context)
+                )
+            }
+            # The comp unit's frame runs once per load, so the
+            # serialized routine works as the lexical's value as is.
             else {
-                if $!outer { # Ensure each block invocation gets its own closure clone of this routine
-                    QAST::Stmts.new(
-                        QAST::Var.new( :decl<static>, :scope<lexical>, :$name, :value(self.meta-object) ),
-                        self.IMPL-QAST-ENTRY-CLOSURE($context)
-                    )
-                }
-                else {
-                    # The comp unit's frame runs once per load, so the
-                    # serialized routine works as the lexical's value as is.
-                    $context.ensure-sc(self.meta-object);
-                    my $decl := QAST::Var.new( :decl<static>, :scope<lexical>, :$name, :value(self.meta-object) );
-                    self.IMPL-DYNAMICALLY-COMPILED
-                      && !$context.is-precompilation-mode
-                        ?? QAST::Stmts.new($decl, self.IMPL-DYNAMIC-DO-REBIND-QAST($context))
-                        !! $decl
-                }
+                $context.ensure-sc($value);
+                my $decl := QAST::Var.new(:$name,
+                  :scope<lexical>, :decl<static>, :$value
+                );
+
+                self.IMPL-DYNAMICALLY-COMPILED
+                  && !$context.is-precompilation-mode
+                  ?? QAST::Stmts.new(
+                       $decl, self.IMPL-DYNAMIC-DO-REBIND-QAST($context)
+                     )
+                  !! $decl
             }
         }
         else {
-            QAST::Op.new( :op('null') )
-        }
+                QAST::Op.new(:op<null>)
+            }
     }
 
     # A routine its scope declares gives a clone of what its lexical holds, the

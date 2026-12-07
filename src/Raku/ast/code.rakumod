@@ -4834,7 +4834,7 @@ class RakuAST::Sub
     }
 
     method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'anon', 'our', 'unit'])
+        self.IMPL-WRAP-LIST(<my anon our unit>)
     }
 
     method get-boundary-sink-propagator() {
@@ -4842,23 +4842,28 @@ class RakuAST::Sub
     }
 
     method is-boundary-sunk() {
-        return False if self.needs-result;
-        my $signature := self.signature;
-        $signature ?? $signature.provides-return-value !! False
+        self.needs-result
+          ?? False
+          !! (my $signature := self.signature)
+            ?? $signature.provides-return-value
+            !! False
     }
 
     method is-stub(--> Bool) {
         my @code := self.body.statement-list.code-statements;
-        nqp::elems(@code) == 1
-            && nqp::istype(@code[0], RakuAST::Statement::Expression)
-            && nqp::istype(@code[0].expression, RakuAST::Stub)
+        nqp::iseq_i(nqp::elems(@code),1)
+         && nqp::istype(
+              (my $first := nqp::atpos(@code,0)),
+              RakuAST::Statement::Expression
+            )
+         && nqp::istype($first.expression,RakuAST::Stub)
     }
 
     # Return operator type if Routine is really a Sub that looks like
     # an operator by name, or the empty string if it's not an operator
     method OPERATOR-CATEGORY() {
-        nqp::isconcrete(my $Name := self.name)
-          ?? OperatorProperties.category-for-name($Name.canonicalize)
+        nqp::isconcrete(my $name := self.name)
+          ?? OperatorProperties.category-for-name($name.canonicalize)
           !! ''
     }
 
@@ -4866,25 +4871,36 @@ class RakuAST::Sub
         self.OPERATOR-CATEGORY ?? Operator !! Sub
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::findmethod(RakuAST::Routine, 'PERFORM-CHECK')(self, $resolver, $context);
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::findmethod(RakuAST::Routine,'PERFORM-CHECK')(
+          self, $resolver, $context
+        );
 
         self.check-scope($resolver, 'sub');
 
-        # Anonymous multis will already have been reported and would lead to compiler
-        # error in the next check.
-        return Nil if self.multiness ne 'multi' || !self.name;
-
-        self.IMPL-CHECK-FOR-DUPLICATE-MULTI-SIGNATURES($resolver);
+        # Anonymous multis will already have been reported and would lead
+        # to compiler error in the next check.
+        self.multiness ne 'multi' || !self.name
+          ?? Nil
+          !! self.IMPL-CHECK-FOR-DUPLICATE-MULTI-SIGNATURES($resolver)
     }
 
     method IMPL-COMPILE-BODY(RakuAST::IMPL::QASTContext $context) {
         # A stub body sets the yada bit so .yada and .raku report it as a stub.
         self.meta-object.set_yada if self.is-stub;
         self.IMPL-CALCULATE-SINK unless self.sink-calculated;
-        self.IMPL-WRAP-RETURN-HANDLER($context,
-            self.IMPL-WRAP-SCOPE-HANDLER-QAST($context,
-                self.IMPL-APPEND-SIGNATURE-RETURN($context, $!body.IMPL-TO-QAST($context))))
+        self.IMPL-WRAP-RETURN-HANDLER(
+          $context,
+          self.IMPL-WRAP-SCOPE-HANDLER-QAST(
+            $context,
+            self.IMPL-APPEND-SIGNATURE-RETURN(
+              $context, $!body.IMPL-TO-QAST($context)
+            )
+          )
+        )
     }
 
     method IMPL-CHECK-FOR-DUPLICATE-MULTI-SIGNATURES(RakuAST::Resolver $resolver) {

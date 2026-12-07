@@ -6098,7 +6098,10 @@ class RakuAST::Submethod::BuildPlanExecutor
 class RakuAST::Method::ClassAccessor
       is RakuAST::Method
 {
-    method IMPL-WRAP-RETURN-HANDLER(RakuAST::IMPL::QASTContext $context, QAST::Node $qast) {
+    method IMPL-WRAP-RETURN-HANDLER(
+      RakuAST::IMPL::QASTContext $context,
+                      QAST::Node $qast
+    ) {
         $qast
     }
 }
@@ -6122,13 +6125,15 @@ class RakuAST::RegexDeclaration
     ) {
         my $obj := nqp::create(self);
         $obj.replace-scope($scope);
-        nqp::bindattr_s($obj, RakuAST::Routine, '$!multiness', $multiness //'');
-        nqp::bindattr($obj, RakuAST::Routine, '$!name', $name // RakuAST::Name);
-        nqp::bindattr($obj, RakuAST::Routine, '$!signature',
-            $signature // RakuAST::Signature.new);
+        nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness',$multiness // '');
+        nqp::bindattr($obj,RakuAST::Routine,'$!name',$name // RakuAST::Name);
+        nqp::bindattr($obj,RakuAST::Routine,'$!signature',
+          $signature // RakuAST::Signature.new
+        );
         $obj.set-traits($traits);
-        nqp::bindattr($obj, RakuAST::RegexDeclaration, '$!body',
-            $body // RakuAST::Regex::Assertion::Fail.new);
+        nqp::bindattr($obj,RakuAST::RegexDeclaration,'$!body',
+          $body // RakuAST::Regex::Assertion::Fail.new
+        );
         $obj.set-source($source);
         $obj.set-WHY($WHY);
         $obj
@@ -6136,20 +6141,23 @@ class RakuAST::RegexDeclaration
 
     method declarator() { 'regex' }
 
-    method replace-body(RakuAST::RegexBody $new-body) {
-        nqp::bindattr(self, RakuAST::RegexDeclaration, '$!body', $new-body);
+    method replace-body(RakuAST::RegexBody $body) {
+        nqp::bindattr(self,RakuAST::RegexDeclaration,'$!body',$body);
         Nil
     }
 
     method set-source($source) {
-        nqp::bindattr_s(self, RakuAST::RegexDeclaration, '$!source',
-          $source // '');
+        nqp::bindattr_s(self,RakuAST::RegexDeclaration,'$!source',
+          $source // ''
+        );
         Nil
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        my $meta := nqp::findmethod(RakuAST::Routine, 'PRODUCE-META-OBJECT')(self);
-        nqp::bindattr_s($meta, $meta.WHAT, '$!source',
+        my $meta := nqp::findmethod(
+          RakuAST::Routine,'PRODUCE-META-OBJECT'
+        )(self);
+        nqp::bindattr_s($meta,$meta.WHAT,'$!source',
           self.declarator ~ ' ' ~ $!source
         );
         $meta
@@ -6162,15 +6170,15 @@ class RakuAST::RegexDeclaration
     }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
-        my @declarations := [
-            RakuAST::VarDeclaration::Implicit::Special.new(:name('$/')),
-            RakuAST::VarDeclaration::Implicit::Special.new(:name('$!')),
-            RakuAST::VarDeclaration::Implicit::Special.new(:name('$_')),
-            RakuAST::VarDeclaration::Implicit::Self.new(),
-            RakuAST::VarDeclaration::Implicit::Cursor.new(),
-        ];
-        nqp::push(@declarations, RakuAST::VarDeclaration::Implicit::Routine.new())
-            if nqp::getattr(self, RakuAST::Routine, '$!need-routine-variable');
+        my @declarations :=
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$/')),
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$!')),
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$_')),
+          RakuAST::VarDeclaration::Implicit::Self.new,
+          RakuAST::VarDeclaration::Implicit::Cursor.new
+        ;
+        nqp::push(@declarations,RakuAST::VarDeclaration::Implicit::Routine.new)
+          if nqp::getattr(self,RakuAST::Routine,'$!need-routine-variable');
         @declarations
     }
 
@@ -6183,17 +6191,18 @@ class RakuAST::RegexDeclaration
         $name := $name ?? $name.canonicalize !! "";
 
         self.IMPL-SET-NODE(
-            QAST::Stmts.new(
-                # Regex compiler wants a local named "self"
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :decl('var'), :scope('local'), :name('self') ),
-                    QAST::Var.new( :scope('lexical'), :name('self') )
-                ),
-                $!body.IMPL-REGEX-TOP-LEVEL-QAST(
-                  $context, self.meta-object, %mods, :$name
-                )
-            ), :key)
+          QAST::Stmts.new(
+            # Regex compiler wants a local named "self"
+            QAST::Op.new(:op('bind'),
+              QAST::Var.new(:name('self'), :scope<local>, :decl<var>),
+              QAST::Var.new(:name('self'), :scope<lexical>)
+            ),
+            $!body.IMPL-REGEX-TOP-LEVEL-QAST(
+              $context, self.meta-object, %mods, :$name
+            )
+          ),
+          :key
+        )
     }
 }
 

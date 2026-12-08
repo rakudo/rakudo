@@ -6232,7 +6232,7 @@ role RakuAST::RegexThunk
     method needs-sink-call() { False }
 
     method IMPL-PLACE-DECLS-INLINE() {
-        nqp::bindattr_i(self, RakuAST::RegexThunk, '$!decls-placed-inline', 1);
+        nqp::bindattr_i(self,RakuAST::RegexThunk,'$!decls-placed-inline',1);
         Nil
     }
     method IMPL-DECLS-PLACED-INLINE() { $!decls-placed-inline }
@@ -6248,7 +6248,7 @@ role RakuAST::RegexThunk
         while @todo {
             my $visit := @todo.shift;
             $visit.visit-children: -> $node {
-                if nqp::istype($node, RakuAST::RegexThunk) {
+                if nqp::istype($node,RakuAST::RegexThunk) {
                     $node.IMPL-PLACE-DECLS-INLINE();
                     $stmts.push($node.IMPL-QAST-DECL-CODE($context));
                 }
@@ -6269,17 +6269,20 @@ role RakuAST::RegexThunk
         my $stmts := QAST::Stmts.new;
         my @todo;
         self.visit-children(-> $node {
-            nqp::push(@todo, $node) if nqp::istype($node, RakuAST::Regex);
+            nqp::push(@todo,$node) if nqp::istype($node,RakuAST::Regex);
         });
+
         while @todo {
             @todo.shift.visit-children: -> $node {
-                if nqp::istype($node, RakuAST::Package) {
-                    $stmts.push($node.IMPL-QAST-DECLS-WHERE-EVALUATED($context))
-                      unless $node.outer-most-thunk;
+                if nqp::istype($node,RakuAST::Package) {
+                    $stmts.push(
+                      $node.IMPL-QAST-DECLS-WHERE-EVALUATED($context)
+                    ) unless $node.outer-most-thunk;
                 }
-                elsif !nqp::istype($node, RakuAST::LexicalScope)
-                  && !nqp::istype($node, RakuAST::RegexThunk)
-                  && !(nqp::istype($node, RakuAST::MayCreateBlock) && $node.creates-block) {
+                elsif !nqp::istype($node,RakuAST::LexicalScope)
+                  && !nqp::istype($node,RakuAST::RegexThunk)
+                  && !(nqp::istype($node,RakuAST::MayCreateBlock)
+                  && $node.creates-block) {
                     nqp::push(@todo, $node);
                 }
             }
@@ -6288,63 +6291,66 @@ role RakuAST::RegexThunk
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
+
         # Create default signature, receiving invocant only.
         my $signature := nqp::create(Signature);
         my $parameter := nqp::create(Parameter);
-        nqp::bindattr($parameter, Parameter, '$!type', Mu);
-        nqp::bindattr($signature, Signature, '@!params', nqp::list($parameter));
-        nqp::bindattr_i($signature, Signature, '$!arity', 1);
-        nqp::bindattr($signature, Signature, '$!count', nqp::box_i(1, Int));
-        nqp::bindattr_i($signature, Signature, '$!readonly', 1);
+        nqp::bindattr($parameter,Parameter,'$!type', Mu);
+        nqp::bindattr($signature,Signature,'@!params',nqp::list($parameter));
+        nqp::bindattr_i($signature,Signature,'$!arity',1);
+        nqp::bindattr($signature,Signature,'$!count',nqp::box_i(1,Int));
+        nqp::bindattr_i($signature,Signature,'$!readonly',1);
 
         # Create Regex object.
         my $regex := nqp::create(Regex);
-        nqp::bindattr($regex, Code, '$!signature', $signature);
-        nqp::bindattr_s($regex, Regex, '$!source', self.origin ?? self.origin.Str !! self.DEPARSE);
-        nqp::bindattr($signature, Signature, '$!code', $regex);
+        nqp::bindattr($regex,Code,'$!signature',$signature);
+        nqp::bindattr_s($regex,Regex,'$!source',
+          self.origin ?? self.origin.Str !! self.DEPARSE
+        );
+        nqp::bindattr($signature,Signature,'$!code',$regex);
         $regex
     }
 
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
-        my $slash := RakuAST::VarDeclaration::Implicit::Special.new(:name('$/'));
-        my $thunk := self.IMPL-THUNKED-REGEX-QAST($context); # must be before nested blocks
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
+        my $slash :=
+          RakuAST::VarDeclaration::Implicit::Special.new(:name('$/'));
+        # must be before nested blocks
+        my $thunk := self.IMPL-THUNKED-REGEX-QAST($context);
+
         my $nested-decls := $*IMPL-COMPILE-DYNAMICALLY || $*EMIT-BEGIN-SHAPE
             ?? self.IMPL-NESTED-REGEX-THUNK-DECLS($context)
             !! QAST::Stmts.new;
         $nested-decls.push(self.IMPL-QAST-PACKAGE-DECLS($context));
-        QAST::Block.new(
-            :blocktype('declaration_static'),
-            QAST::Var.new( :decl('var'), :scope('local'), :name('self') ),
-            QAST::Var.new( :decl('var'), :scope('lexical'), :name('$¢') ),
-            QAST::Op.new(
-              :op('bind'),
-              QAST::Var.new(:name('$?REGEX'), :scope<lexical>, :decl('var')),
-              QAST::Op.new(
-                  :op('getcodeobj'),
-                  QAST::Op.new( :op('curcode') )
-              )
-            ),
-            $slash.IMPL-QAST-DECL($context),
-            QAST::Var.new(
-                :decl('param'), :scope('local'), :name('__lowered_param'),
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :scope('local'), :name('self') ),
-                    QAST::Op.new(
-                        :op('decont'),
-                        QAST::Var.new( :scope('local'), :name('__lowered_param') )
-                    )
-                )
-            ),
-            $nested-decls,
-            $thunk
+
+        QAST::Block.new(:blocktype<declaration_static>,
+          QAST::Var.new(:name('self'), :scope<local>,:decl<var>),
+          QAST::Var.new(:name('$¢'), :scope<lexical>, :decl<var>),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name('$?REGEX'), :scope<lexical>, :decl<var>),
+            QAST::Op.new(:op<getcodeobj>, QAST::Op.new(:op<curcode>))
+          ),
+          $slash.IMPL-QAST-DECL($context),
+          QAST::Var.new(:name<__lowered_param>, :scope<local>, :decl<param>),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name('self'), :scope<local>),
+            QAST::Op.new(:op<decont>,
+              QAST::Var.new(:name<__lowered_param>, :scope<local>)
+            )
+          ),
+          $nested-decls,
+          $thunk
         )
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-STUB-CODE($resolver, $context);
-
         Nil
     }
 }
@@ -6373,41 +6379,41 @@ class RakuAST::QuotedMatchConstruct
 
     method IMPL-NORMALIZE-ADVERB(str $adverb) {
         my constant NORMS := nqp::hash(
-            'ignorecase',   'i',
-            'ignoremark',   'm',
-            'ratchet',      'r',
-            'sigspace',     's',
-            'continue',     'c',
-            'pos',          'p',
-            'th',           'nth',
-            'st',           'nth',
-            'nd',           'nth',
-            'rd',           'nth',
-            'global',       'g',
-            'overlap',      'ov',
-            'exhaustive',   'ex',
-            'samecase',     'ii',
-            'samespace',    'ss',
-            'samemark',     'mm',
-            'squash',       's',
-            'complement',   'c',
-            'delete',       'd'
+          'ignorecase',   'i',
+          'ignoremark',   'm',
+          'ratchet',      'r',
+          'sigspace',     's',
+          'continue',     'c',
+          'pos',          'p',
+          'th',           'nth',
+          'st',           'nth',
+          'nd',           'nth',
+          'rd',           'nth',
+          'global',       'g',
+          'overlap',      'ov',
+          'exhaustive',   'ex',
+          'samecase',     'ii',
+          'samespace',    'ss',
+          'samemark',     'mm',
+          'squash',       's',
+          'complement',   'c',
+          'delete',       'd'
         );
         NORMS{$adverb} // $adverb
     }
 
     method IMPL-IS-COMPILATION-ADVERB(str $norm-adverb) {
-        my constant COMPS := nqp::hash('i', 1, 'm', 1, 'r', 1, 's', 1);
+        my constant COMPS := nqp::hash('i', 0, 'm', 0, 'r', 0, 's', 0);
         nqp::existskey(COMPS, $norm-adverb)
     }
 
     method IMPL-IS-POSITION-ADVERB(str $norm-adverb) {
-        my constant POS := nqp::hash('c', 1, 'p', 1);
+        my constant POS := nqp::hash('c', 0, 'p', 0);
         nqp::existskey(POS, $norm-adverb)
     }
 
     method IMPL-IS-MULTIPLE-ADVERB(str $norm-adverb) {
-        my constant POS := nqp::hash('x', 1, 'g', 1, 'ov', 1, 'ex', 1);
+        my constant POS := nqp::hash('x', 0, 'g', 0, 'ov', 0, 'ex', 0);
         nqp::existskey(POS, $norm-adverb)
     }
 
@@ -6421,10 +6427,12 @@ class RakuAST::QuotedMatchConstruct
         # the %mods hash.
         my %mods;
         for self.IMPL-UNWRAP-LIST(self.adverbs) {
-            my str $norm := self.IMPL-SUBST-TO-MATCH-ADVERB(self.IMPL-NORMALIZE-ADVERB($_.key));
-            if self.IMPL-IS-COMPILATION-ADVERB($norm) {
-                %mods{$norm} := $_.simple-compile-time-quote-value() ?? 1 !! 0;
-            }
+            my str $norm := self.IMPL-SUBST-TO-MATCH-ADVERB(
+              self.IMPL-NORMALIZE-ADVERB($_.key)
+            );
+            nqp::bindkey(
+              %mods,$norm,$_.simple-compile-time-quote-value ?? 1 !! 0
+            ) if self.IMPL-IS-COMPILATION-ADVERB($norm);
         }
         %mods
     }
@@ -6435,9 +6443,7 @@ class RakuAST::QuotedMatchConstruct
         }
     }
 
-    method IMPL-IS-CONSTANT() {
-        False
-    }
+    method IMPL-IS-CONSTANT() { False }
 }
 
 # A quoted regex, such as `/abc/` or `rx/def/` or `m/ghi/`. Does not imply a
@@ -6448,14 +6454,20 @@ class RakuAST::QuotedRegex
   does RakuAST::ImplicitLookups
 {
     has RakuAST::Regex $.body;
-    has Bool $.match-immediately;
+    has Bool           $.match-immediately;
 
-    method new(RakuAST::Regex :$body, Bool :$match-immediately, List :$adverbs) {
+    method new(
+      RakuAST::Regex :$body,
+                Bool :$match-immediately,
+                List :$adverbs
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::QuotedRegex, '$!body',
-            $body // RakuAST::Regex::Assertion::Fail.new);
-        nqp::bindattr($obj, RakuAST::QuotedRegex, '$!match-immediately',
-            $match-immediately ?? True !! False);
+        nqp::bindattr($obj,RakuAST::QuotedRegex,'$!body',
+          $body // RakuAST::Regex::Assertion::Fail.new
+        );
+        nqp::bindattr($obj,RakuAST::QuotedRegex,'$!match-immediately',
+          $match-immediately ?? True !! False
+        );
         $obj.replace-adverbs($adverbs // List);
         $obj
     }
@@ -6476,103 +6488,119 @@ class RakuAST::QuotedRegex
     }
 
     method IMPL-IS-IMMEDIATE-MATCH-ADVERB(str $norm-adverb) {
-        $norm-adverb eq 'nth' || self.IMPL-IS-POSITION-ADVERB($norm-adverb) ||
-            self.IMPL-IS-MULTIPLE-ADVERB($norm-adverb)
+        $norm-adverb eq 'nth'
+          || self.IMPL-IS-POSITION-ADVERB($norm-adverb)
+          || self.IMPL-IS-MULTIPLE-ADVERB($norm-adverb)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Check adverbs
         for self.IMPL-UNWRAP-LIST(self.adverbs) {
             my str $key := $_.key;
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
             if self.IMPL-IS-COMPILATION-ADVERB($norm) {
                 # Compile-time adverbs must have a simple compile time value.
-                unless nqp::isconcrete($_.simple-compile-time-quote-value()) {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Value::Dynamic',
-                        what => "Adverb $key";
-                }
+                self.add-sorry(
+                  $resolver.build-exception('X::Value::Dynamic',
+                    :what("Adverb $key")
+                  )
+                ) unless nqp::isconcrete($_.simple-compile-time-quote-value);
             }
-            elsif !($!match-immediately && self.IMPL-IS-IMMEDIATE-MATCH-ADVERB($norm)) {
+            elsif !($!match-immediately
+                      && self.IMPL-IS-IMMEDIATE-MATCH-ADVERB($norm)
+                   ) {
                 # Not applicable to the construct, so report.
-                self.add-sorry:
-                  $resolver.build-exception: 'X::Syntax::Regex::Adverb',
-                    adverb    => $key,
-                    construct => $!match-immediately ?? 'm' !! 'rx'
+                self.add-sorry(
+                  $resolver.build-exception('X::Syntax::Regex::Adverb',
+                    :adverb($key),
+                    :construct($!match-immediately ?? 'm' !! 'rx')
+                  )
+                );
             }
         }
     }
 
     method IMPL-THUNKED-REGEX-QAST(RakuAST::IMPL::QASTContext $context) {
-        $!body.IMPL-REGEX-TOP-LEVEL-QAST($context, self.meta-object,
-            self.IMPL-ADVERBS-TO-COMPILATION-MODS())
+        $!body.IMPL-REGEX-TOP-LEVEL-QAST(
+          $context,
+          self.meta-object,
+          self.IMPL-ADVERBS-TO-COMPILATION-MODS
+        )
     }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
         # Form the block itself and link it with the meta-object.
-        self.IMPL-QAST-BLOCK($context, :blocktype('declaration_static'));
+        self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $closure := self.IMPL-CLOSURE-QAST($context, :regex);
         if $!match-immediately {
             my $lookups := self.get-implicit-lookups;
-            my $topic   := $lookups[0].IMPL-TO-QAST($context);
-            my $slash   := $lookups[1].IMPL-TO-QAST($context);
+            my $topic   := nqp::atpos($lookups,0).IMPL-TO-QAST($context);
+            my $slash   := nqp::atpos($lookups,1).IMPL-TO-QAST($context);
 
-            my $match-qast := QAST::Op.new(
-              :op('callmethod'), :name('match'), $topic, $closure
+            my $qast := QAST::Op.new(:op<callmethod>, :name<match>,
+              $topic, $closure
             );
             my int $is-multiple-match;
             for self.IMPL-UNWRAP-LIST(self.adverbs) {
                 my str $norm := self.IMPL-NORMALIZE-ADVERB($_.key);
+
                 if nqp::istype($_,RakuAST::ColonPair::True)
                   && self.IMPL-IS-POSITION-ADVERB($norm) {
                     # These need to be passed the end of the last match.
-                    $match-qast.push: QAST::Op.new:
-                        :named($norm), :op<if>,
-                        $slash,
-                        QAST::Op.new( :op<callmethod>, :name<to>, $slash ),
-                        QAST::IVal.new( :value(0) )
+                    $qast.push: QAST::Op.new(:op<if>, :named($norm),
+                      $slash,
+                      QAST::Op.new(:op<callmethod>, :name<to>, $slash),
+                      QAST::IVal.new
+                    );
                 }
                 else {
                     # Pass the value of the pair.
                     my $arg := $_.value.IMPL-TO-QAST($context);
                     $arg.named($_.key);
-                    $match-qast.push($arg);
-                    $is-multiple-match := 1 if self.IMPL-IS-MULTIPLE-ADVERB($norm);
+                    $qast.push($arg);
+                    $is-multiple-match := 1
+                      if self.IMPL-IS-MULTIPLE-ADVERB($norm);
                 }
             }
             if $is-multiple-match {
                 # Don't update $/ in the list case
-                $match-qast
+                $qast
             }
             else {
-                QAST::Op.new(
-                  :op('decont'),
-                  QAST::Op.new(:op('p6store'), $slash, $match-qast)
+                QAST::Op.new(:op<decont>,
+                  QAST::Op.new(:op<p6store>, $slash, $qast)
                 )
             }
         }
         else {
             self.sunk
-                ?? QAST::Op.new( :op('callmethod'), :name('Bool'), $closure )
-                !! $closure
+              ?? QAST::Op.new(:op<callmethod>, :name<Bool>, $closure)
+              !! $closure
         }
     }
 
-    method IMPL-TWEAK-REGEX-CLONE(RakuAST::IMPL::QASTContext $context, Mu $clone) {
+    method IMPL-TWEAK-REGEX-CLONE(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $clone
+    ) {
         my $lookups := self.get-implicit-lookups;
         if $context.lang-version lt 'd' {
-            my $topic := $lookups[2].IMPL-TO-QAST($context);
+            my $topic := nqp::atpos($lookups,2).IMPL-TO-QAST($context);
             $topic.named('topic');
             $clone.push($topic);
         }
         else {
-            my $topic := $lookups[0].IMPL-TO-QAST($context);
+            my $topic := nqp::atpos($lookups,0).IMPL-TO-QAST($context);
             $topic.named('topic');
             $clone.push($topic);
-            my $slash := $lookups[1].IMPL-TO-QAST($context);
+
+            my $slash := nqp::atpos($lookups,1).IMPL-TO-QAST($context);
             $slash.named('slash');
             $clone.push($slash);
         }

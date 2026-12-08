@@ -6619,25 +6619,39 @@ class RakuAST::Substitution
   does RakuAST::RegexThunk
   does RakuAST::ImplicitLookups
 {
-    has Bool $.immutable;
-    has Bool $.samespace;
-    has RakuAST::Regex $.pattern;
-    has RakuAST::Infixish $.infix;
+    has RakuAST::Regex      $.pattern;
     has RakuAST::Expression $.replacement;
+    has RakuAST::Infixish   $.infix;
+    has Bool                $.immutable;
+    has Bool                $.samespace;
 
-    method new(Bool :$immutable, Bool :$samespace, List :$adverbs,
-            RakuAST::Regex :$pattern!, RakuAST::Infixish :$infix,
-            RakuAST::Expression :$replacement!) {
+    method new(
+           RakuAST::Regex :$pattern!,
+      RakuAST::Expression :$replacement!,
+        RakuAST::Infixish :$infix,
+                     Bool :$immutable,
+                     Bool :$samespace,
+                     List :$adverbs
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Substitution, '$!immutable',
-            $immutable ?? True !! False);
-        nqp::bindattr($obj, RakuAST::Substitution, '$!samespace',
-            $samespace ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Substitution,'$!immutable',
+          $immutable ?? True !! False
+        );
+        nqp::bindattr($obj,RakuAST::Substitution,'$!samespace',
+          $samespace ?? True !! False
+        );
         $obj.replace-adverbs($adverbs // List);
-        nqp::bindattr($obj, RakuAST::Substitution, '$!pattern', $pattern);
-        nqp::bindattr($obj, RakuAST::Substitution, '$!infix', $infix);
-        nqp::bindattr($obj, RakuAST::Substitution, '$!replacement', $replacement);
+        nqp::bindattr($obj,RakuAST::Substitution,'$!pattern',$pattern);
+        nqp::bindattr($obj,RakuAST::Substitution,'$!infix',$infix);
+        nqp::bindattr($obj,RakuAST::Substitution,'$!replacement',$replacement);
         $obj
+    }
+
+    method visit-children(Code $visitor) {
+        self.IMPL-VISIT-ADVERBS($visitor);
+        $visitor($!pattern);
+        $visitor($!infix) if nqp::isconcrete($!infix);
+        $visitor($!replacement);
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -6650,55 +6664,72 @@ class RakuAST::Substitution
 
     method IMPL-IS-SUBST-MATCH-ADVERB(str $norm-adverb) {
         my constant SUBST_OK := nqp::hash(
-            'x', 1, 'g', 1, 'nth', 1,
-            'ii', 1, 'ss', 1, 'mm', 1);
-        self.IMPL-IS-POSITION-ADVERB($norm-adverb) || nqp::existskey(SUBST_OK, $norm-adverb)
+          'x', 0, 'g', 0, 'nth', 0, 'ii', 0, 'ss', 0, 'mm', 0
+        );
+        self.IMPL-IS-POSITION-ADVERB($norm-adverb)
+          || nqp::existskey(SUBST_OK, $norm-adverb)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Check adverbs
         for self.IMPL-UNWRAP-LIST(self.adverbs) {
             my str $key := $_.key;
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
-            if self.IMPL-IS-COMPILATION-ADVERB(self.IMPL-SUBST-TO-MATCH-ADVERB($norm)) {
+            if self.IMPL-IS-COMPILATION-ADVERB(
+                 self.IMPL-SUBST-TO-MATCH-ADVERB($norm)
+               ) {
                 # Compile-time adverbs must have a simple compile time value.
-                unless nqp::isconcrete($_.simple-compile-time-quote-value()) {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Value::Dynamic',
-                        what => "Adverb $key";
-                }
+                self.add-sorry(
+                  $resolver.build-exception('X::Value::Dynamic',
+                    :what("Adverb $key")
+                  )
+                ) unless nqp::isconcrete($_.simple-compile-time-quote-value);
             }
             elsif !self.IMPL-IS-SUBST-MATCH-ADVERB($norm) {
                 # Not applicable to the construct, so report.
-                self.add-sorry:
-                  $resolver.build-exception: 'X::Syntax::Regex::Adverb',
-                    adverb    => $key,
-                    construct => $!immutable ?? 'S' !! 's';
+                self.add-sorry(
+                  $resolver.build-exception('X::Syntax::Regex::Adverb',
+                    :adverb($key),
+                    :construct($!immutable ?? 'S' !! 's')
+                  )
+                );
             }
         }
 
         # Thunk the replacement part.
-        $!replacement.wrap-with-thunk: RakuAST::SubstitutionReplacementThunk.new:
-            :infix($!infix);
-        $!replacement.visit-thunks(-> $thunk { $thunk.ensure-begin-performed($resolver, $context) });
+        $!replacement.wrap-with-thunk(
+          RakuAST::SubstitutionReplacementThunk.new(:infix($!infix))
+        );
+        $!replacement.visit-thunks(-> $thunk {
+            $thunk.ensure-begin-performed($resolver, $context)
+        });
 
+        # XXX executing for side-effects??
         self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
     }
 
     method IMPL-ADVERBS-TO-COMPILATION-MODS() {
-        my %mods := nqp::findmethod(RakuAST::QuotedMatchConstruct, 'IMPL-ADVERBS-TO-COMPILATION-MODS')(self);
-        %mods<s> := 1 if $!samespace;
+        my %mods := nqp::findmethod(
+          RakuAST::QuotedMatchConstruct,'IMPL-ADVERBS-TO-COMPILATION-MODS'
+        )(self);
+        nqp::bindkey(%mods,'s',1) if $!samespace;
         %mods
     }
 
     method IMPL-THUNKED-REGEX-QAST(RakuAST::IMPL::QASTContext $context) {
-        $!pattern.IMPL-REGEX-TOP-LEVEL-QAST($context, self.meta-object,
-            self.IMPL-ADVERBS-TO-COMPILATION-MODS())
+        $!pattern.IMPL-REGEX-TOP-LEVEL-QAST(
+          $context,
+          self.meta-object,
+          self.IMPL-ADVERBS-TO-COMPILATION-MODS
+        )
     }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
         # Form the block itself and link it with the meta-object.
-        self.IMPL-QAST-BLOCK($context, :blocktype('declaration_static'));
+        self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>)
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
@@ -6706,48 +6737,57 @@ class RakuAST::Substitution
         # applying the match results anyway, so may as well avoid a double
         # coercion in the call to .match also).
         my $lookups    := self.get-implicit-lookups;
-        my $topic      := $lookups[0];
-        my $slash      := $lookups[1];
-        my $Positional := $lookups[2].compile-time-value;
+        my $topic      := nqp::atpos($lookups,0);
+        my $slash      := nqp::atpos($lookups,1);
+        my $Positional := nqp::atpos($lookups,2).compile-time-value;
 
-        my $topic-str-var := QAST::Node.unique('subst_topic_str');
-        my $result := self.IMPL-SET-NODE(
-            QAST::Stmts.new(
-                QAST::Op.new:
-                    :op('bind'),
-                    QAST::Var.new( :decl('var'), :scope('local'), :name($topic-str-var) ),
-                    QAST::Op.new:
-                        :op('callmethod'), :name('Str'),
-                        $topic.IMPL-TO-QAST($context) ), :key);
+        my str $topic-str-var := QAST::Node.unique('subst_topic_str');
+        my $result            := self.IMPL-SET-NODE(
+          QAST::Stmts.new(
+            QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name($topic-str-var), :scope<local>, :decl<var>),
+              QAST::Op.new(:op<callmethod>, :name<Str>,
+                $topic.IMPL-TO-QAST($context)
+              )
+            )
+          ),
+          :key
+        );
 
         # Compile the call to match the regex against the stringified topic,
         # binding it into a result variable. While emitting adverbs, take
         # note of those needed for the replacement also.
         my $regex-closure := self.IMPL-CLOSURE-QAST($context);
-        my $match-qast := QAST::Op.new:
-            :op('callmethod'), :name('match'),
-            QAST::Var.new( :scope('local'), :name($topic-str-var) ),
-            $regex-closure;
+        my $match-qast    := QAST::Op.new(:op<callmethod>, :name<match>,
+          QAST::Var.new(:name($topic-str-var), :scope<local>),
+          $regex-closure
+        );
+
         my $match-lookup := $slash.IMPL-TO-QAST($context);
         my int $samespace := $!samespace;
-        my int $sigspace := $samespace;
+        my int $sigspace  := $samespace;
         my int $samecase;
         my int $samemark;
-        if $!samespace {
+
+        if $samespace {
             my $arg := QAST::IVal.new(:value(1));
             $arg.named('samespace');
             $match-qast.push($arg);
         }
+
         for self.IMPL-UNWRAP-LIST(self.adverbs) {
             my str $norm := self.IMPL-NORMALIZE-ADVERB($_.key);
             if nqp::istype($_,RakuAST::ColonPair::True)
               && self.IMPL-IS-POSITION-ADVERB($norm) {
                 # These need to be passed the end of the last match.
-                $match-qast.push: QAST::Op.new:
-                    :named($norm), :op<if>,
+                $match-qast.push(
+                  QAST::Op.new(:op<if>,
+                    :named($norm),
                     $match-lookup,
-                    QAST::Op.new( :op<callmethod>, :name<to>, $match-lookup ),
-                    QAST::IVal.new( :value(0) ) unless $norm eq 'ss' && $!samespace;
+                    QAST::Op.new(:op<callmethod>, :name<to>, $match-lookup),
+                    QAST::IVal.new
+                  )
+                ) unless $norm eq 'ss' && $samespace;
             }
             else {
                 # Pass the value of the pair.
@@ -6773,117 +6813,117 @@ class RakuAST::Substitution
         }
         my $match-result-var := QAST::Node.unique('subst_match');
         my $list-result      := QAST::Node.unique('subst_list_result');
-        $result.push: QAST::Op.new:
-            :op('bind'),
-            QAST::Var.new( :decl('var'), :scope('local'), :name($match-result-var) ),
-            $match-qast;
+        $result.push(
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($match-result-var), :scope<local>, :decl<var>),
+            $match-qast
+          )
+        );
 
         # Assign the result to $/.
-        $result.push: QAST::Op.new:
-            :op('p6store'),
+        $result.push(
+          QAST::Op.new(:op<p6store>,
             $match-lookup,
-            QAST::Var.new( :scope('local'), :name($match-result-var) );
+            QAST::Var.new(:name($match-result-var), :scope<local>)
+          )
+        );
 
         # Obtain the replacement part and build the call to apply it to
         # the matches.
         my $replacement-closure := $!replacement.IMPL-TO-QAST($context);
-        my $apply-matches-meth := Str.HOW.find_private_method(Str, 'APPLY-MATCHES');
-        my $apply-call := QAST::Op.new:
-            :op('call'),
-            QAST::WVal.new( :value($apply-matches-meth) ),
-            QAST::Var.new( :scope('local'), :name($topic-str-var) ),
-            QAST::Var.new( :scope('local'), :name($match-result-var) ),
-            $replacement-closure,
-            $match-lookup,                      # $/
-            QAST::WVal.new( :value(True) ),     # Flag to update $/
-            QAST::IVal.new( :value($sigspace) ),
-            QAST::IVal.new( :value($samespace) ),
-            QAST::IVal.new( :value($samecase) ),
-            QAST::IVal.new( :value($samemark) );
+        my $apply-matches-meth  := Str.HOW.find_private_method(
+          Str, 'APPLY-MATCHES'
+        );
+        my $apply-call := QAST::Op.new(:op<call>,
+          QAST::WVal.new(:value($apply-matches-meth) ),
+          QAST::Var.new(:name($topic-str-var), :scope<local>),
+          QAST::Var.new(:name($match-result-var), :scope<local>),
+          $replacement-closure,
+          $match-lookup,                      # $/
+          QAST::WVal.new(:value(True)),       # Flag to update $/
+          QAST::IVal.new(:value($sigspace)),
+          QAST::IVal.new(:value($samespace)),
+          QAST::IVal.new(:value($samecase)),
+          QAST::IVal.new(:value($samemark))
+        );
 
         # We only want to apply matches if we really did match. The pre-RakuAST
         # compiler frontend explicitly checked if it got a Match object or a
         # non-empty List. However, those are both truthy, and all the non-match
         # cases would be falsey, so we can just emit a truth test.
-        $result.push: QAST::Op.new:
-            :op('if'),
-            QAST::Var.new( :scope('local'), :name($match-result-var) ),
+        $result.push(
+          QAST::Op.new(:op<if>,
+            QAST::Var.new(:name($match-result-var), :scope<local>),
             # If we matched...
             $!immutable
-                # For the S/// form, we evaluate to the result of the call to
-                # APPLY-MATCHES
-                ?? $apply-call
-                # For the s/// form, we assign the result of APPLY-MATCHES
-                # into the topic, and evaluate to the match result.
-                !! QAST::Stmts.new(
-                    QAST::Op.new(
-                        :op('assign'),
-                        $lookups[0].IMPL-TO-QAST($context),
-                        $apply-call
-                    ),
-                    # If we have a list of matches, then put them into $/,
-                    # otherwise, $/ already has the Match object we want it to have.
-                    # Not entirely sure, why we need to do this. Guess $/ gets
-                    # clobbered by the APPLY-MATCHES call.
-                    QAST::Op.new( :op('p6store'),
-                        $match-lookup,
-                        QAST::Var.new( :name($match-result-var), :scope('local') ),
-                    ),
-                    QAST::Var.new( :scope('local'), :name($match-result-var) )
-                ),
+              # For the S/// form, we evaluate to the result of the call to
+              # APPLY-MATCHES
+              ?? $apply-call
+
+              # For the s/// form, we assign the result of APPLY-MATCHES
+              # into the topic, and evaluate to the match result.
+              !! QAST::Stmts.new(
+                   QAST::Op.new(:op<assign>,
+                     nqp::atpos($lookups,0).IMPL-TO-QAST($context),
+                     $apply-call
+                   ),
+                   # If we have a list of matches, then put them into $/,
+                   # otherwise, $/ already has Match object we want it to have.
+                   # Not entirely sure, why we need to do this. Guess $/ gets
+                   # clobbered by the APPLY-MATCHES call.
+                   QAST::Op.new(:op<p6store>,
+                     $match-lookup,
+                     QAST::Var.new(:name($match-result-var), :scope<local>),
+                   ),
+                   QAST::Var.new(:name($match-result-var), :scope<local>)
+                 ),
             # If we didn't match...
             $!immutable
-                # For the S/// form, evaluate to topic Str
-                ?? QAST::Var.new( :scope('local'), :name($topic-str-var) )
-                # For the s/// form, evaluate to the match variable
-                !! $match-lookup;
+              # For the S/// form, evaluate to topic Str
+              ?? QAST::Var.new(:name($topic-str-var), :scope<local>)
+              # For the s/// form, evaluate to the match variable
+              !! $match-lookup
+          )
+        );
 
-        $result.push:
-            # If we have a list of matches, then put them into $/,
-            # otherwise, $/ already has the Match object we want it to have
-            QAST::Op.new( :op('if'),
-                QAST::Op.new( :op('istype'),
-                    QAST::Var.new( :name($match-result-var), :scope('local') ),
-                    QAST::WVal.new( :value($Positional) )
+        $result.push(
+          # If we have a list of matches, then put them into $/,
+          # otherwise, $/ already has the Match object we want it to have
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<istype>,
+              QAST::Var.new(:name($match-result-var), :scope<local>),
+              QAST::WVal.new(:value($Positional) )
+            ),
+            QAST::Op.new(:op<p6store>,
+              QAST::Var.new(:name('$/'), :scope<lexical>),
+              QAST::Stmts.new(
+                QAST::Op.new(:op<bind>,
+                  QAST::Var.new(:name($list-result),
+                    :scope<local>, :decl<var>
+                  ),
+                  QAST::Op.new(:op<create>, QAST::WVal.new(:value(List)))
                 ),
-                QAST::Op.new( :op('p6store'),
-                    QAST::Var.new( :name('$/'), :scope('lexical') ),
-                    QAST::Stmts.new(
-                        QAST::Op.new( :op('bind'),
-                            QAST::Var.new( :name($list-result), :scope('local'), :decl('var') ),
-                            QAST::Op.new( :op('create'),
-                                QAST::WVal.new( :value(List) )
-                            )
-                        ),
-                        QAST::Op.new( :op('bindattr'),
-                            QAST::Var.new( :name($list-result), :scope('local') ),
-                            QAST::WVal.new( :value(List) ),
-                            QAST::SVal.new( :value('$!reified') ),
-                            QAST::Op.new( :op('getattr'),
-                                QAST::Var.new( :name($match-result-var), :scope('local') ),
-                                QAST::WVal.new( :value(List) ),
-                                QAST::SVal.new( :value('$!reified') )
-                            )
-                        ),
-                        QAST::Var.new( :name($list-result), :scope('local') )
-                    )
+                QAST::Op.new(:op<bindattr>,
+                  QAST::Var.new(:name($list-result), :scope<local>),
+                  QAST::WVal.new(:value(List)),
+                  QAST::SVal.new(:value('$!reified')),
+                  QAST::Op.new(:op<getattr>,
+                    QAST::Var.new(:name($match-result-var), :scope<local>),
+                    QAST::WVal.new(:value(List)),
+                    QAST::SVal.new(:value('$!reified'))
+                  )
                 ),
-            );
-        if $!immutable {
-            $result.resultchild($result.elems - 2);
-        }
-        else {
-            $result.push: QAST::Var.new( :name('$/'), :scope('lexical') );
-        }
+                QAST::Var.new(:name($list-result), :scope<local>)
+              )
+            ),
+          )
+        );
+
+        $!immutable
+          ?? $result.resultchild($result.elems - 2)
+          !! $result.push: QAST::Var.new(:name('$/'), :scope<lexical>);
 
         $result
-    }
-
-    method visit-children(Code $visitor) {
-        self.IMPL-VISIT-ADVERBS($visitor);
-        $visitor($!pattern);
-        $visitor($!infix) if nqp::isconcrete($!infix);
-        $visitor($!replacement);
     }
 }
 

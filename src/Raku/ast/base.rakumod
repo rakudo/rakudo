@@ -19,9 +19,8 @@ class RakuAST::Node {
     # Recursively applies sinking up until a sink boundary.
     method apply-sink(Bool $is-sunk) {
         # If we are sunk and this is a sinkable node, apply that.
-        if $is-sunk && nqp::istype(self, RakuAST::Sinkable) {
-            self.mark-sunk();
-        }
+        self.mark-sunk
+          if $is-sunk && nqp::istype(self,RakuAST::Sinkable);
 
         # If this node knows how to propagate sinks itself, ask it to do so.
         if nqp::istype(self, RakuAST::SinkPropagator) {
@@ -30,7 +29,7 @@ class RakuAST::Node {
 
         # Otherwise, we assume it's a wanted child, and just walk its children,
         # unless it is a sink boundary.
-        elsif !nqp::istype(self, RakuAST::SinkBoundary) {
+        elsif nqp::not_i(nqp::istype(self,RakuAST::SinkBoundary)) {
             self.visit-children: -> $child {
                 $child.apply-sink(False);
             }
@@ -48,18 +47,20 @@ class RakuAST::Node {
     # Compiles a bind to this node, checking the source against the
     # target's bind constraint. The default performs no check, so a node
     # whose target carries a constraint must override this.
-    method IMPL-CHECKED-BIND-QAST(RakuAST::IMPL::QASTContext $context, Mu $source-qast) {
-        self.IMPL-BIND-QAST($context, $source-qast)
+    method IMPL-CHECKED-BIND-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast) {
+        self.IMPL-BIND-QAST($context, $qast)
     }
 
     # Builds the exception thrown when this cannot be bound to, but someone
     # tries to do so anyway.
     method build-bind-exception(RakuAST::Resolver $resolver) {
-        $resolver.build-exception: 'X::Bind'
+        $resolver.build-exception('X::Bind')
     }
 
     method set-origin(RakuAST::Origin $origin) {
-        nqp::bindattr(self, RakuAST::Node, '$!origin', $origin);
+        nqp::bindattr(self,RakuAST::Node,'$!origin',$origin);
     }
 
     # Attaches this node's file, line and source excerpt, at its locus or with
@@ -67,16 +68,21 @@ class RakuAST::Node {
     # without a sourced origin, or a type object, leaves the exception as is.
     method IMPL-LOCATE-EXCEPTION(Mu $exception, Bool :$at-start) {
         if nqp::isconcrete(self)
-          && nqp::isconcrete($!origin)
-          && nqp::isconcrete($!origin.source)
+          && nqp::isconcrete(my $origin := $!origin)
+          && nqp::isconcrete($origin.source)
           && nqp::can($exception, 'SET_FILE_LINE') {
-            my $source := $!origin.source;
-            my int $pos := $at-start ?? $!origin.from !! $!origin.locus;
+            my $source := $origin.source;
+            my int $pos := $at-start ?? $origin.from !! $origin.locus;
             my @location := $source.location-of-pos($pos);
-            $exception.SET_FILE_LINE(@location[2], @location[0]);
-            if nqp::can($exception, 'SET_PRE_POST') {
+
+            $exception.SET_FILE_LINE(
+              nqp::atpos(@location,2), nqp::atpos(@location,0)
+            );
+            if nqp::can($exception,'SET_PRE_POST') {
                 my @prepost := $source.prepost-of-pos($pos);
-                $exception.SET_PRE_POST(@prepost[0], @prepost[1]);
+                $exception.SET_PRE_POST(
+                  nqp::atpos(@prepost,0), nqp::atpos(@prepost,1)
+                );
             }
         }
         Nil
@@ -86,8 +92,9 @@ class RakuAST::Node {
     # such as from an EVAL, keeps it, as does a group of located errors.
     method IMPL-LOCATE-UNLOCATED-EXCEPTION(Mu $exception) {
         self.IMPL-LOCATE-EXCEPTION($exception)
-          unless nqp::can($exception, 'sorrows')
-          || nqp::can($exception, 'line') && nqp::isconcrete($exception.line);
+          unless nqp::can($exception,'sorrows')
+            || nqp::can($exception,'line')
+                 && nqp::isconcrete($exception.line);
         Nil
     }
 
@@ -104,140 +111,172 @@ class RakuAST::Node {
 
     # Find the narrowest key origin node for an original position
     method locate-node(int $pos, Int $to?, :$key) {
-        return Nil unless nqp::isconcrete($!origin)
-                            && $pos >= $!origin.from && $pos < $!origin.to
-                            && (!nqp::isconcrete($to) || $to <= $!origin.to);
+        if nqp::isconcrete(my $origin := $!origin)
+          && $pos >= $origin.from
+          && $pos < $origin.to
+          && (nqp::not_i(nqp::isconcrete($to)) || $to <= $origin.to) {
+            if $key {
+                nqp::die("Only a key node can search for key nodes")
+                  unless $origin.is-key;
 
-        if $key && !$!origin.is-key {
-            nqp::die("Only a key node can search for key nodes")
-        }
-        if $key {
-            my @nestings := $!origin.nestings;
-            for @nestings {
-                my $cand := $_.locate-node($pos, $to, :key);
-                return $cand if nqp::isconcrete($cand);
+                my @nestings := $origin.nestings;
+                for @nestings {
+                    my $cand := $_.locate-node($pos, $to, :key);
+                    return $cand if nqp::isconcrete($cand);
+                }
             }
+            else {
+                self.visit-children(-> $child {
+                    my $cand := $child.locate-node($pos, $to);
+                    return $cand if nqp::isconcrete($cand);
+                });
+            }
+
+            # If no nested key node gave a match then we are the one.
+            self
         }
+
+        # alas, nothing to look for
         else {
-            self.visit-children(-> $child {
-                my $cand := $child.locate-node($pos, $to);
-                return $cand if nqp::isconcrete($cand);
-            });
+            Nil
         }
-        # If no nested key node gave a match then we are the one.
-        self
     }
 
     # Bring the node up to parse time. Returns the node itself.
-    method to-parse-time(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self, RakuAST::ImplicitLookups) {
-            self.implicit-lookups-to-begin-time($resolver, $context);
-        }
-        if nqp::istype(self, RakuAST::ParseTime) {
-            self.ensure-parse-performed($resolver, $context);
-        }
+    method to-parse-time(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.implicit-lookups-to-begin-time($resolver, $context)
+          if nqp::istype(self,RakuAST::ImplicitLookups);
+
+        self.ensure-parse-performed($resolver, $context)
+          if nqp::istype(self,RakuAST::ParseTime);
+
         self
     }
 
     # Bring the node up to begin time. Returns the node itself.
-    method to-begin-time(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self, RakuAST::ImplicitLookups) {
-            self.implicit-lookups-to-begin-time($resolver, $context);
-        }
-        if nqp::istype(self, RakuAST::ParseTime) {
-            self.ensure-parse-performed($resolver, $context);
-        }
-        # Apply implicit block semantics.
-        if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider) {
-            self.apply-implicit-block-semantics(:$resolver, :$context);
-        }
-        if nqp::istype(self, RakuAST::BeginTime) {
-            self.ensure-begin-performed($resolver, $context);
-        }
+    method to-begin-time(
+              RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.implicit-lookups-to-begin-time($resolver, $context)
+          if nqp::istype(self,RakuAST::ImplicitLookups);
+
+        self.ensure-parse-performed($resolver, $context)
+          if nqp::istype(self, RakuAST::ParseTime);
+
+        self.apply-implicit-block-semantics(:$resolver, :$context)
+          if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider);
+
+        self.ensure-begin-performed($resolver, $context)
+          if nqp::istype(self, RakuAST::BeginTime);
+
         self
     }
 
-    # Drive parse-time and BEGIN-time actitivites on this node and its children. In the context of
-    # the compiler, this is done while parsing takes place. For a synthetic AST, however, it needs
-    # to be performed.
-    method IMPL-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        # Ensure implicit lookups are driven to their begin state ahead of the node's parse
-        # time (in that sense, they are a bit like implicit children of the node).
-        if nqp::istype(self, RakuAST::ImplicitLookups) {
-            self.implicit-lookups-to-begin-time($resolver, $context);
-        }
-        # Apply implicit block semantics.
-        if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider) {
-            self.apply-implicit-block-semantics(:$resolver, :$context);
-        }
+    # Drive parse-time and BEGIN-time actitivites on this node and its
+    # children. In the context of the compiler, this is done while parsing
+    # takes place. For a synthetic AST, however, it needs to be performed.
+    method IMPL-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # Ensure implicit lookups are driven to their begin state ahead
+        # of the node's parse time (in that sense, they are a bit like
+        # implicit children of the node).
+        self.implicit-lookups-to-begin-time($resolver, $context)
+          if nqp::istype(self, RakuAST::ImplicitLookups);
 
-        # Ensure parse time was performed already before visiting children, when it is a
-        # lexical scope that we are entering.
-        my int $is-scope := nqp::istype(self, RakuAST::LexicalScope);
-        my int $is-parse-time := nqp::istype(self, RakuAST::ParseTime);
+        # Apply implicit block semantics.
+        self.apply-implicit-block-semantics(:$resolver, :$context)
+          if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider);
+
+        # Ensure parse time was performed already before visiting children,
+        # when it is a lexical scope that we are entering.
+        my int $is-scope      := nqp::istype(self,RakuAST::LexicalScope);
+        my int $is-parse-time := nqp::istype(self,RakuAST::ParseTime);
         if $is-scope && $is-parse-time {
             self.ensure-parse-performed($resolver, $context);
             $is-parse-time := 0;
         }
 
         # Visit children.
-        my int $is-package := nqp::istype(self, RakuAST::Package);
-        $resolver.push-scope(self) if $is-scope;
+        my int $is-package := nqp::istype(self,RakuAST::Package);
+        $resolver.push-scope(self)   if $is-scope;
         $resolver.push-package(self) if $is-package;
         $is-scope
-          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child { $child.IMPL-BEGIN($resolver, $context) })
-          !! self.visit-children(-> $child { $child.IMPL-BEGIN($resolver, $context) });
-        $resolver.pop-scope() if $is-scope;
-        $resolver.pop-package() if $is-package;
+          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child {
+                 $child.IMPL-BEGIN($resolver, $context)
+             })
+          !! self.visit-children(-> $child {
+                 $child.IMPL-BEGIN($resolver, $context)
+             });
+        $resolver.pop-scope   if $is-scope;
+        $resolver.pop-package if $is-package;
 
         # Perform parse time and BEGIN time as needed.
-        my int $is-begin-time := nqp::istype(self, RakuAST::BeginTime);
-        if $is-parse-time {
-            self.ensure-parse-performed($resolver, $context);
-        }
-        if $is-begin-time {
-            self.ensure-begin-performed($resolver, $context);
-        }
+        self.ensure-parse-performed($resolver, $context)
+          if $is-parse-time;
+
+        self.ensure-begin-performed($resolver, $context)
+          if nqp::istype(self,RakuAST::BeginTime);
 
         Nil
     }
 
-    # Drive CHECK-time activities on this node and its children. Assumes that BEGIN time and
-    # parse time has already completely happened.
-    method IMPL-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self, RakuAST::SinkBoundary) && !self.sink-calculated {
-            self.calculate-sink();
-        }
+    # Drive CHECK-time activities on this node and its children. Assumes
+    # that BEGIN time and parse time has already completely happened.
+    method IMPL-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.calculate-sink
+          if nqp::istype(self,RakuAST::SinkBoundary)
+          && nqp::not_i(self.sink-calculated);
 
         # Visit children and do their CHECK time.
-        my int $is-scope := nqp::istype(self, RakuAST::LexicalScope);
+        my int $is-scope   := nqp::istype(self, RakuAST::LexicalScope);
         my int $is-package := nqp::istype(self, RakuAST::Package);
-        $resolver.push-scope(self) if $is-scope;
+        $resolver.push-scope(self)   if $is-scope;
         $resolver.push-package(self) if $is-package;
         $is-scope
-          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child { $child.IMPL-CHECK($resolver, $context) })
-          !! self.visit-children(-> $child { $child.IMPL-CHECK($resolver, $context) });
-        $resolver.pop-scope() if $is-scope;
-        $resolver.pop-package() if $is-package;
+          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child {
+                 $child.IMPL-CHECK($resolver, $context)
+             })
+          !! self.visit-children(-> $child {
+                 $child.IMPL-CHECK($resolver, $context)
+             });
+        $resolver.pop-scope   if $is-scope;
+        $resolver.pop-package if $is-package;
 
-        if nqp::istype(self, RakuAST::CheckTime) {
+        if nqp::istype(self,RakuAST::CheckTime) {
             self.PERFORM-CHECK($resolver, $context);
+
             if self.has-check-time-problems {
-                if $resolver.find-scope-property(-> $scope { $scope.fatal }) {
-                    self.promote-worries-to-sorries;
-                }
-                my $worries := $resolver.find-scope-property(-> $scope { $scope.tell-worries });
-                if nqp::isconcrete($worries) && !$worries {
-                    self.clear-worries;
-                }
-                $resolver.add-node-with-check-time-problems(self) if self.has-check-time-problems;
+                self.promote-worries-to-sorries
+                  if $resolver.find-scope-property(-> $scope {
+                         $scope.fatal
+                     });
+
+                my $worries := $resolver.find-scope-property(-> $scope {
+                                   $scope.tell-worries
+                               });
+
+                self.clear-worries
+                  if nqp::isconcrete($worries) && !$worries;
+
+                $resolver.add-node-with-check-time-problems(self)
+                  if self.has-check-time-problems;  # may have changed
             }
         }
         # A name a heredoc body may not use is reported as such instead.
-        if nqp::istype(self, RakuAST::Lookup) && !self.is-resolved
-          && !self.IMPL-HEREDOC-REPORT($resolver) && self.needs-resolution {
-            $resolver.add-node-unresolved-after-check-time(self);
-        }
+        $resolver.add-node-unresolved-after-check-time(self)
+          if nqp::istype(self,RakuAST::Lookup)
+          && !self.is-resolved
+          && !self.IMPL-HEREDOC-REPORT($resolver)
+          && self.needs-resolution;
 
         self.IMPL-SETTLE-ARGUMENT-PASSING($resolver);
 
@@ -248,20 +287,24 @@ class RakuAST::Node {
     # They answer to the tree as parsed, not to any rewrite, so the check
     # walk settles them and the optimize walk settles them again.
     method IMPL-SETTLE-ARGUMENT-PASSING(RakuAST::Resolver $resolver) {
-        my int $infix := nqp::istype(self, RakuAST::ApplyInfix);
-        if $infix {
+        my int $is-infix := nqp::istype(self,RakuAST::ApplyInfix);
+
+        if $is-infix {
             self.IMPL-WITHDRAW-NEGATE-NOT(self);
             self.IMPL-WITHDRAW-LONE-LINK(self);
             self.IMPL-POISON-NATIVE-INDEX-BIND(self);
         }
+
         self.IMPL-WITHDRAW-IDENTITY-MARKS(self)
-            if self.IMPL-IN-SOFT-SCOPE($resolver);
+          if self.IMPL-IN-SOFT-SCOPE($resolver);
+
         self.IMPL-MARK-VALUE-ARGS($resolver, self)
-            if $infix
-            || nqp::istype(self, RakuAST::ApplyPrefix)
-            || nqp::istype(self, RakuAST::ApplyPostfix)
-            || nqp::istype(self, RakuAST::Call::Name);
-        if $infix {
+          if $is-infix
+          || nqp::istype(self,RakuAST::ApplyPrefix)
+          || nqp::istype(self,RakuAST::ApplyPostfix)
+          || nqp::istype(self,RakuAST::Call::Name);
+
+        if $is-infix {
             self.IMPL-MARK-CHAIN-LINKS($resolver, self);
             self.IMPL-MARK-NEGATE-NOT($resolver, self);
         }
@@ -269,9 +312,9 @@ class RakuAST::Node {
     }
 
     method IMPL-CALCULATE-SINK() {
-        if nqp::istype(self, RakuAST::SinkBoundary) && !self.sink-calculated {
-            self.calculate-sink();
-        }
+        self.calculate-sink
+          if nqp::istype(self,RakuAST::SinkBoundary)
+          && nqp::not_i(self.sink-calculated);
 
         self.visit-children(-> $child { $child.IMPL-CALCULATE-SINK() });
 
@@ -326,6 +369,7 @@ class RakuAST::Node {
             nqp::push(@children,$child)
               if nqp::istype($child,RakuAST::IMPL::Optimizable);
         });
+
         for @children -> $child {
             my $result := self.IMPL-OPTIMIZE-EXPRESSION($resolver, $child);
             self.IMPL-REPLACE-CHILD($child, $result)
@@ -348,32 +392,39 @@ class RakuAST::Node {
     # A rewrite takes the thunks over, unless its value can stand in for them
     # and they can give way to it. The original stays when the rewrite cannot
     # take them, or when a thunk is already compiled around the original.
-    method IMPL-REPLACE-THUNKED(RakuAST::Resolver $resolver, Mu $expr, Mu $result) {
-        return $result
-          unless nqp::istype($expr, RakuAST::Expression) && $expr.outer-most-thunk;
-        # A where keeps its thunk, which the declarations it constrains hold on to.
-        return $expr if $expr.IMPL-WHERE-THUNK;
-        return $expr if $expr.IMPL-THUNK-COMPILED;
-        return $result
-          if $expr.IMPL-THUNKS-GIVE-WAY-TO-VALUE
-          && self.IMPL-VALUE-STANDS-FOR-THUNK($resolver, $result);
-        return $expr
-          unless nqp::istype($result, RakuAST::Expression) && !$result.outer-most-thunk;
-        $result.IMPL-TAKE-THUNKS($expr);
-        $result
+    method IMPL-REPLACE-THUNKED(
+      RakuAST::Resolver $resolver,
+                     Mu $expr,
+                     Mu $result
+    ) {
+        !(nqp::istype($expr,RakuAST::Expression) && $expr.outer-most-thunk)
+          ?? $result
+          # A where keeps its thunk, which declarations it constrains hold to
+          !! $expr.IMPL-WHERE-THUNK || $expr.IMPL-THUNK-COMPILED
+            ?? $expr
+            !! $expr.IMPL-THUNKS-GIVE-WAY-TO-VALUE
+                 && self.IMPL-VALUE-STANDS-FOR-THUNK($resolver, $result)
+              ?? $result
+              !! nqp::not_i(nqp::istype($result,RakuAST::Expression))
+                   || $result.outer-most-thunk
+                ?? $expr
+                !! $result.IMPL-TAKE-THUNKS($expr)
     }
 
     # Whether a node's compile time value can stand in for a thunk whose user
     # takes a value in its place. Code in the node needs the thunk as its outer,
     # a user calls a Callable value, and xx flattens a Slip only from a thunk.
     method IMPL-VALUE-STANDS-FOR-THUNK(RakuAST::Resolver $resolver, Mu $node) {
-        my $value := self.IMPL-LITERAL-VALUE($node);
-        return 0 if nqp::isnull($value);
-        for <Callable Slip> {
-            my $type := self.IMPL-SETTING-TYPE($resolver, $_);
-            return 0 if nqp::isnull($type) || nqp::istype($value, $type);
+        if nqp::isnull(my $value := self.IMPL-LITERAL-VALUE($node)) {
+            0
         }
-        1
+        else {
+            for <Callable Slip> {
+                my $type := self.IMPL-SETTING-TYPE($resolver, $_);
+                return 0 if nqp::isnull($type) || nqp::istype($value,$type);
+            }
+            1
+        }
     }
 
     # A type of the setting, which a lexical of the same name does not

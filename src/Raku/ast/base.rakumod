@@ -439,23 +439,29 @@ class RakuAST::Node {
     # would.
     method IMPL-STATE-WITHIN() {
         my @decls;
-        my $collect := -> $node {
+        my sub collect($node) {
             nqp::push(@decls, $node)
-              if nqp::istype($node, RakuAST::VarDeclaration::Anonymous) && $node.scope eq 'state';
-            if nqp::istype($node, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
+              if nqp::istype($node,RakuAST::VarDeclaration::Anonymous)
+              && $node.scope eq 'state';
+
+            if nqp::istype($node,RakuAST::ImplicitDeclarations) {
+                for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations) {
                     nqp::push(@decls, $_)
-                      if nqp::istype($_, RakuAST::VarDeclaration::Implicit::State)
+                      if nqp::istype(
+                           $_,RakuAST::VarDeclaration::Implicit::State
+                         )
                       && $_.is-simple-lexical-declaration;
                 }
             }
-        };
-        $collect(self);
+        }
+
+        collect(self);
         my @todo := [self];
         while @todo {
             @todo.shift.visit-children: -> $node {
-                $collect($node);
-                @todo.push($node) unless nqp::istype($node, RakuAST::LexicalScope);
+                collect($node);
+                @todo.push($node)
+                  unless nqp::istype($node,RakuAST::LexicalScope);
             }
         }
         @decls
@@ -474,9 +480,7 @@ class RakuAST::Node {
         # The scan introspects every node class the walk meets, so a surprise
         # from an unusual meta-object must not break compilation. Skipping the
         # replacement only costs the rewrite.
-        CATCH {
-            return Nil;
-        }
+        CATCH { return Nil }
         for self.IMPL-UNWRAP-LIST(self.HOW.mro(self)) -> $class {
             for self.IMPL-UNWRAP-LIST($class.HOW.attributes($class, :local)) -> $attr {
                 next if nqp::objprimspec($attr.type);
@@ -501,44 +505,56 @@ class RakuAST::Node {
 
     method IMPL-QAST-NESTED-BLOCK-DECLS(RakuAST::IMPL::QASTContext $context) {
         my $stmts := QAST::Stmts.new;
-        # A scope declares the code it binds the lexical of or fires, wherever
-        # that code sits below it.
-        if nqp::istype(self, RakuAST::LexicalScope) {
+
+        # A scope declares the code it binds the lexical of or fires,
+        # wherever that code sits below it.
+        if nqp::istype(self,RakuAST::LexicalScope) {
             for self.IMPL-OWNED-CODE -> $code {
                 $stmts.push($code.IMPL-QAST-DECL-CODE($context));
             }
         }
+
         # The type of a variable's `of` trait is also its type, so a package
         # there is reached twice.
         my %packages-seen;
+
         # The nodes a regex thunk evaluates in a frame of its own.
         my %in-regex-frame;
         my @code-todo := [self];
         while @code-todo {
             my $visit := @code-todo.shift;
-            my int $visit-in-regex := nqp::existskey(%in-regex-frame, nqp::objectid($visit));
-            $visit.visit-children: -> $node {
+            my int $visit-in-regex :=
+              nqp::existskey(%in-regex-frame,nqp::objectid($visit));
+
+            $visit.visit-children(-> $node {
                 my int $owned := self.IMPL-OWNED-BY-SCOPE($node);
                 my int $in-regex := $visit-in-regex
-                  || nqp::istype($visit, RakuAST::RegexThunk) && nqp::istype($node, RakuAST::Regex);
-                if nqp::istype($node, RakuAST::Code) {
-                    if nqp::istype($visit, RakuAST::IMPL::ImmediateBlockUser) &&
-                            $visit.IMPL-IMMEDIATELY-USES($node) {
+                  || nqp::istype($visit,RakuAST::RegexThunk)
+                       && nqp::istype($node,RakuAST::Regex);
+
+                if nqp::istype($node,RakuAST::Code) {
+                    if nqp::istype($visit,RakuAST::IMPL::ImmediateBlockUser)
+                      && $visit.IMPL-IMMEDIATELY-USES($node) {
+                        # immediate user, no action
                     }
-                    elsif nqp::istype($node, RakuAST::Block) && $node.IMPL-FLATTEN-APPROVED {
+                    elsif nqp::istype($node,RakuAST::Block)
+                      && $node.IMPL-FLATTEN-APPROVED {
                         # A flattened loop body's statements are emitted
                         # inline by its loop; a block declaration for it
                         # would re-emit them referencing locals of the
                         # frame it flattened into.
                     }
-                    elsif nqp::istype($node, RakuAST::RegexThunk) && $node.IMPL-DECLS-PLACED-INLINE {
+                    elsif nqp::istype($node,RakuAST::RegexThunk)
+                      && $node.IMPL-DECLS-PLACED-INLINE {
                         # Its declaration already lives in the containing
                         # regex's own block.
                     }
                     elsif $owned {
-                        # The scope that binds its lexical or fires it declares it.
+                        # The scope that binds its lexical or fires
+                        # it declares it.
                     }
-                    elsif nqp::istype($node, RakuAST::Expression) && $node.IMPL-CODE-DECLARED-BY-THUNK {
+                    elsif nqp::istype($node,RakuAST::Expression)
+                      && $node.IMPL-CODE-DECLARED-BY-THUNK {
                         # The thunk that evaluates it declares it.
                     }
                     else {
@@ -546,35 +562,45 @@ class RakuAST::Node {
                         $stmts.push($code);
                     }
                 }
-                elsif nqp::istype($node, RakuAST::FakeSignature) && !$node.outer-most-thunk {
-                    # A signature literal binds under the code of its block, which a
-                    # thunked literal leaves to its thunk to declare.
+                elsif nqp::istype($node,RakuAST::FakeSignature)
+                  && !$node.outer-most-thunk {
+                    # A signature literal binds under the code of its block,
+                    # which a thunked literal leaves to its thunk to declare.
                     $stmts.push($node.block.IMPL-QAST-DECL-CODE($context));
                 }
-                if nqp::istype($node, RakuAST::Expression) {
-                    $node.IMPL-QAST-ADD-THUNK-DECL-CODE($context, $stmts);
-                }
 
-                if nqp::istype($node, RakuAST::LexicalScope) {
+                $node.IMPL-QAST-ADD-THUNK-DECL-CODE($context, $stmts)
+                  if nqp::istype($node,RakuAST::Expression);
+
+                if nqp::istype($node,RakuAST::LexicalScope) {
                     # A code object declares the blocks among its children,
                     # its traits' too. The block evaluating a package declares
                     # its body, unless a thunk or a regex evaluates the package.
-                    if nqp::istype($node, RakuAST::Package) && !$node.outer-most-thunk
-                      && !$in-regex && !%packages-seen{nqp::objectid($node)}++ {
-                        $stmts.push($node.IMPL-QAST-DECLS-WHERE-EVALUATED($context));
+                    if nqp::istype($node,RakuAST::Package)
+                      && !$node.outer-most-thunk
+                      && !$in-regex
+                      && nqp::not_i(
+                           nqp::existskey(%packages-seen,nqp::objectid($node))
+                         ) {
+                        nqp::bindkey(%packages-seen,nqp::objectid($node),1);  
+                        $stmts.push(
+                          $node.IMPL-QAST-DECLS-WHERE-EVALUATED($context)
+                        );
                     }
                 }
                 elsif $owned {
                     # It declares what it holds when its scope declares it.
                 }
-                elsif nqp::istype($node, RakuAST::MayCreateBlock) && $node.creates-block {
+                elsif nqp::istype($node,RakuAST::MayCreateBlock)
+                  && $node.creates-block {
                     # A thunk or statement prefix declares the code in it.
                 }
                 else {
                     @code-todo.push($node);
-                    %in-regex-frame{nqp::objectid($node)} := 1 if $in-regex;
+                    nqp::bindkey(%in-regex-frame,nqp::objectid($node),1)
+                      if $in-regex;
                 }
-            }
+            });
         }
         $stmts
     }
@@ -582,14 +608,17 @@ class RakuAST::Node {
     # Whether a scope around the node declares it, as for a routine whose
     # lexical it binds, a phaser it fires and the block of a will trait.
     method IMPL-OWNED-BY-SCOPE(Mu $node) {
-        nqp::istype($node, RakuAST::Code) && $node.IMPL-DECLARED-BY-ITS-SCOPE ?? 1 !! 0
+        nqp::istype($node, RakuAST::Code)
+          && $node.IMPL-DECLARED-BY-ITS-SCOPE
     }
 
     # The code node to declare for code a scope declares, which for a phaser
     # with a block is that block.
     method IMPL-OWNED-CARRIER(Mu $node) {
-        nqp::istype($node, RakuAST::StatementPrefix) && nqp::istype($node.blorst, RakuAST::Block)
-          ?? $node.blorst !! $node
+        nqp::istype($node,RakuAST::StatementPrefix)
+          && nqp::istype($node.blorst,RakuAST::Block)
+          ?? $node.blorst
+          !! $node
     }
 
     # The code in the node that a scope around it declares, which a compilation

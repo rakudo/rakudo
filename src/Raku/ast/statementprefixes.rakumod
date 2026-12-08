@@ -150,8 +150,8 @@ role RakuAST::StatementPrefix::Thunky
     # A phaser that the block around it fires belongs to that block, which
     # declares it.
     method IMPL-DECLARED-BY-ITS-SCOPE() {
-        nqp::istype(self, RakuAST::StatementPrefix::Phaser::Block)
-          || nqp::istype(self, RakuAST::StatementPrefix::Phaser::Enter) ?? True !! False
+        nqp::istype(self,RakuAST::StatementPrefix::Phaser::Block)
+          || nqp::istype(self,RakuAST::StatementPrefix::Phaser::Enter)
     }
 
     # A compilation of the prefix on its own declares the code and the state in

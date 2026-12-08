@@ -7156,47 +7156,48 @@ class RakuAST::BlockThunk
 
     method new(RakuAST::Expression :$expression) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::BlockThunk, '$!expression', $expression) if $expression;
+        nqp::bindattr($obj,RakuAST::BlockThunk,'$!expression',$expression)
+          if $expression;
         $obj
     }
 
-    method thunk-kind() {
-        'Block thunk'
-    }
+    method thunk-kind() { 'Block thunk' }
 
-    method thunk-details() {
-        ''
-    }
+    method thunk-details() { '' }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
         [
-            RakuAST::VarDeclaration::Implicit::BlockTopic.new:
-                parameter => self.signature ?? False !! True
-        ];
+            RakuAST::VarDeclaration::Implicit::BlockTopic.new(
+              :parameter(self.signature ?? False !! True)
+            )
+        ]
     }
 
-    method IMPL-THUNK-OBJECT-TYPE() {
-        Block
-    }
+    method IMPL-THUNK-OBJECT-TYPE() { Block }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
         # Form the block itself and link it with the meta-object.
-        self.IMPL-QAST-BLOCK($context, :blocktype('declaration_static'), :expression($!expression));
+        self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>,
+          :expression($!expression)
+        )
     }
 
     method IMPL-EXPRESSION() { $!expression }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $code := nqp::create(self.IMPL-THUNK-OBJECT-TYPE);
+
         my $param := nqp::create(Parameter);
-        nqp::bindattr_s($param, Parameter, '$!variable_name', '$_');
-        nqp::bindattr_i($param, Parameter, '$!flags', 1024 + 2048 + 16384); # Raw, optional + default from outer
+        nqp::bindattr_s($param,Parameter,'$!variable_name','$_');
+        # Raw, optional + default from outer
+        nqp::bindattr_i($param,Parameter,'$!flags',1024 + 2048 + 16384);
+
         my $sig := nqp::create(Signature);
-        nqp::bindattr($sig, Signature, '@!params', [$param]);
-        nqp::bindattr_i($sig, Signature, '$!arity', 0);
-        nqp::bindattr($sig, Signature, '$!count', nqp::box_i(1, Int));
-        nqp::bindattr($code, Code, '$!signature', $sig);
-        nqp::bindattr($sig, Signature, '$!code', $code);
+        nqp::bindattr($code,Code,'$!signature',$sig);
+        nqp::bindattr($sig,Signature,'@!params',[$param]);
+        nqp::bindattr($sig,Signature,'$!count',nqp::box_i(1,Int));
+        nqp::bindattr($sig,Signature,'$!code',$code);
+
         self.IMPL-THUNK-META-OBJECT-PRODUCED($code);
         $code
     }
@@ -7207,19 +7208,23 @@ class RakuAST::BlockThunk
 class RakuAST::WhereThunk
   is RakuAST::BlockThunk
 {
-    method thunk-kind() {
-        'Where thunk'
-    }
+    method thunk-kind() { 'Where thunk' }
 
     method IMPL-REBUILD-ELIGIBLE() { 1 }
 
     # Its stub compiles it around the expression it has had from the start, so
     # nothing forms it before a use at BEGIN time, when the expression is whole.
-    method IMPL-QAST-BLOCK-AHEAD-OF-UNIT(RakuAST::Resolver $resolver,
-            RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
-        nqp::findmethod(RakuAST::BlockThunk, 'IMPL-QAST-BLOCK-AHEAD-OF-UNIT')(self,
-          $resolver, $context, :$blocktype, :expression($expression // self.IMPL-EXPRESSION))
+    method IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
+        nqp::findmethod(
+          RakuAST::BlockThunk,'IMPL-QAST-BLOCK-AHEAD-OF-UNIT'
+        )(self, $resolver, $context,
+            :$blocktype, :expression($expression // self.IMPL-EXPRESSION)
+         )
     }
 
     # The constraint is the closure itself, not a value to call it for.
@@ -7227,10 +7232,16 @@ class RakuAST::WhereThunk
         self.IMPL-CLOSURE-QAST($context)
     }
 
-    method IMPL-THUNK-TWEAK-EXPRESSION(RakuAST::IMPL::QASTContext $context, Mu $qast) {
+    method IMPL-THUNK-TWEAK-EXPRESSION(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
         QAST::Op.new(:op<callmethod>, :name<Bool>,
-          QAST::Op.new(:op<callmethod>, :name<ACCEPTS>, $qast,
-            QAST::Var.new(:name<$_>, :scope<lexical>)))
+          QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+            $qast,
+            QAST::Var.new(:name<$_>, :scope<lexical>)
+          )
+        )
     }
 }
 

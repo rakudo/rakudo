@@ -6763,7 +6763,7 @@ class RakuAST::Substitution
           $regex-closure
         );
 
-        my $match-lookup := $slash.IMPL-TO-QAST($context);
+        my $match-lookup  := $slash.IMPL-TO-QAST($context);
         my int $samespace := $!samespace;
         my int $sigspace  := $samespace;
         my int $samecase;
@@ -6932,15 +6932,22 @@ class RakuAST::Transliteration
   does RakuAST::ImplicitLookups
   does RakuAST::BeginTime
 {
-    has Bool $.destructive;
+    has Bool                $.destructive;
     has RakuAST::Expression $.left;
     has RakuAST::Expression $.right;
 
-    method new(Bool :$destructive!, RakuAST::Expression :$left!, RakuAST::Expression :$right!, List :$adverbs) {
+    method new(
+                     Bool :$destructive!,
+      RakuAST::Expression :$left!,
+      RakuAST::Expression :$right!,
+                     List :$adverbs
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Transliteration, '$!destructive', $destructive ?? True !! False);
-        nqp::bindattr($obj, RakuAST::Transliteration, '$!left', $left);
-        nqp::bindattr($obj, RakuAST::Transliteration, '$!right', $right);
+        nqp::bindattr($obj,RakuAST::Transliteration,'$!destructive',
+          $destructive ?? True !! False
+        );
+        nqp::bindattr($obj,RakuAST::Transliteration,'$!left',$left);
+        nqp::bindattr($obj,RakuAST::Transliteration,'$!right',$right);
         $obj.replace-adverbs($adverbs // List);
         $obj
     }
@@ -6953,59 +6960,77 @@ class RakuAST::Transliteration
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $Pair := self.get-implicit-lookups[0].resolution.compile-time-value;
-        my $trans := QAST::Op.new:
-            QAST::Var.new(:name<$_>, :scope<lexical>),
-            :op<callmethod>, :name<trans>,
-                QAST::Op.new:
-                    :op<callmethod>, :name<new>, :returns($Pair),
-                    QAST::WVal.new( :value($Pair) ),
-                    $!left.IMPL-TO-QAST($context),  # key
-                    $!right.IMPL-TO-QAST($context); # value
+        my $Pair := nqp::atpos(
+          self.get-implicit-lookups,0
+        ).resolution.compile-time-value;
+
+        my $trans := QAST::Op.new(:op<callmethod>, :name<trans>,
+          QAST::Var.new(:name<$_>, :scope<lexical>),
+          QAST::Op.new(:op<callmethod>, :name<new>,
+            QAST::WVal.new(:value($Pair)),
+            $!left.IMPL-TO-QAST($context),  # key
+            $!right.IMPL-TO-QAST($context), # value
+            :returns($Pair)
+          )
+        );
+
         for self.IMPL-UNWRAP-LIST(self.adverbs) {
             my $arg := $_.value.IMPL-TO-QAST($context);
             $arg.named($_.key);
             $trans.push($arg);
         }
+
         if $!destructive {
-            my $StrDistance := self.get-implicit-lookups[1].resolution.compile-time-value;
-            my $original := QAST::Node.unique: 'original_value_to_trans';
+            my $StrDistance := nqp::atpos(
+              self.get-implicit-lookups,1
+            ).resolution.compile-time-value;
+            my str $name := QAST::Node.unique('original_value_to_trans');
 
             QAST::Stmt.new(
-                QAST::Op.new( # save original $_ into our temp var
-                    QAST::Var.new(:name($original), :scope<lexical>, :decl<var>),
-                    :op<bind>, QAST::Op.new: :op<decont>,
-                    QAST::Var.new(:name<$_>, :scope<lexical>)
-                ),
-                QAST::Op.new( # call .trans() and assign result to $_
-                    QAST::Var.new(:name<$_>, :scope<lexical>),
-                    :op<call>, :name('&infix:<=>'),
-                    $trans,
-                ),
-                QAST::Op.new: # our return value: the StrDistance object
-                    :returns($StrDistance),
-                    QAST::Var.new(
-                      :name<StrDistance>, :scope<lexical> ),
-                    :op<callmethod>, :name<new>,
-                        QAST::Var.new(
-                          :named<before>, :name($original), :scope<lexical>),
-                        QAST::Var.new:
-                          :named<after>,  :name<$_>, :scope<lexical>).annotate_self('regex_match_code', 1)
+              # save original $_ into our temp var
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<lexical>, :decl<var>),
+                QAST::Op.new(:op<decont>,
+                  QAST::Var.new(:name<$_>, :scope<lexical>)
+                )
+              ),
+              # call .trans() and assign result to $_
+              QAST::Op.new(:op<p6store>,
+                QAST::Var.new(:name<$_>, :scope<lexical>),
+                $trans
+              ),
+              # our return value: the StrDistance object
+              QAST::Op.new(:op<callmethod>, :name<new>,
+                QAST::Var.new(:name<StrDistance>, :scope<lexical>),
+                QAST::Var.new(:$name, :scope<lexical>, :named<before>),
+                QAST::Var.new(
+                  :name<$_>, :scope<lexical>, :named<after>
+                ).annotate_self('regex_match_code', 1),
+                :returns($StrDistance)
+              ),
+            )
         }
         else {
             $trans
         }
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # A tr/// assigns its result to $_, while a TR/// only gives back a
         # changed copy, so only a sunk TR/// is useless.
-        self.add-sunk-worry($resolver, self.origin ?? self.origin.Str !! self.DEPARSE)
-            if self.sunk && !$!destructive;
+        self.add-sunk-worry(
+          $resolver, self.origin ?? self.origin.Str !! self.DEPARSE
+        ) if self.sunk && !$!destructive;
     }
 }
 

@@ -336,7 +336,7 @@ role RakuAST::Code
         (my $compiling := nqp::getlexdyn('%*COMPILING'))
           && nqp::ishash(my $options := nqp::atkey($compiling,'%?OPTIONS'))
           && (my $optimize := nqp::atkey($options,'optimize'))
-          ?? nqp::not_i($optimize eq 'off' && $optimize eq '0')
+          ?? nqp::not_i($optimize eq 'off' || $optimize eq '0')
           !! 1
     }
 

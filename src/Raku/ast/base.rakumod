@@ -2157,7 +2157,7 @@ class RakuAST::Node {
             }
         }
         elsif nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
-            my int $n := nqp::elems($node.list);
+            my int $n := $node.elems;
             if $n {
                 my $rc := $node.resultchild;
                 my int $idx := nqp::defined($rc) ?? $rc !! $n - 1;
@@ -2370,7 +2370,7 @@ class RakuAST::Node {
         my $qast := self.IMPL-TO-QAST($context);
         self.IMPL-PRIMSPEC
           && nqp::istype($qast, QAST::Want)
-          && nqp::elems($qast.list) >= 3
+          && $qast.elems >= 3
             ?? $qast.list[2]
             !! $qast
     }
@@ -3073,7 +3073,7 @@ class RakuAST::Node {
             && ($junction-qast.op eq 'call' || $junction-qast.op eq 'callstatic')
             && ($junction-qast.name eq '&infix:<|>' || $junction-qast.name eq '&infix:<&>') {
             $conjunctive := $junction-qast.name eq '&infix:<&>';
-            my int $n := nqp::elems($junction-qast.list);
+            my int $n := $junction-qast.elems;
             return nqp::null() if $n < 2;
             my int $i := -1;
             while ++$i < $n {

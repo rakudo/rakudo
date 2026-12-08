@@ -7042,27 +7042,33 @@ class RakuAST::SubstitutionReplacementThunk
 
     method new(RakuAST::Infixish :$infix) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::SubstitutionReplacementThunk, '$!infix', $infix);
+        nqp::bindattr($obj,RakuAST::SubstitutionReplacementThunk,'$!infix',
+          $infix
+        );
         $obj
-    }
-
-    method IMPL-THUNK-TWEAK-EXPRESSION(RakuAST::IMPL::QASTContext $context, Mu $qast) {
-        # We only need to really do the assignment if it's not a plain `=`;
-        # if it's just that, we can avoid that work.
-        if $!infix && !(nqp::istype($!infix, RakuAST::Infix) && $!infix.operator eq '=') {
-            my $temp-var := QAST::Op.new:
-                :op('p6assign'),
-                QAST::Op.new( :op('p6scalarfromdesc'), QAST::Op.new( :op('null') ) ),
-                QAST::Var.new( :name('$/'), :scope('lexical') );
-            $!infix.IMPL-INFIX-QAST($context, $temp-var, $qast)
-        }
-        else {
-            $qast
-        }
     }
 
     method visit-children(Code $visitor) {
         $visitor($!infix) if nqp::isconcrete($!infix);
+    }
+
+    method IMPL-THUNK-TWEAK-EXPRESSION(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        # We only need to really do the assignment if it's not a plain `=`;
+        # if it's just that, we can avoid that work.
+        (my $infix := $!infix)
+          && !(nqp::istype($infix,RakuAST::Infix) && $infix.operator eq '=')
+          ?? $infix.IMPL-INFIX-QAST(
+               $context,
+               QAST::Op.new(:op<p6assign>,
+                 QAST::Op.new(:op<p6scalarfromdesc>, QAST::Op.new(:op<null>)),
+                 QAST::Var.new(:name('$/'), :scope<lexical>)
+               ),
+               $qast
+             )
+          !! $qast
     }
 }
 
@@ -7071,35 +7077,34 @@ class RakuAST::PrimeThunk
   is RakuAST::ExpressionThunk
   does RakuAST::ImplicitLookups
 {
-    has Mu $!parameters;
+    has Mu  $!parameters;
     has Str $!original-expression;
 
     method new(Str $original-expression, @args) {
         my $obj := nqp::create(self);
-        my @params := [];
-        nqp::bindattr($obj, RakuAST::PrimeThunk, '$!parameters', @params);
+        my @params;
+        nqp::bindattr($obj,RakuAST::PrimeThunk,'$!parameters',@params);
+
         for @args {
-            # $name will usually be undefined, but sometimes we re-use references to existing * targets
+            # $name will usually be undefined, but sometimes we re-use
+            # references to existing * targets
             my $target := RakuAST::ParameterTarget::Whatever.new($_.name);
             $_.set-resolution($target);
-            my $param := RakuAST::Parameter.new(
-                target => $target
-            );
-            nqp::push(@params, $param);
+            nqp::push(@params,RakuAST::Parameter.new(:$target));
         }
-        nqp::bindattr($obj, RakuAST::PrimeThunk, '$!original-expression', nqp::hllizefor($original-expression, 'Raku'));
+        nqp::bindattr($obj,RakuAST::PrimeThunk,'$!original-expression',
+          nqp::hllizefor($original-expression,'Raku')
+        );
         $obj
     }
 
-    method thunk-kind() {
-        'WhateverCode'
-    }
-
-    method IMPL-REBUILD-ELIGIBLE() { 1 }
+    method thunk-kind() { 'WhateverCode' }
 
     method thunk-details() {
         '⋐' ~ nqp::x('🔆', self.IMPL-NUM-PARAMS)  ~ '⋑'
     }
+
+    method IMPL-REBUILD-ELIGIBLE() { 1 }
 
     method IMPL-THUNK-OBJECT-TYPE() {
         self.get-implicit-lookups[0].compile-time-value
@@ -7109,13 +7114,9 @@ class RakuAST::PrimeThunk
         [ RakuAST::Type::Setting.from-identifier('WhateverCode') ]
     }
 
-    method IMPL-NUM-PARAMS() {
-        nqp::elems($!parameters)
-    }
+    method IMPL-NUM-PARAMS() { nqp::elems($!parameters) }
 
-    method IMPL-PARAMETERS() {
-        $!parameters
-    }
+    method IMPL-PARAMETERS() { $!parameters }
 
     method IMPL-THUNK-SIGNATURE() {
         RakuAST::Signature.new(parameters => self.IMPL-WRAP-LIST($!parameters))
@@ -7128,7 +7129,12 @@ class RakuAST::PrimeThunk
     }
 
     method IMPL-THUNK-META-OBJECT-PRODUCED(Mu $code) {
-        nqp::bindattr($code, self.get-implicit-lookups[0].compile-time-value, '$!original-expression', $!original-expression)
+        nqp::bindattr(
+          $code,
+          nqp::atpos(self.get-implicit-lookups,0).compile-time-value,
+          '$!original-expression',
+          $!original-expression
+        )
     }
 }
 

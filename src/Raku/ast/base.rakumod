@@ -1668,7 +1668,7 @@ class RakuAST::Node {
             && !nqp::isconcrete($decl.shape)
             && !nqp::isconcrete($decl.where)
             && !nqp::istype($decl.initializer, RakuAST::Initializer::Bind)
-            && nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)) == 0;
+            && nqp::not_i($decl.num-traits);
         my int $spec := nqp::objprimspec($decl.IMPL-OF-TYPE);
         return 0 unless $spec == 1 || $spec == 2 || $spec == 3;
         my $statements := $postfix.index.code-statements;
@@ -2086,7 +2086,7 @@ class RakuAST::Node {
           && nqp::not_i(
                nqp::istype($decl.initializer,RakuAST::Initializer::Bind)
              )
-          && nqp::not_i(nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)))
+          && nqp::not_i($decl.num-traits)
     }
 
     # An application of the core comma operator with plain operands.

@@ -1872,13 +1872,14 @@ class RakuAST::Node {
         if nqp::istype($expr, RakuAST::ApplyPostfix) {
             my $postfix := $expr.postfix;
             my int $literal := nqp::istype($postfix,RakuAST::Postfix::Literal);
-            if ($literal || nqp::istype($postfix, RakuAST::Postfix))
+            if ($literal || nqp::istype($postfix,RakuAST::Postfix))
               && $postfix.is-resolved {
                 my $resolution := $postfix.resolution;
                 my $name := $literal
                   ?? $resolution.lexical-name
                   !! '&postfix'
                        ~ $resolver.IMPL-CANONICALIZE-PAIR($postfix.operator);
+
                 $postfix.IMPL-SET-CALLSTATIC(
                   self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $name)
                 );
@@ -1890,16 +1891,15 @@ class RakuAST::Node {
     # Mark a list operator whose lexical is bound once for a static
     # callee lookup at code generation.
     method IMPL-MARK-STATIC-LIST-INFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        if nqp::istype($expr, RakuAST::ApplyListInfix) {
-            my $infix := $expr.infix;
-            if nqp::istype($infix, RakuAST::Infix) && $infix.is-resolved {
-                my $resolution := $infix.resolution;
-                $infix.IMPL-SET-CALLSTATIC(
-                  self.IMPL-RESOLUTION-BOUND-ONCE(
-                    $resolver, $resolution, $resolution.lexical-name
-                  )
-                );
-            }
+        if nqp::istype($expr,RakuAST::ApplyListInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infix)
+          && $infix.is-resolved {
+            my $resolution := $infix.resolution;
+            $infix.IMPL-SET-CALLSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver, $resolution, $resolution.lexical-name
+              )
+            );
         }
         Nil
     }
@@ -1941,12 +1941,15 @@ class RakuAST::Node {
     # Mark the lookup IMPL-ROUTINE-LOOKUP yields, when its lexical is
     # bound once, for a static callee lookup at code generation.
     method IMPL-MARK-STATIC-LOOKUP(RakuAST::Resolver $resolver, Mu $expr) {
-        my $lookup := self.IMPL-ROUTINE-LOOKUP($expr);
-        return Nil unless nqp::isconcrete($lookup) && $lookup.is-resolved;
-        my $resolution := $lookup.resolution;
-        $lookup.IMPL-SET-STATIC-LOOKUP(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution,
-                $resolution.lexical-name) ?? 1 !! 0);
+        if nqp::isconcrete(my $lookup := self.IMPL-ROUTINE-LOOKUP($expr))
+          && $lookup.is-resolved {
+            my $resolution := $lookup.resolution;
+            $lookup.IMPL-SET-STATIC-LOOKUP(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver, $resolution, $resolution.lexical-name
+              )
+            );
+        }
         Nil
     }
 
@@ -1961,20 +1964,24 @@ class RakuAST::Node {
     # setting's prefix ! is the one the meta-op applies, so it pins
     # nothing the meta-op does not.
     method IMPL-MARK-NEGATE-NOT(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::MetaInfix::Negate);
-        return Nil if nqp::elems($expr.colonpairs);
-        if $infix.properties.chain {
-            for [$expr.left, $expr.right] {
-                return Nil if nqp::istype($_, RakuAST::ApplyInfix)
-                    && $_.infix.properties.chain;
+        if nqp::istype($expr, RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::MetaInfix::Negate)
+          && nqp::not_i(nqp::elems($expr.colonpairs)) {
+            if $infix.properties.chain {
+                for $expr.left, $expr.right {
+                    return Nil
+                      if nqp::istype($_,RakuAST::ApplyInfix)
+                      && $_.infix.properties.chain;
+                }
             }
+            my $not := $resolver.resolve-lexical-constant-in-setting(
+              '&prefix:<!>'
+            );
+            nqp::isconcrete($not)
+              && nqp::istype($not, RakuAST::CompileTimeValue)
+              ?? $infix.IMPL-SET-NEGATE-NOT($not.compile-time-value)
+              !! $infix.IMPL-CLEAR-NEGATE-NOT;
         }
-        my $not := $resolver.resolve-lexical-constant-in-setting('&prefix:<!>');
-        nqp::isconcrete($not) && nqp::istype($not, RakuAST::CompileTimeValue)
-            ?? $infix.IMPL-SET-NEGATE-NOT($not.compile-time-value)
-            !! $infix.IMPL-CLEAR-NEGATE-NOT();
         Nil
     }
 
@@ -1984,15 +1991,15 @@ class RakuAST::Node {
     # enclosing node and regardless of the soft pragma, since a link
     # must never emit as a standalone negation.
     method IMPL-WITHDRAW-NEGATE-NOT(Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infixish)
-            && $infix.properties.chain;
-        for [$expr.left, $expr.right] {
-            $_.infix.IMPL-CLEAR-NEGATE-NOT()
-                if nqp::istype($_, RakuAST::ApplyInfix)
-                && nqp::istype($_.infix, RakuAST::MetaInfix::Negate)
-                && $_.infix.properties.chain;
+        if nqp::istype($expr, RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infixish)
+          && $infix.properties.chain {
+            for $expr.left, $expr.right {
+                $_.infix.IMPL-CLEAR-NEGATE-NOT
+                  if nqp::istype($_,RakuAST::ApplyInfix)
+                  && nqp::istype($_.infix,RakuAST::MetaInfix::Negate)
+                  && $_.infix.properties.chain;
+            }
         }
         Nil
     }
@@ -2001,17 +2008,21 @@ class RakuAST::Node {
     # link of a longer chain, since a link must never emit as a plain
     # call. Unconditional for the reason the negate withdrawal is.
     method IMPL-WITHDRAW-LONE-LINK(Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infixish)
-            && $infix.properties.chain;
-        for [$expr.left, $expr.right] {
-            if nqp::istype($_, RakuAST::ApplyInfix)
-                && nqp::istype($_.infix, RakuAST::Infixish)
-                && $_.infix.properties.chain {
-                my $base := $_.infix;
-                $base := $base.infix while nqp::istype($base, RakuAST::MetaInfix);
-                $base.IMPL-SET-LONE-LINK(0) if nqp::istype($base, RakuAST::Infix);
+        if nqp::istype($expr, RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infixish)
+          && $infix.properties.chain {
+            for $expr.left, $expr.right {
+                if nqp::istype($_,RakuAST::ApplyInfix)
+                  && nqp::istype($_.infix,RakuAST::Infixish)
+                  && $_.infix.properties.chain {
+                    my $base := $_.infix;
+                    nqp::while(
+                      nqp::istype($base,RakuAST::MetaInfix),
+                      $base := $base.infix
+                    );
+                    $base.IMPL-SET-LONE-LINK(0)
+                      if nqp::istype($base,RakuAST::Infix);
+                }
             }
         }
         Nil
@@ -2022,8 +2033,8 @@ class RakuAST::Node {
     # check happens at code generation, where the body QAST exists; the mark
     # only carries that the optimize pass ran.
     method IMPL-MARK-RETURN-DECONT(RakuAST::Resolver $resolver, Mu $expr) {
-        $expr.IMPL-SET-ELIDE-RETURN-DECONT()
-            if nqp::istype($expr, RakuAST::Routine);
+        $expr.IMPL-SET-ELIDE-RETURN-DECONT
+          if nqp::istype($expr,RakuAST::Routine);
         Nil
     }
 
@@ -2033,25 +2044,29 @@ class RakuAST::Node {
     # dispatch and the intermediate list the comma call builds.
     method IMPL-MARK-ARRAY-INIT(RakuAST::Resolver $resolver, Mu $expr) {
         if nqp::istype($expr, RakuAST::ApplyInfix) {
+
             # The assignment form emits a runtime type guard with a STORE
             # fallback, and both branches compile the operands, so an operand
             # declaring a lexical must keep the plain STORE.
-            my $infix := $expr.infix;
-            if nqp::istype($infix, RakuAST::Infix) {
+            if nqp::istype((my $infix := $expr.infix),RakuAST::Infix) {
                 $infix.IMPL-SET-LOWERED-ARRAY-INIT(
-                    $infix.operator eq '='
+                  $infix.operator eq '='
                     && nqp::istype($expr.left, RakuAST::Var::Lexical)
                     && $expr.left.is-resolved
                     && self.IMPL-PLAIN-ARRAY-DECL($expr.left.resolution)
                     && self.IMPL-CORE-COMMA-LIST($resolver, $expr.right)
-                    && self.IMPL-DROPPABLE($expr.right) ?? 1 !! 0);
+                    && self.IMPL-DROPPABLE($expr.right)
+                );
             }
         }
-        elsif nqp::istype($expr, RakuAST::VarDeclaration::Simple) {
+        elsif nqp::istype($expr,RakuAST::VarDeclaration::Simple) {
             $expr.IMPL-SET-LOWERED-ARRAY-INIT(
-                self.IMPL-PLAIN-ARRAY-DECL($expr)
+              self.IMPL-PLAIN-ARRAY-DECL($expr)
                 && nqp::istype($expr.initializer, RakuAST::Initializer::Assign)
-                && self.IMPL-CORE-COMMA-LIST($resolver, $expr.initializer.expression) ?? 1 !! 0);
+                && self.IMPL-CORE-COMMA-LIST(
+                     $resolver, $expr.initializer.expression
+                   )
+            )
         }
         Nil
     }
@@ -2061,16 +2076,17 @@ class RakuAST::Node {
     # replicates. A bind initializer disqualifies it, since the bound value
     # replaces that container with anything, like a native array.
     method IMPL-PLAIN-ARRAY-DECL(Mu $decl) {
-        nqp::istype($decl, RakuAST::VarDeclaration::Simple)
+        nqp::istype($decl,RakuAST::VarDeclaration::Simple)
           && $decl.sigil eq '@'
           && $decl.twigil eq ''
           && $decl.scope eq 'my'
-          && !nqp::isconcrete($decl.type)
-          && !nqp::isconcrete($decl.shape)
-          && !nqp::isconcrete($decl.where)
-          && !nqp::istype($decl.initializer, RakuAST::Initializer::Bind)
-          && nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)) == 0
-            ?? 1 !! 0
+          && nqp::not_i(nqp::isconcrete($decl.type))
+          && nqp::not_i(nqp::isconcrete($decl.shape))
+          && nqp::not_i(nqp::isconcrete($decl.where))
+          && nqp::not_i(
+               nqp::istype($decl.initializer,RakuAST::Initializer::Bind)
+             )
+          && nqp::not_i(nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)))
     }
 
     # An application of the core comma operator with plain operands.
@@ -2078,10 +2094,11 @@ class RakuAST::Node {
         nqp::istype($expr, RakuAST::ApplyListInfix)
           && nqp::istype($expr.infix, RakuAST::Infix)
           && $expr.infix.operator eq ','
-          && nqp::elems(nqp::getattr($expr, RakuAST::ApplyListInfix, '$!adverbs')) == 0
+          && nqp::not_i(nqp::elems(
+               nqp::getattr($expr,RakuAST::ApplyListInfix,'$!adverbs')
+             ))
           && nqp::elems(self.IMPL-UNWRAP-LIST($expr.operands)) > 0
           && self.IMPL-OPERATOR-IS-CORE($resolver, $expr.infix)
-            ?? 1 !! 0
     }
 
     # Whether a QAST subtree tolerates being compiled twice in one frame.

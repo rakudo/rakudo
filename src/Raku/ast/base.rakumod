@@ -710,9 +710,10 @@ class RakuAST::Node {
               !! &collector-is-stopper-no-condition;
 
         # Walk the tree, also handling any elements added on the way
-        while nqp::elems(@visit-queue) {
-            nqp::shift(@visit-queue).visit-children($collector);
-        }
+        nqp::while(
+          nqp::elems(@visit-queue),
+          nqp::shift(@visit-queue).visit-children($collector)
+        );
 
         # Return the result, possibly in HLL format
         $dontwrap
@@ -730,12 +731,13 @@ class RakuAST::Node {
           if $strict
           || $callback(self);
 
-        my $visitor := -> $node {
-            nqp::push(@visit-queue, $node) if $callback($node);
-        }
-        while @visit-queue {
-            nqp::shift(@visit-queue).visit-children($visitor);
-        }
+        nqp::while(
+          nqp::elems(@visit-queue),
+          nqp::shift(@visit-queue).visit-children(
+            -> $node { nqp::push(@visit-queue,$node) if $callback($node) }
+          )
+        );
+
         Nil
     }
 
@@ -772,8 +774,9 @@ class RakuAST::Node {
             $vm-array
         }
         else {
-            my $result := nqp::create(List);
-            nqp::bindattr($result, List,'$!reified', $vm-array);
+            nqp::bindattr(
+              (my $result := nqp::create(List)),List,'$!reified',$vm-array
+            );
             $result
         }
     }
@@ -809,7 +812,7 @@ class RakuAST::Node {
         }
         else {
             nqp::bindattr(
-              (my $result := nqp::create(Map)), Map, '$!storage', $vm-hash
+              (my $result := nqp::create(Map)),Map,'$!storage',$vm-hash
             );
             $result
         }
@@ -830,17 +833,26 @@ class RakuAST::Node {
 
     method dump-markers() {
         my @markers;
-        @markers.push('⚓') if nqp::istype(self, RakuAST::Sinkable) && self.sunk;
-        @markers.push('▪') if nqp::istype(self, RakuAST::BlockStatementSensitive) && self.is-block-statement;
-        if nqp::isconcrete($!origin) {
-            @markers.push('𝄞') if $!origin.is-key();
-        }
+        @markers.push('⚓')
+          if nqp::istype(self,RakuAST::Sinkable)
+          && self.sunk;
+
+        @markers.push('▪')
+          if nqp::istype(self,RakuAST::BlockStatementSensitive)
+          && self.is-block-statement;
+
+        @markers.push('𝄞')
+          if nqp::isconcrete($!origin)
+          && $!origin.is-key;
+
         nqp::join('', @markers)
     }
 
-    # Dump any extra information about the node if there is any and when it doesn't fit into the primary line. Extras
-    # are placed below the line and are expected to respect the indentation level provided with $indent and be
-    # terminated with a new line. See RakuAST::Expression.dump-extras() as a reference implementation.
+    # Dump any extra information about the node if there is any and when
+    # it doesn't fit into the primary line. Extras are placed below the
+    # line and are expected to respect the indentation level provided with
+    # $indent and be terminated with a new line.
+    # See RakuAST::Expression.dump-extras() as a reference implementation.
     method dump-extras(int $indent) { '' }
 
     method dump-children(int $indent) {
@@ -853,18 +865,20 @@ class RakuAST::Node {
 
     method dump-origin() {
         my @chunks;
-        if nqp::isconcrete($!origin) {
-            my $from := $!origin.from;
-            my $orig-source := $!origin.source;
-            if $!origin.is-key {
+        if nqp::isconcrete(my $origin := $!origin) {
+            my $from := $origin.from;
+            my $orig-source := $origin.source;
+            if $origin.is-key {
                 my @location := $orig-source.location-of-pos($from);
                 @chunks.push(@location[2] ~ ':' ~ @location[0]);
             }
 
-            my $src := nqp::escape(nqp::substr($orig-source.orig, $from, $!origin.to - $from));
-            if nqp::chars($src) > 50 {
-                $src := nqp::substr($src, 0, 49) ~ '…';
-            }
+            my $src := nqp::escape(
+              nqp::substr($orig-source.orig, $from, $origin.to - $from)
+            );
+            $src := nqp::substr($src, 0, 49) ~ '…'
+              if nqp::chars($src) > 50;
+
             @chunks.push(' ⎡');
             @chunks.push($src ~ '⎤');
         }
@@ -872,10 +886,10 @@ class RakuAST::Node {
     }
 
     method dump(int $indent?) {
-        my @chunks := [
-            nqp::x(' ', $indent),
-            nqp::substr(self.HOW.name(self), nqp::chars('RakuAST::'))
-        ];
+        my @chunks :=
+          nqp::x(' ', $indent),
+          nqp::substr(self.HOW.name(self), nqp::chars('RakuAST::'))
+        ;
 
         if (my $markers := self.dump-markers()) {
             @chunks.push(' ' ~ $markers);
@@ -889,9 +903,11 @@ class RakuAST::Node {
         if (my $extras := self.dump-extras($indent + 2)) {
             @chunks.push($extras);
         }
+
         if (my $children := self.dump-children($indent + 2)) {
             @chunks.push($children);
         }
+
         nqp::join('', @chunks)
     }
 

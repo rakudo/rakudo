@@ -939,51 +939,57 @@ class RakuAST::Node {
         # Due to these classes being pieced together at compile time we can't
         # reach the sorted_hash sub in the NQP setting, so it's copied here.
         my @keys;
-        for $hash {
-            nqp::push(@keys, $_.key);
+        my $iter := nqp::iterator($hash);
+        nqp::while(
+          $iter,
+          nqp::push(@keys,nqp::iterkey_s(nqp::shift($iter)))
+        );
+
+        if nqp::elems(@keys) > 2 {
+            my int $count := +@keys;
+            my int $start := $count / 2 - 1;
+            while $start >= 0 {
+                self.IMPL-SIFT-DOWN(@keys, $start, $count - 1);
+                $start := $start - 1;
+            }
+
+            my int $end := +@keys - 1;
+            while $end > 0 {
+                my str $swap := @keys[$end];
+                @keys[$end] := @keys[0];
+                @keys[0] := $swap;
+                $end := $end - 1;
+                self.IMPL-SIFT-DOWN(@keys, 0, $end);
+            }
+        }
+        elsif nqp::elems(@keys) == 2 {
+            @keys := [nqp::atpos(@keys,1),nqp::atpos(@keys,0)]
+              if nqp::atpos(@keys,0) gt nqp::atpos(@keys,1);
         }
 
-        my int $count := +@keys;
-        my int $start := $count / 2 - 1;
-        while $start >= 0 {
-            self.IMPL-SIFT-DOWN(@keys, $start, $count - 1);
-            $start := $start - 1;
-        }
-
-        my int $end := +@keys - 1;
-        while $end > 0 {
-            my str $swap := @keys[$end];
-            @keys[$end] := @keys[0];
-            @keys[0] := $swap;
-            $end := $end - 1;
-            self.IMPL-SIFT-DOWN(@keys, 0, $end);
-        }
-
-        return @keys;
+        @keys
     }
 
     method IMPL-SIFT-DOWN(Mu $a, int $start, int $end) {
         my @a := $a;
         my int $root := $start;
 
-        while 2*$root + 1 <= $end {
-            my $child := 2*$root + 1;
-            my $swap := $root;
+        while (my int $child := 2 * $root + 1) <= $end {
+            my int $swap := $root;
 
-            if @a[$swap] gt @a[$child] {
-                $swap := $child;
-            }
-            if $child + 1 <= $end && @a[$swap] ge @a[$child + 1] {
-                $swap := $child + 1;
-            }
-            if $swap == $root {
-                return;
-            } else {
-                my str $tmp := @a[$root];
-                @a[$root] := @a[$swap];
-                @a[$swap] := $tmp;
-                $root := $swap;
-            }
+            $swap := $child
+              if nqp::atpos(@a,$swap) gt nqp::atpos(@a,$child);
+
+            $swap := $child + 1
+              if $child + 1 <= $end
+              && nqp::atpos(@a,$swap) ge nqp::atpos(@a,$child + 1);
+
+            return Nil if $swap == $root;
+
+            my str $tmp := nqp::atpos(@a,$root);
+            nqp::bindpos(@a,$root,nqp::atpos(@a,$swap));
+            nqp::bindpos(@a,$swap,$tmp);
+            $root := $swap;
         }
     }
 

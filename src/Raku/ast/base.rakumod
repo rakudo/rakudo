@@ -631,7 +631,7 @@ class RakuAST::Node {
                 if self.IMPL-OWNED-BY-SCOPE($node) {
                     nqp::push(@code, self.IMPL-OWNED-CARRIER($node));
                 }
-                elsif !nqp::istype($node, RakuAST::LexicalScope) {
+                elsif nqp::not_i(nqp::istype($node, RakuAST::LexicalScope)) {
                     nqp::push(@todo, $node);
                 }
             }
@@ -647,7 +647,8 @@ class RakuAST::Node {
     method find-nodes(
         Mu  $type,       # type to select on
       Code :$condition,  # condition to perform (if concrete)
-        Mu :$stopper     # type/code to prevent going deeper
+        Mu :$stopper,    # type/code to prevent going deeper
+       int :$dontwrap    # don't HLLize result array
     ) {
 
         # Variables that need visibility from collectors
@@ -657,42 +658,42 @@ class RakuAST::Node {
         # Different types of collectors
         my sub collector-no-stopper-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type)
+              if nqp::istype($node,$type)
               && $condition($node);
-            nqp::push(@visit-queue, $node);
+            nqp::push(@visit-queue,$node);
         }
         my sub collector-no-stopper-no-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type);
-            nqp::push(@visit-queue, $node);
+              if nqp::istype($node,$type);
+            nqp::push(@visit-queue,$node);
         }
         my sub collector-run-stopper-condition($node) {
             unless $stopper($node) {
-                nqp::push(@result, $node)
-                  if nqp::istype($node, $type)
+                nqp::push(@result,$node)
+                  if nqp::istype($node,$type)
                   && $condition($node);
                 nqp::push(@visit-queue, $node);
             }
         }
         my sub collector-run-stopper-no-condition($node) {
             unless $stopper($node) {
-                nqp::push(@result, $node)
-                  if nqp::istype($node, $type);
-                nqp::push(@visit-queue, $node);
+                nqp::push(@result,$node)
+                  if nqp::istype($node,$type);
+                nqp::push(@visit-queue,$node);
             }
         }
         my sub collector-is-stopper-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type)
+              if nqp::istype($node,$type)
               && $condition($node);
-            nqp::push(@visit-queue, $node)
-              unless nqp::istype($node, $stopper);
+            nqp::push(@visit-queue,$node)
+              unless nqp::istype($node,$stopper);
         }
         my sub collector-is-stopper-no-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type);
-            nqp::push(@visit-queue, $node)
-              unless nqp::istype($node, $stopper);
+              if nqp::istype($node,$type);
+            nqp::push(@visit-queue,$node)
+              unless nqp::istype($node,$stopper);
         }
 
         # Set up the collector
@@ -709,12 +710,14 @@ class RakuAST::Node {
               !! &collector-is-stopper-no-condition;
 
         # Walk the tree, also handling any elements added on the way
-        while @visit-queue {
+        while nqp::elems(@visit-queue) {
             nqp::shift(@visit-queue).visit-children($collector);
         }
 
-        # Return the result in HLL format
-        self.IMPL-WRAP-LIST(@result)
+        # Return the result, possibly in HLL format
+        $dontwrap
+          ?? @result
+          !! self.IMPL-WRAP-LIST(@result)
     }
 
     # Visit the AST starting at the current node. Call the callback for each
@@ -723,13 +726,12 @@ class RakuAST::Node {
     # node.
     method visit(Code $callback, Bool :$strict) {
         my @visit-queue;
-        if $strict || $callback(self) {
-            @visit-queue[0] := self;
-        }
+        nqp::push(@visit-queue,self)
+          if $strict
+          || $callback(self);
+
         my $visitor := -> $node {
-            if $callback($node) {
-                nqp::push(@visit-queue, $node);
-            }
+            nqp::push(@visit-queue, $node) if $callback($node);
         }
         while @visit-queue {
             nqp::shift(@visit-queue).visit-children($visitor);
@@ -740,9 +742,7 @@ class RakuAST::Node {
     method visit-dfs(Code $callback, Bool :$strict) {
         my $visitor;
         $visitor := -> $node {
-            if $callback($node) {
-                $node.visit-children($visitor);
-            }
+            $node.visit-children($visitor) if $callback($node);
         }
         self.visit-children($visitor) if $strict || $callback(self);
         Nil
@@ -751,7 +751,9 @@ class RakuAST::Node {
     method IMPL-CAN-INTERPRET() { False }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        nqp::die('Missing IMPL-INTERPRET implementation on ' ~ self.HOW.name(self))
+        nqp::die(
+          'Missing IMPL-INTERPRET implementation on ' ~ self.HOW.name(self)
+        )
     }
 
     # The revision of the compilation unit in dynamic scope, or the
@@ -765,13 +767,13 @@ class RakuAST::Node {
     }
 
     method IMPL-WRAP-LIST(Mu $vm-array) {
-        if nqp::istype($vm-array, List) {
+        if nqp::istype($vm-array,List) {
             # It already is a list
             $vm-array
         }
         else {
             my $result := nqp::create(List);
-            nqp::bindattr($result, List, '$!reified', $vm-array);
+            nqp::bindattr($result, List,'$!reified', $vm-array);
             $result
         }
     }
@@ -781,16 +783,18 @@ class RakuAST::Node {
             # Wasn't wrapped anyway
             $list
         }
-        elsif nqp::istype($list, List) {
-            my $todo := nqp::getattr($list, List, '$!todo');
+        elsif nqp::istype($list,List) {
+            my $todo := nqp::getattr($list,List,'$!todo');
             if nqp::isconcrete($todo) {
                 $todo.reify-all;
-                nqp::getattr($list, List, '$!reified')
+                nqp::getattr($list,List,'$!reified')
             }
             else {
-                nqp::isconcrete(nqp::getattr($list, List, '$!reified'))
-                    ?? nqp::getattr($list, List, '$!reified')
-                    !! nqp::bindattr($list, List, '$!reified', nqp::create(IterationBuffer));
+                nqp::isconcrete(nqp::getattr($list,List,'$!reified'))
+                  ?? nqp::getattr($list,List,'$!reified')
+                  !! nqp::bindattr($list,List,'$!reified',
+                       nqp::create(IterationBuffer)
+                     );
             }
         }
         else {
@@ -799,13 +803,14 @@ class RakuAST::Node {
     }
 
     method IMPL-WRAP-MAP(Mu $vm-hash) {
-        if nqp::istype($vm-hash, Map) {
+        if nqp::istype($vm-hash,Map) {
             # It already is a map
             $vm-hash
         }
         else {
-            my $result := nqp::create(Map);
-            nqp::bindattr($result, Map, '$!storage', $vm-hash);
+            nqp::bindattr(
+              (my $result := nqp::create(Map)), Map, '$!storage', $vm-hash
+            );
             $result
         }
     }

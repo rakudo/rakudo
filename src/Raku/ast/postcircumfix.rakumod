@@ -9,14 +9,13 @@ class RakuAST::Postcircumfix
 class RakuAST::Postcircumfix::Index
   is RakuAST::Postcircumfix
 {
-    method is-multislice(--> Bool) {
+    method is-multislice() {
         nqp::elems(self.index.code-statements) > 1
-          || nqp::elems(self.IMPL-UNWRAP-LIST(
-               self.index.find-nodes(
-                 RakuAST::Prefix::Multislice,
-                 :stopper(RakuAST::Code)
-               )
-             ))
+          || nqp::elems(self.index.find-nodes(
+               RakuAST::Prefix::Multislice,
+               :stopper(RakuAST::Code),
+               :dontwrap
+             )) ?? True !! False
     }
 
     method IMPL-INDEX-QAST(RakuAST::IMPL::QASTContext $context) {

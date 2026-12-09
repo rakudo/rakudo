@@ -1231,7 +1231,7 @@ class RakuAST::Type::Enum
         self.check-scope($resolver, 'enum');
 
         unless self.meta-object.HOW.enum_value_list(self.meta-object) {
-            for self.IMPL-UNWRAP-LIST($!term.find-nodes(RakuAST::Var::Lexical)) {
+            for $!term.find-nodes(RakuAST::Var::Lexical, :dontwrap) {
                 my $var := $_.origin.Str;
                 self.add-worry:
                     $resolver.build-exception: 'X::AdHoc', :payload(

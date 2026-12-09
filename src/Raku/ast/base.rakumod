@@ -1589,12 +1589,15 @@ class RakuAST::Node {
     # Mark a call to a named sub whose callee lexical is bound once for a
     # static callee lookup at code generation.
     method IMPL-MARK-STATIC-CALL(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::Call::Name)
-            && $expr.name.is-identifier
-            && $expr.is-resolved;
         $expr.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $expr.resolution,
-                '&' ~ $expr.name.canonicalize) ?? 1 !! 0);
+          self.IMPL-RESOLUTION-BOUND-ONCE(
+            $resolver,
+            $expr.resolution,
+            '&' ~ $expr.name.canonicalize
+          )
+        ) if nqp::istype($expr,RakuAST::Call::Name)
+          && $expr.name.is-identifier
+          && $expr.is-resolved;
         Nil
     }
 
@@ -1775,21 +1778,25 @@ class RakuAST::Node {
     # Mark a plain constant term whose lexical is bound once for
     # compiling as its value. A name read through the frame chain costs
     # on every evaluation, and a setting name's lookup op keeps the
-    # surrounding frame from ever inlining. A container stays a lookup, since the
-    # fold would change what identity the read produces.
+    # surrounding frame from ever inlining. A container stays a lookup,
+    # since the fold would change what identity the read produces.
     method IMPL-MARK-CONSTANT-TERM(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::Term::Name)
-            && $expr.is-resolved
-            && $expr.name.is-identifier
-            && !$expr.name.is-pseudo-package
-            && !$expr.name.is-package-search;
-        my $resolution := $expr.resolution;
-        return Nil unless nqp::istype($resolution, RakuAST::CompileTimeValue)
-            && $resolution.has-compile-time-value;
-        return Nil if nqp::iscont($resolution.compile-time-value);
-        $expr.IMPL-SET-COMPILE-TO-VALUE(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution,
-                $expr.name.canonicalize) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::Term::Name)
+          && $expr.is-resolved
+          && (my $name := $expr.name).is-identifier
+          && !$name.is-pseudo-package
+          && !$name.is-package-search
+          && nqp::istype(
+               (my $resolution := $expr.resolution),
+               RakuAST::CompileTimeValue
+             )
+          && $resolution.has-compile-time-value {
+            $expr.IMPL-SET-COMPILE-TO-VALUE(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver, $resolution, $expr.name.canonicalize
+              )
+            ) unless nqp::iscont($resolution.compile-time-value);
+        }
         Nil
     }
 
@@ -1797,15 +1804,23 @@ class RakuAST::Node {
     # static callee lookup at code generation. The operator beneath a
     # meta-op takes the mark, which the meta-ops that call it by name use.
     method IMPL-MARK-STATIC-CHAIN(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        $infix := $infix.infix while nqp::istype($infix, RakuAST::MetaInfix);
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved
-            && $infix.properties.chain;
-        $infix.IMPL-SET-CHAINSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $infix.resolution,
-                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
+            my $infix := $expr.infix;
+            nqp::while(
+              nqp::istype($infix,RakuAST::MetaInfix),
+              $infix := $infix.infix
+            );
+
+            $infix.IMPL-SET-CHAINSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver,
+                $infix.resolution,
+                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
+              )
+            ) if nqp::istype($infix,RakuAST::Infix)
+              && $infix.is-resolved
+              && $infix.properties.chain;
+        }
         Nil
     }
 
@@ -1814,59 +1829,78 @@ class RakuAST::Node {
     # business, which decides its static lookup whether it compiles to a
     # chain op or to a call.
     method IMPL-MARK-STATIC-INFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        $infix := $infix.infix while nqp::istype($infix, RakuAST::MetaInfix);
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved
-            && !$infix.properties.chain;
-        $infix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $infix.resolution,
-                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
+            my $infix := $expr.infix;
+            nqp::while(
+              nqp::istype($infix,RakuAST::MetaInfix),
+              $infix := $infix.infix
+            );
+            $infix.IMPL-SET-CALLSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver,
+                $infix.resolution,
+                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
+              )
+            ) if nqp::istype($infix, RakuAST::Infix)
+              && $infix.is-resolved
+              && !$infix.properties.chain;
+        }
         Nil
     }
 
     # Mark a prefix operator whose lexical is bound once for a static callee
     # lookup at code generation.
     method IMPL-MARK-STATIC-PREFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyPrefix);
-        my $prefix := $expr.prefix;
-        return Nil unless nqp::istype($prefix, RakuAST::Prefix)
-            && $prefix.is-resolved;
-        $prefix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $prefix.resolution,
-                '&prefix' ~ $resolver.IMPL-CANONICALIZE-PAIR($prefix.operator)) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyPrefix) {
+            my $prefix := $expr.prefix;
+
+            $prefix.IMPL-SET-CALLSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver,
+                $prefix.resolution,
+                '&prefix' ~ $resolver.IMPL-CANONICALIZE-PAIR($prefix.operator)
+              )
+            ) if nqp::istype($prefix,RakuAST::Prefix)
+              && $prefix.is-resolved;
+        }
         Nil
     }
 
     # Mark a postfix operator whose lexical is bound once for a static callee
     # lookup at code generation. A literal postfix goes by its routine's name.
     method IMPL-MARK-STATIC-POSTFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyPostfix);
-        my $postfix := $expr.postfix;
-        my int $literal := nqp::istype($postfix, RakuAST::Postfix::Literal);
-        return Nil unless ($literal || nqp::istype($postfix, RakuAST::Postfix))
-            && $postfix.is-resolved;
-        my $resolution := $postfix.resolution;
-        my $name := $literal
-            ?? $resolution.lexical-name
-            !! '&postfix' ~ $resolver.IMPL-CANONICALIZE-PAIR($postfix.operator);
-        $postfix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $name) ?? 1 !! 0);
+        if nqp::istype($expr, RakuAST::ApplyPostfix) {
+            my $postfix := $expr.postfix;
+            my int $literal := nqp::istype($postfix,RakuAST::Postfix::Literal);
+            if ($literal || nqp::istype($postfix, RakuAST::Postfix))
+              && $postfix.is-resolved {
+                my $resolution := $postfix.resolution;
+                my $name := $literal
+                  ?? $resolution.lexical-name
+                  !! '&postfix'
+                       ~ $resolver.IMPL-CANONICALIZE-PAIR($postfix.operator);
+                $postfix.IMPL-SET-CALLSTATIC(
+                  self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $name)
+                );
+            }
+        }
         Nil
     }
 
     # Mark a list operator whose lexical is bound once for a static
     # callee lookup at code generation.
     method IMPL-MARK-STATIC-LIST-INFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyListInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved;
-        my $resolution := $infix.resolution;
-        $infix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution,
-                $resolution.lexical-name) ?? 1 !! 0);
+        if nqp::istype($expr, RakuAST::ApplyListInfix) {
+            my $infix := $expr.infix;
+            if nqp::istype($infix, RakuAST::Infix) && $infix.is-resolved {
+                my $resolution := $infix.resolution;
+                $infix.IMPL-SET-CALLSTATIC(
+                  self.IMPL-RESOLUTION-BOUND-ONCE(
+                    $resolver, $resolution, $resolution.lexical-name
+                  )
+                );
+            }
+        }
         Nil
     }
 
@@ -1874,28 +1908,34 @@ class RakuAST::Node {
     # of its own, or Nil. A capture variable reads the match through the
     # subscript its implicit lookup names.
     method IMPL-ROUTINE-LOOKUP(Mu $expr) {
-        my $postfix := nqp::istype($expr, RakuAST::ApplyPostfix)
+        my $postfix := nqp::istype($expr,RakuAST::ApplyPostfix)
             ?? $expr.postfix
-            !! nqp::istype($expr, RakuAST::ApplyDottyInfix)
+            !! nqp::istype($expr,RakuAST::ApplyDottyInfix)
                 ?? $expr.right
-                !! nqp::istype($expr, RakuAST::Term::TopicCall)
+                !! nqp::istype($expr,RakuAST::Term::TopicCall)
                     ?? $expr.call
                     !! Nil;
+
         if nqp::isconcrete($postfix) {
-            return nqp::istype($postfix, RakuAST::Postcircumfix)
-                && nqp::istype($postfix, RakuAST::Lookup)
-                ?? $postfix
-                !! Nil;
+            nqp::istype($postfix,RakuAST::Postcircumfix)
+              && nqp::istype($postfix,RakuAST::Lookup)
+              ?? $postfix
+              !! Nil
         }
-        return $expr if nqp::istype($expr, RakuAST::Circumfix::ArrayComposer)
-            || nqp::istype($expr, RakuAST::Circumfix::HashComposer)
-            || nqp::istype($expr, RakuAST::Term::Named)
-            || nqp::istype($expr, RakuAST::Term::EmptySet)
-            || nqp::istype($expr, RakuAST::Term::Rand);
-        return $expr.get-implicit-lookups[0]
-            if nqp::istype($expr, RakuAST::Var::PositionalCapture)
-            || nqp::istype($expr, RakuAST::Var::NamedCapture);
-        Nil
+        elsif nqp::istype($expr,RakuAST::Circumfix::ArrayComposer)
+          || nqp::istype($expr,RakuAST::Circumfix::HashComposer)
+          || nqp::istype($expr,RakuAST::Term::Named)
+          || nqp::istype($expr,RakuAST::Term::EmptySet)
+          || nqp::istype($expr,RakuAST::Term::Rand) {
+            $expr
+        }
+        elsif nqp::istype($expr,RakuAST::Var::PositionalCapture)
+          || nqp::istype($expr,RakuAST::Var::NamedCapture) {
+            nqp::atpos($expr.get-implicit-lookups,0)
+        }
+        else {
+            Nil
+        }
     }
 
     # Mark the lookup IMPL-ROUTINE-LOOKUP yields, when its lexical is

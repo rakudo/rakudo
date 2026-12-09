@@ -994,40 +994,40 @@ class RakuAST::Node {
     }
 
     method IMPL-TEMPORARIZE-TOPIC(Mu $new-topic-qast, Mu $with-topic-qast) {
-        my $temporary := QAST::Node.unique('save_topic');
+        my str $name := QAST::Node.unique('save_topic');
         QAST::Stmt.new(
-            :resultchild(2),
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($temporary), :scope('local'), :decl('var') ),
-                QAST::Var.new( :name('$_'), :scope('lexical') )
-            ),
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name('$_'), :scope('lexical') ),
-                $new-topic-qast
-            ),
-            $with-topic-qast,
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name('$_'), :scope('lexical') ),
-                QAST::Var.new( :name($temporary), :scope('local') )
-            )
+          :resultchild(2),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            QAST::Var.new(:name('$_'), :scope<lexical>)
+          ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name('$_'), :scope<lexical>),
+            $new-topic-qast
+          ),
+          $with-topic-qast,
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name('$_'), :scope<lexical>),
+            QAST::Var.new(:$name, :scope<local>)
+          )
         )
     }
 
-    # Set QAST .node() from the origin. With :key named argument the narrowest parent key node would be used instead
-    # of node's own .origin. With :start the node is at the start of the origin rather than at its locus.
-    # Origin information is not critical to the overall compilation process. Therefore no exceptions are thrown and any
-    # absence of information is treated as irrelevant. The only possible case when this dies is when key node is not
-    # found. But this is only possible as a side effect of a worse error somewhere else.
+    # Set QAST .node() from the origin. With :key named argument the
+    # narrowest parent key node would be used instead of node's own
+    # .origin. With :start the node is at the start of the origin rather
+    # than at its locus.  Origin information is not critical to the overall
+    # compilation process. Therefore no exceptions are thrown and any
+    # absence of information is treated as irrelevant. The only possible
+    # case when this dies is when key node is not found. But this is only
+    # possible as a side effect of a worse error somewhere else.
     method IMPL-SET-NODE(Mu $qast, :$key, :$start) {
         my $orig := self.origin;
         if nqp::isconcrete($orig) && nqp::isconcrete($orig.source) {
             if $key && !$orig.is-key {
-                my $comp-unit := $*CU;
-                if nqp::isconcrete($comp-unit) {
-                    my $key-node := $comp-unit.locate-node($orig.from, $orig.to, :key);
+                my $CU := $*CU;
+                if nqp::isconcrete($CU) {
+                    my $key-node := $CU.locate-node($orig.from, $orig.to, :key);
                     $orig := $key-node.origin if nqp::isconcrete($key-node);
                 }
             }
@@ -1036,10 +1036,9 @@ class RakuAST::Node {
         $qast
     }
 
-    # If has-compile-time-value is True, the node must also have a maybe-compile-time-value method.
-    method has-compile-time-value() {
-        False
-    }
+    # If has-compile-time-value is True, the node must also have a
+    # maybe-compile-time-value method.
+    method has-compile-time-value() { False }
 
     # Optimize a child expression, returning a node to use in its place (the
     # same node if nothing applies). The optimize walk offers every visited
@@ -1247,15 +1246,23 @@ class RakuAST::Node {
     # decided.
     method IMPL-MARK-HOP-CONSTANT(RakuAST::Resolver $resolver, Mu $expr) {
         my $base := $expr.infix;
-        return Nil unless nqp::istype($base, RakuAST::MetaInfix)
-            || nqp::istype($expr, RakuAST::Term::Reduce);
-        $base := $base.infix while nqp::istype($base, RakuAST::MetaInfix);
-        return Nil unless nqp::istype($base, RakuAST::Infix) && $base.is-resolved;
-        $base.IMPL-SET-HOP-CONSTANT(
-            nqp::istype($base.resolution, RakuAST::Declaration::External::Setting)
-            && !self.IMPL-IN-SOFT-SCOPE($resolver)
-            && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $base) ?? 1 !! 0);
-        Nil
+
+        if nqp::istype($base,RakuAST::MetaInfix)
+             || nqp::istype($expr,RakuAST::Term::Reduce) {
+
+            nqp::while(
+              nqp::istype($base,RakuAST::MetaInfix),
+              $base := $base.infix
+            );
+
+            $base.IMPL-SET-HOP-CONSTANT(
+               nqp::istype(
+                 $base.resolution,
+                 RakuAST::Declaration::External::Setting
+               ) && !self.IMPL-IN-SOFT-SCOPE($resolver)
+                 && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $base)
+            ) if nqp::istype($base, RakuAST::Infix) && $base.is-resolved;
+        }
     }
 
     # Mark a lookup whose name still reaches the declaration it resolved
@@ -1266,30 +1273,42 @@ class RakuAST::Node {
     method IMPL-MARK-VALUE-ARGS(RakuAST::Resolver $resolver, Mu $expr) {
         my $lookup;
         my int $current;
-        if nqp::istype($expr, RakuAST::ApplyInfix) {
+
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
             $lookup := $expr.infix;
-            $lookup := $lookup.infix while nqp::istype($lookup, RakuAST::MetaInfix);
-            $current := self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
-                if nqp::istype($lookup, RakuAST::Infix);
+            nqp::while(
+              nqp::istype($lookup,RakuAST::MetaInfix),
+              $lookup := $lookup.infix
+            );
+            $current :=
+              self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
+              if nqp::istype($lookup,RakuAST::Infix);
         }
-        elsif nqp::istype($expr, RakuAST::ApplyPrefix) {
+
+        elsif nqp::istype($expr,RakuAST::ApplyPrefix) {
             $lookup := $expr.prefix;
-            $current := self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
-                if nqp::istype($lookup, RakuAST::Prefix);
+            $current :=
+              self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
+              if nqp::istype($lookup,RakuAST::Prefix);
         }
+
         elsif nqp::istype($expr, RakuAST::ApplyPostfix) {
             $lookup := $expr.postfix;
-            $current := self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
-                if nqp::istype($lookup, RakuAST::Postfix);
+            $current :=
+              self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
+              if nqp::istype($lookup,RakuAST::Postfix);
         }
-        elsif nqp::istype($expr, RakuAST::Call::Name) {
+
+        elsif nqp::istype($expr,RakuAST::Call::Name) {
             $lookup := $expr;
-            $current := self.IMPL-DECLARATION-CURRENT($resolver,
-                '&' ~ $expr.name.canonicalize, $expr.resolution)
-                if $expr.is-resolved && $expr.name.is-identifier;
+            $current := self.IMPL-DECLARATION-CURRENT(
+              $resolver, '&' ~ $expr.name.canonicalize,
+              $expr.resolution
+            ) if $expr.is-resolved && $expr.name.is-identifier;
         }
+
         $lookup.IMPL-SET-VALUE-ARGS($current)
-            if nqp::istype($lookup, RakuAST::Lookup);
+          if nqp::istype($lookup,RakuAST::Lookup);
         Nil
     }
 

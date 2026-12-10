@@ -4336,7 +4336,7 @@ class RakuAST::Node {
 
         unless nqp::isnull($junction) {
             $context.ensure-sc($junction);
-            $context.ensure-sc(my $negate-value := nqp::hllboolfor(0, 'Raku'));
+            $context.ensure-sc(my $negate-value := nqp::hllboolfor(0,'Raku'));
 
             $check := QAST::Op.new(:op<if>,
               QAST::Op.new(:op<if>,
@@ -4476,10 +4476,9 @@ class RakuAST::Node {
     # is the left operand of any parent keeps the call. The comma and the
     # postcircumfix operator must be the core ones in the node's scope.
     method IMPL-UNROLL-SLICE(RakuAST::Resolver $resolver, Mu $expr) {
+        CATCH { return $expr }
+
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return $expr;
-        }
 
         return $expr unless nqp::istype($expr, RakuAST::ApplyPostfix);
         my $postfix := $expr.postfix;
@@ -4536,31 +4535,36 @@ class RakuAST::Node {
     # Inline a dot-assignment to an assignment of the method call's result,
     # dropping the dispatcher. The call arrives as a `dispatch:<.=>` callmethod
     # whose first child is the target and whose second is the method name. The
-    # method name is kept as that second child, so clearing the op name leaves a
-    # plain method call whose result is stored back. A target that is not a plain
-    # variable is bound to a temporary so it is evaluated once.
+    # method name is kept as that second child, so clearing the op name leaves
+    # a plain method call whose result is stored back. A target that is not a
+    # plain variable is bound to a temporary so it is evaluated once.
     method IMPL-INLINE-DOT-ASSIGN(Mu $call) {
-        my $target := $call[0];
+        my $target := nqp::atpos($call,0);
         $call.name('');
-        if nqp::istype($target, QAST::Var) {
+        if nqp::istype($target,QAST::Var) {
             QAST::Op.new(:op<p6store>, $target, $call)
         }
         else {
-            $target := $call.shift;
             my str $name := QAST::Node.unique('dot_assign');
-            $call.unshift(QAST::Var.new(:name($name), :scope<local>));
+            nqp::bindpos($call,0,QAST::Var.new(:$name, :scope<local>));
+
             QAST::Stmt.new(
-                QAST::Op.new(:op<bind>,
-                    QAST::Var.new(:name($name), :scope<local>, :decl<var>), $target),
-                QAST::Op.new(:op<p6store>,
-                    QAST::Var.new(:name($name), :scope<local>), $call))
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                $target
+              ),
+              QAST::Op.new(:op<p6store>,
+                QAST::Var.new(:$name, :scope<local>),
+                $call
+              )
+            )
         }
     }
 
     # True when the `soft` pragma is in effect in the enclosing scope. It keeps
     # routines wrappable, so the lowerings stand down.
     method IMPL-IN-SOFT-SCOPE(RakuAST::Resolver $resolver) {
-        nqp::istrue($resolver.find-scope-property(-> $scope { $scope.soft }))
+        $resolver.find-scope-property(-> $scope { $scope.soft })
     }
 
     # True when the operator resolves to the CORE routine itself, the one
@@ -4572,35 +4576,54 @@ class RakuAST::Node {
     # setting is itself being compiled there is no setting to compare
     # with, and any resolved operator the name still reaches is core.
     method IMPL-OPERATOR-IS-CORE(RakuAST::Resolver $resolver, Mu $operator) {
-        CATCH {
-            return False;
+        CATCH { return False }
+
+        if $operator.is-resolved
+          && nqp::isconcrete(
+               my $routine := self.IMPL-DECLARATION-VALUE($operator.resolution)
+             ) {
+            my str $name :=
+              self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator);
+            unless nqp::getlexdyn('$*COMPILING_CORE_SETTING') {
+                my $setting :=
+                  $resolver.resolve-lexical-constant-in-setting($name);
+                return False unless nqp::isconcrete($setting)
+                  && nqp::eqaddr(
+                       nqp::decont($routine),
+                       nqp::decont($setting.compile-time-value)
+                     );
+            }
+            self.IMPL-DECLARATION-CURRENT(
+              $resolver, $name, $operator.resolution
+            )
         }
-        return False unless $operator.is-resolved;
-        my $routine := self.IMPL-DECLARATION-VALUE($operator.resolution);
-        return False unless nqp::isconcrete($routine);
-        my str $name := self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator);
-        unless nqp::istrue(nqp::ifnull(nqp::getlexdyn('$*COMPILING_CORE_SETTING'), 0)) {
-            my $setting := $resolver.resolve-lexical-constant-in-setting($name);
-            return False unless nqp::isconcrete($setting)
-                && nqp::eqaddr(nqp::decont($routine), nqp::decont($setting.compile-time-value));
+        else {
+            False
         }
-        self.IMPL-DECLARATION-CURRENT($resolver, $name, $operator.resolution) ?? True !! False
     }
 
     # The lexical name an operator node spells from its category and symbol.
-    method IMPL-OPERATOR-LEXICAL-NAME(RakuAST::Resolver $resolver, Mu $operator) {
-        my str $category := nqp::istype($operator, RakuAST::Postfix) ?? '&postfix'
-                         !! nqp::istype($operator, RakuAST::Prefix)  ?? '&prefix'
-                         !! '&infix';
-        $category ~ $resolver.IMPL-CANONICALIZE-PAIR($operator.operator)
+    method IMPL-OPERATOR-LEXICAL-NAME(
+      RakuAST::Resolver $resolver,
+                     Mu $operator
+    ) {
+        '&'
+          ~ $operator.category
+          ~ $resolver.IMPL-CANONICALIZE-PAIR($operator.operator)
     }
 
     # Whether an operator's name still resolves to the routine the operator
     # resolved to at parse time.
-    method IMPL-OPERATOR-RESOLUTION-CURRENT(RakuAST::Resolver $resolver, Mu $operator) {
-        return 0 unless $operator.is-resolved;
-        self.IMPL-DECLARATION-CURRENT($resolver,
-            self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator), $operator.resolution)
+    method IMPL-OPERATOR-RESOLUTION-CURRENT(
+      RakuAST::Resolver $resolver,
+                     Mu $operator
+    ) {
+        $operator.is-resolved
+          && self.IMPL-DECLARATION-CURRENT(
+               $resolver,
+               self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator),
+               $operator.resolution
+             )
     }
 
     # Whether a name still resolves, in the scope of the node being

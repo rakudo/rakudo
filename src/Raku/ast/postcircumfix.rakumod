@@ -4,7 +4,9 @@
 # A marker for all postcircumfixes. These each have relatively special
 # compilation, so they get distinct nodes.
 class RakuAST::Postcircumfix
-  is RakuAST::Postfixish { }
+  is RakuAST::Postfixish {
+    method category() { 'postcircumfix' }
+}
 
 class RakuAST::Postcircumfix::Index
   is RakuAST::Postcircumfix

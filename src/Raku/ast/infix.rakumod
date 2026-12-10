@@ -8,6 +8,7 @@ class RakuAST::Infixish
 {
     method is-pure()       { True  }
     method short-circuit() { False }
+    method category() { 'infix' }
 
     method IMPL-LIST-INFIX-QAST(
       RakuAST::IMPL::QASTContext $context,

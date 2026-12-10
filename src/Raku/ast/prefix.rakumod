@@ -19,6 +19,8 @@ class RakuAST::Prefixish
 
     method is-pure() { True }
 
+    method category() { 'prefix' }
+
     method IMPL-OPERATOR() {
         nqp::die('IMPL-OPERATOR not implemented on ' ~ self.HOW.name(self));
     }

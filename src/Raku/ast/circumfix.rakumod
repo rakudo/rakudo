@@ -14,6 +14,8 @@ class RakuAST::Circumfix::Parentheses
         $obj
     }
 
+    method category() { 'circumfix' }
+
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         # Avoid worries about sink context since parentheses may just be used
         # for syntactic grouping. Unless it's an empty list, then there's no one

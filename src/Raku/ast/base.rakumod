@@ -2988,42 +2988,62 @@ class RakuAST::Node {
     # in a short-circuit chain, disjunctive for an any junction and
     # conjunctive for an all one. A topic that turns out to be a
     # concrete Junction matches the junction matcher in full instead.
-    method IMPL-JUNCTION-TYPEMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu @data, Mu $Junction, int $negated) {
-        my $matcher := @data[0];
-        my int $all := @data[1];
-        my @types := @data[2];
+    method IMPL-JUNCTION-TYPEMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $topic-qast,
+                              Mu @data,
+                              Mu $Junction,
+                             int $negated
+    ) {
+        my $matcher  := nqp::atpos(@data,0);
+        my str $op   := nqp::atpos(@data,1) ?? 'if' !! 'unless';
+        my @types    := nqp::atpos(@data,2);
+        my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
+
         $context.ensure-sc($matcher);
         $context.ensure-sc($Junction);
-        my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
         $context.ensure-sc($neg-bool);
-        my str $tmp := QAST::Node.unique('juncmatch_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $check := nqp::null();
+
+        my str $name := QAST::Node.unique('juncmatch_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+        my $check    := nqp::null;
+
         my int $i := nqp::elems(@types);
         while --$i >= 0 {
-            my $type := nqp::atpos(@types, $i);
-            $context.ensure-sc($type);
-            my $istype := QAST::Op.new( :op<istype>, $topic,
-                QAST::WVal.new( :value($type) ));
+            $context.ensure-sc(my $type := nqp::atpos(@types,$i));
+
+            my $istype := QAST::Op.new(:op<istype>,
+              $topic,
+              QAST::WVal.new(:value($type))
+            );
             $check := nqp::isnull($check)
-                ?? $istype
-                !! QAST::Op.new( :op($all ?? 'if' !! 'unless'), $istype, $check );
+              ?? $istype
+              !! QAST::Op.new(:$op, $istype, $check);
         }
-        $check := QAST::Op.new( :op<not_i>, $check ) if $negated;
+
+        $check := QAST::Op.new(:op<not_i>, $check) if $negated;
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
-            QAST::Op.new( :op<if>,
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<istype>, $topic,
-                        QAST::WVal.new( :value($Junction) ) ),
-                    QAST::Op.new( :op<isconcrete>, $topic )),
-                QAST::Op.new( :op<callmethod>, :name<BOOLIFY-ACCEPTS>,
-                    $topic,
-                    QAST::WVal.new( :value($matcher) ),
-                    QAST::WVal.new( :value($neg-bool) )),
-                QAST::Op.new( :op<hllbool>, $check )))
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $topic-qast
+          ),
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<istype>,
+                $topic,
+                QAST::WVal.new(:value($Junction))
+              ),
+              QAST::Op.new(:op<isconcrete>, $topic)
+            ),
+            QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
+              $topic,
+              QAST::WVal.new(:value($matcher)),
+              QAST::WVal.new(:value($neg-bool))
+            ),
+            QAST::Op.new(:op<hllbool>, $check)
+          )
+        )
     }
 
     method IMPL-TRY-JUNCTION-FOLD(RakuAST::Resolver $resolver, Mu $cond) {

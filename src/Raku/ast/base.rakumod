@@ -2311,13 +2311,13 @@ class RakuAST::Node {
         $cond
     }
 
-
     # Whether a conditional op passes its condition to this branch, the way
     # NQP decides it.
     method IMPL-BRANCH-TAKES-CONDITION(Mu $branch) {
-        nqp::istype($branch, QAST::Block)
+        nqp::istype($branch,QAST::Block)
           && ($branch.arity > 0 || $branch.ann('count'))
-          && ($branch.blocktype eq 'immediate' || $branch.blocktype eq 'immediate_static')
+          && ($branch.blocktype eq 'immediate'
+                || $branch.blocktype eq 'immediate_static')
     }
 
     # Descend a condition's value path through statement wrappers, and
@@ -2328,31 +2328,32 @@ class RakuAST::Node {
     # boolification coerces any other operand itself, and dropping it
     # would change what the branch tests.
     method IMPL-STRIP-BOOL-CONDITION(Mu $node) {
-        if nqp::istype($node, QAST::Op) {
+        if nqp::istype($node,QAST::Op) {
             my str $op := $node.op;
             if $op eq 'hllbool' {
                 my $child := nqp::atpos($node.list, 0);
                 return $child
-                    if nqp::istype($child, QAST::IVal)
-                    || nqp::istype($child, QAST::Op) && nqp::eqat($child.op, '_i', -2);
+                    if nqp::istype($child,QAST::IVal)
+                    || nqp::istype($child,QAST::Op)
+                         && nqp::eqat($child.op,'_i',-2);
             }
             elsif $op eq 'p6typecheckrv' {
-                return self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list, 0));
+                return self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list,0));
             }
         }
-        elsif nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
-            my int $n := nqp::elems($node.list);
-            if $n {
-                my $rc := $node.resultchild;
+        elsif nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
+            if (my int $n := $node.elems) {
+                my $rc      := $node.resultchild;
                 my int $idx := nqp::defined($rc) ?? $rc !! $n - 1;
-                my $inner := self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list, $idx));
+                my $inner :=
+                  self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list,$idx));
                 unless nqp::isnull($inner) {
-                    nqp::bindpos($node.list, $idx, $inner);
+                    nqp::bindpos($node.list,$idx,$inner);
                     return $node;
                 }
             }
         }
-        nqp::null()
+        nqp::null
     }
 
     # Mark a call whose argument types decide the dispatch at compile time.
@@ -2367,27 +2368,32 @@ class RakuAST::Node {
     # alone: a link inside a longer chain takes part in the chain op
     # protocol, which an inlined body no longer would.
     method IMPL-MARK-CT-DISPATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil if $resolver.IMPL-STRUCTURAL-WALK;
-        return Nil if nqp::istrue(nqp::ifnull(nqp::getlexdyn('$*NO-CT-DISPATCH'), 0));
         my $target;
         my @args;
         my str $lexname;
-        if nqp::istype($expr, RakuAST::Call::Name) {
+
+        return Nil
+          if $resolver.IMPL-STRUCTURAL-WALK
+          || nqp::getlexdyn('$*NO-CT-DISPATCH');
+
+        if nqp::istype($expr,RakuAST::Call::Name) {
             return Nil unless $expr.name.is-identifier
-                && $expr.is-resolved
-                && !$expr.feed-stage;
+              && $expr.is-resolved
+              && !$expr.feed-stage;
             return Nil if nqp::isconcrete($expr.args.invocant);
+
             my $arg-list := $expr.args;
             for self.IMPL-UNWRAP-LIST($arg-list.args) {
-                return Nil if nqp::istype($_, RakuAST::NamedArg)
-                    || $arg-list.IMPL-IS-FLATTENING($_);
+                return Nil if nqp::istype($_,RakuAST::NamedArg)
+                  || $arg-list.IMPL-IS-FLATTENING($_);
                 nqp::push(@args, $_);
             }
             $target := $expr;
             $lexname := '&' ~ $expr.name.canonicalize;
             $target.IMPL-CLEAR-CT-INLINE-CANDIDATE();
         }
-        elsif nqp::istype($expr, RakuAST::ApplyInfix) {
+
+        elsif nqp::istype($expr,RakuAST::ApplyInfix) {
             my $infix := $expr.infix;
             # A native compound assignment compiles its base operator
             # itself, so the base is what takes the mark.
@@ -2395,9 +2401,12 @@ class RakuAST::Node {
                 && $infix.IMPL-COMPILES-BASE-OPERATOR($expr.left) {
                 $infix := $infix.infix;
             }
-            return Nil unless nqp::istype($infix, RakuAST::Infix) && $infix.is-resolved;
+            return Nil
+              unless nqp::istype($infix,RakuAST::Infix)
+              && $infix.is-resolved;
             return Nil if nqp::elems($expr.colonpairs);
-            my $left := $expr.left;
+
+            my $left  := $expr.left;
             my $right := $expr.right;
             if $infix.properties.chain {
                 # An operand that is itself a chain link makes this a longer
@@ -2406,26 +2415,22 @@ class RakuAST::Node {
                 # and possibly marked, before this node was offered, so the
                 # decision they took is withdrawn here.
                 my int $linked;
-                if nqp::istype($left, RakuAST::ApplyInfix)
-                    && nqp::istype($left.infix, RakuAST::Infixish)
-                    && $left.infix.properties.chain {
-                    $left.infix.IMPL-CLEAR-CT-INLINE-CANDIDATE()
-                        if nqp::istype($left.infix, RakuAST::Infix);
-                    $linked := 1;
-                }
-                if nqp::istype($right, RakuAST::ApplyInfix)
-                    && nqp::istype($right.infix, RakuAST::Infixish)
-                    && $right.infix.properties.chain {
-                    $right.infix.IMPL-CLEAR-CT-INLINE-CANDIDATE()
-                        if nqp::istype($right.infix, RakuAST::Infix);
-                    $linked := 1;
+                for $left, $right -> $node {
+                    if nqp::istype($node,RakuAST::ApplyInfix)
+                      && nqp::istype((my $ish := $node.infix),RakuAST::Infixish)
+                      && $ish.properties.chain {
+                        $ish.IMPL-CLEAR-CT-INLINE-CANDIDATE
+                          if nqp::istype($ish,RakuAST::Infix);
+                        $linked := 1;
+                    }
                 }
                 return Nil if $linked;
             }
-            nqp::push(@args, $left);
-            nqp::push(@args, $right);
+            nqp::push(@args,$left);
+            nqp::push(@args,$right);
             $target := $infix;
-            $lexname := '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator);
+            $lexname :=
+              '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator);
             $target.IMPL-CLEAR-CT-INLINE-CANDIDATE();
         }
         else {
@@ -2436,44 +2441,52 @@ class RakuAST::Node {
         # resolved to and dispatches every use in its scope, so the
         # dispatch is decided against the declaration the scope holds.
         my $resolution := $target.resolution;
-        if nqp::istype($resolution, RakuAST::Declaration::External::Setting) {
+        if nqp::istype($resolution,RakuAST::Declaration::External::Setting) {
             my $current := $resolver.resolve-lexical($lexname);
             $resolution := $current if nqp::isconcrete($current);
         }
-        return Nil unless self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $lexname);
+        return Nil unless self.IMPL-RESOLUTION-BOUND-ONCE(
+          $resolver, $resolution, $lexname
+        );
         my $routine := self.IMPL-DECLARATION-VALUE($resolution);
         return Nil unless nqp::isconcrete($routine)
-            && nqp::istype($routine, Routine)
-            && nqp::can($routine, 'signature');
+          && nqp::istype($routine,Routine)
+          && nqp::can($routine,'signature');
 
         my @info := self.IMPL-CT-ARG-TYPES($resolver, @args);
         return Nil unless nqp::elems(@info);
-        my @types := @info[0];
-        my @flags := @info[1];
+        my @types := nqp::atpos(@info,0);
+        my @flags := nqp::atpos(@info,1);
 
         my $chosen;
-        if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher {
-            return Nil unless nqp::can($routine, 'onlystar') && $routine.onlystar;
+        if nqp::can($routine,'is_dispatcher') && $routine.is_dispatcher {
+            return Nil
+              unless nqp::can($routine,'onlystar')
+              && $routine.onlystar;
+
             my int $proto-ok;
             my @multi-result;
             try {
-                $proto-ok := nqp::p6trialbind($routine.signature, @types, @flags);
+                $proto-ok := nqp::p6trialbind($routine.signature,@types,@flags);
                 @multi-result := $routine.analyze_dispatch(@types, @flags);
             }
             return Nil unless $proto-ok == 1
-                && nqp::elems(@multi-result)
-                && nqp::atpos(@multi-result, 0) == 1;
-            $chosen := nqp::atpos(@multi-result, 1);
+              && nqp::elems(@multi-result)
+              && nqp::atpos(@multi-result,0) == 1;
+            $chosen := nqp::atpos(@multi-result,1);
         }
         else {
             my int $ct-result;
-            try $ct-result := nqp::p6trialbind($routine.signature, @types, @flags);
-            return Nil unless $ct-result == 1;
-            $chosen := $routine;
+            try $ct-result :=
+              nqp::p6trialbind($routine.signature,@types,@flags);
+            $ct-result == 1
+              ?? ($chosen := $routine)
+              !! (return Nil)
         }
-        return Nil if nqp::can($chosen, 'soft') && $chosen.soft;
-        $target.IMPL-SET-CT-INLINE-CANDIDATE($chosen);
-        Nil
+
+        nqp::can($chosen,'soft') && $chosen.soft
+          ?? Nil
+          !! $target.IMPL-SET-CT-INLINE-CANDIDATE($chosen)
     }
 
     # The statically known type of this node in argument position: its
@@ -2485,20 +2498,23 @@ class RakuAST::Node {
     # argument rather than constraining it, so it stays whole.
     method IMPL-STATIC-ARG-TYPE() {
         my $type := self.return-type;
-        if $type =:= Mu
-            && nqp::istype(self, RakuAST::Var::Lexical)
-            && self.is-resolved
-            && nqp::istype(self.resolution, RakuAST::ParameterTarget::Var)
-            && nqp::isconcrete(self.resolution.declaration) {
-            try $type := self.resolution.declaration.return-type;
+        if nqp::eqaddr($type,Mu)
+         && nqp::istype(self,RakuAST::Var::Lexical)
+         && self.is-resolved
+         && nqp::istype(
+              (my $resolution := self.resolution),
+              RakuAST::ParameterTarget::Var
+            )
+         && nqp::isconcrete(my $declaration := $resolution.declaration) {
+            try $type := $declaration.return-type;
             my int $stripped := 1;
             while $stripped {
                 $stripped := 0;
-                if nqp::istype($type.HOW, Metamodel::DefiniteHOW) {
+                if nqp::istype($type.HOW,Metamodel::DefiniteHOW) {
                     $type := $type.HOW.base_type($type);
                     $stripped := 1;
                 }
-                elsif nqp::istype($type.HOW, Metamodel::SubsetHOW) {
+                elsif nqp::istype($type.HOW,Metamodel::SubsetHOW) {
                     $type := $type.HOW.refinee($type);
                     $stripped := 1;
                 }
@@ -2519,9 +2535,9 @@ class RakuAST::Node {
     # that adopts the other argument's native representation, or null.
     method IMPL-NATIVE-PAIRED-LITERAL-OF(Mu $a, Mu $b) {
         if nqp::isconcrete($a)
-             && nqp::istype($a,RakuAST::Node)
-             && nqp::isconcrete($b)
-             && nqp::istype($b,RakuAST::Node) {
+          && nqp::istype($a,RakuAST::Node)
+          && nqp::isconcrete($b)
+          && nqp::istype($b,RakuAST::Node) {
             my int $a-primspec := $a.IMPL-PRIMSPEC;
             my int $b-primspec := $b.IMPL-PRIMSPEC;
 
@@ -2553,9 +2569,9 @@ class RakuAST::Node {
     method IMPL-TO-QAST-ARG(RakuAST::IMPL::QASTContext $context) {
         my $qast := self.IMPL-TO-QAST($context);
         self.IMPL-PRIMSPEC
-          && nqp::istype($qast, QAST::Want)
-          && nqp::elems($qast.list) >= 3
-            ?? $qast.list[2]
+          && nqp::istype($qast,QAST::Want)
+          && $qast.elems >= 3
+            ?? nqp::atpos($qast.list,2)
             !! $qast
     }
 
@@ -2627,26 +2643,32 @@ class RakuAST::Node {
     # is entered many times and each entry may bind a fresh clone. Nor
     # does a Code value compiled under the soft pragma, so it stays
     # wrappable.
-    method IMPL-RESOLUTION-BOUND-ONCE(RakuAST::Resolver $resolver, Mu $decl, str $name) {
+    method IMPL-RESOLUTION-BOUND-ONCE(
+      RakuAST::Resolver $resolver,
+                     Mu $decl,
+                    str $name
+    ) {
         # A routine's name is visible throughout its scope, so a user
         # declaration parsed after the use shadows the setting's. Any
         # other name is visible from its declaration on, so the stored
         # resolution stands.
-        if nqp::istype($decl, RakuAST::Declaration::External::Setting) {
-            return 1 unless nqp::eqat($name, '&', 0);
-            return self.IMPL-DECLARATION-CURRENT($resolver, $name, $decl);
+        if nqp::istype($decl,RakuAST::Declaration::External::Setting) {
+            return nqp::eqat($name,'&',0)
+              ?? self.IMPL-DECLARATION-CURRENT($resolver, $name, $decl)
+              !! 1;
         }
 
         my $routine := self.IMPL-DECLARATION-VALUE($decl);
         return 0 unless nqp::isconcrete($routine);
+
         # The check fails open like the other soft guards. A Code that
         # cannot answer soft cannot be wrapped either, and the
         # published method cache of a mixin type in the setting under
         # compilation can miss the methods the setting itself adds.
         # A structural walk skips the probe, since the setting's own
         # routines are never soft.
-        if nqp::istype($routine, Code) && !$resolver.IMPL-STRUCTURAL-WALK {
-            return 0 if nqp::can($routine, 'soft') && $routine.soft;
+        if nqp::istype($routine,Code) && !$resolver.IMPL-STRUCTURAL-WALK {
+            return 0 if nqp::can($routine,'soft') && $routine.soft;
         }
 
         # The nearest scope declaring the name must be the outermost one, and
@@ -2681,9 +2703,7 @@ class RakuAST::Node {
     # infinite literal compares by identity instead, and a user ACCEPTS
     # candidate that could take a concrete matcher keeps the dispatch.
     method IMPL-LITMATCH-DATA(RakuAST::Resolver $resolver, Mu $matcher) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
         my int $string;
         if nqp::istype($matcher, RakuAST::StrLiteral) {
             $string := 1;
@@ -2719,11 +2739,9 @@ class RakuAST::Node {
     # known topic decides the match now through the literal's own ACCEPTS.
     # Otherwise the reduced comparison is marked for code generation.
     method IMPL-COLLAPSE-LITMATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return $expr;
-        }
+        CATCH { return $expr }
 
+        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
         my $infix := $expr.infix;
         return $expr unless nqp::istype($infix, RakuAST::Infix)
@@ -2782,39 +2800,54 @@ class RakuAST::Node {
     # An undefined topic answers without comparing, since the coercions
     # would warn on it, and a topic that turns out to be a concrete
     # Junction autothreads over the literal's ACCEPTS instead.
-    method IMPL-LITMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu @data, int $negated) {
-        my $value    := @data[0];
-        my $eq       := @data[1];
-        my $junction := @data[2];
-        $context.ensure-sc($value);
-        $context.ensure-sc($eq);
-        $context.ensure-sc($junction);
+    method IMPL-LITMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast,
+                              Mu @data,
+                             int $negated
+    ) {
+        $context.ensure-sc(my $value    := nqp::atpos(@data,0));
+        $context.ensure-sc(my $eq       := nqp::atpos(@data,1));
+        $context.ensure-sc(my $junction := nqp::atpos(@data,2));
+
         my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
         $context.ensure-sc($neg-bool);
-        my str $tmp := QAST::Node.unique('litmatch_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $cmp := QAST::Op.new( :op<call>,
-            QAST::WVal.new( :value($eq) ),
-            $topic,
-            QAST::WVal.new( :value($value) ));
-        $cmp := QAST::Op.new( :op<callmethod>, :name<not>, $cmp ) if $negated;
+
+        my str $name := QAST::Node.unique('litmatch_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+        my $cmp := QAST::Op.new(:op<call>,
+          QAST::WVal.new(:value($eq) ),
+          $topic,
+          QAST::WVal.new(:$value)
+        );
+        $cmp := QAST::Op.new(:op<callmethod>, :name<not>,$cmp)
+          if $negated;
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $qast
+          ),
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<istype>,
+                $topic,
+                QAST::WVal.new(:value($junction))
+              ),
+              QAST::Op.new(:op<isconcrete>, $topic)
+            ),
+            QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
+              $topic,
+              QAST::WVal.new(:$value),
+              QAST::WVal.new(:value($neg-bool))
+            ),
             QAST::Op.new( :op<if>,
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<istype>, $topic,
-                        QAST::WVal.new( :value($junction) ) ),
-                    QAST::Op.new( :op<isconcrete>, $topic )),
-                QAST::Op.new( :op<callmethod>, :name<BOOLIFY-ACCEPTS>,
-                    $topic,
-                    QAST::WVal.new( :value($value) ),
-                    QAST::WVal.new( :value($neg-bool) )),
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<isconcrete>, $topic ),
-                    $cmp,
-                    QAST::WVal.new( :value($neg-bool) ))))
+              QAST::Op.new(:op<isconcrete>, $topic),
+              $cmp,
+              QAST::WVal.new(:value($neg-bool))
+            )
+          )
+        )
     }
 
     # Mark a chaining comparison in boolean position whose operand is a

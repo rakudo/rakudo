@@ -2108,14 +2108,19 @@ class RakuAST::Node {
     # inlined metaop declares), while a block registers its frame per
     # compilation. Such operands keep the plain STORE call.
     method IMPL-QAST-SAFE-TO-RECOMPILE(Mu $qast) {
-        return 0 if nqp::istype($qast, QAST::Block);
-        return 0 if nqp::istype($qast, QAST::Var) && $qast.decl;
-        if nqp::istype($qast, QAST::Node) {
+        if nqp::istype($qast,QAST::Block)
+          || (nqp::istype($qast,QAST::Var) && $qast.decl) {
+            0
+        }
+        elsif nqp::istype($qast,QAST::Node) {
             for @($qast) {
                 return 0 unless self.IMPL-QAST-SAFE-TO-RECOMPILE($_);
             }
+            1
         }
-        1
+        else {
+            1
+        }
     }
 
     # The lowered initialization of a plain array from a comma list: fill a
@@ -2132,124 +2137,113 @@ class RakuAST::Node {
     # Array: the declared container can be replaced by a bind, so the
     # assignment form cannot rely on the declaration's shape.
     method IMPL-ARRAY-INIT-QAST(Mu $var-qast, Mu $comma-qast, Mu $fallback?) {
-        return nqp::null() if $*COMPILING_CORE_SETTING;
-        return nqp::null() unless nqp::istype($var-qast, QAST::Var)
-            && nqp::istype($comma-qast, QAST::Op)
-            && ($comma-qast.op eq 'call' || $comma-qast.op eq 'callstatic')
-            && $comma-qast.name eq '&infix:<,>';
+        return nqp::null if $*COMPILING_CORE_SETTING;
+        return nqp::null unless nqp::istype($var-qast,QAST::Var)
+          && nqp::istype($comma-qast,QAST::Op)
+          && ($comma-qast.op eq 'call' || $comma-qast.op eq 'callstatic')
+          && $comma-qast.name eq '&infix:<,>';
+
         for @($comma-qast) {
-            return nqp::null() if $_.named;
-            return nqp::null()
-                if nqp::isconcrete($fallback)
-                && !self.IMPL-QAST-SAFE-TO-RECOMPILE($_);
+            return nqp::null
+              if $_.named
+              || (nqp::isconcrete($fallback)
+                   && !self.IMPL-QAST-SAFE-TO-RECOMPILE($_));
         }
 
-        my $Reifier := nqp::atkey(nqp::who(List), 'Reifier');
-        my $future := QAST::Op.new( :op<list> );
+        my $Reifier := nqp::atkey(nqp::who(List),'Reifier');
+        my $future := QAST::Op.new(:op<list>);
         $future.set_children(@($comma-qast));
+
         my $buf    := QAST::Node.unique('array_init_buf');
         my $old    := QAST::Node.unique('array_init_old');
         my $target := QAST::Node.unique('array_init_target');
         my $todo   := QAST::Node.unique('array_init_todo');
         my $init := QAST::Stmts.new(
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($buf), :scope<local>, :decl<var>),
-                QAST::Op.new(:op<create>,
-                    QAST::WVal.new(:value(IterationBuffer))),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($buf), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<create>,
+              QAST::WVal.new(:value(IterationBuffer))
             ),
-            # The reification target wraps whatever buffer the variable
-            # holds, so the fresh buffer goes in just to mint it and the
-            # old one comes right back.
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($old), :scope<local>, :decl<var>),
-                QAST::Op.new(
-                    :op<getattr>,
-                    $var-qast,
-                    QAST::WVal.new(:value(List)),
-                    QAST::SVal.new(:value('$!reified')),
+          ),
+          # The reification target wraps whatever buffer the variable
+          # holds, so the fresh buffer goes in just to mint it and the
+          # old one comes right back.
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($old), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<getattr>,
+              $var-qast,
+              QAST::WVal.new(:value(List)),
+              QAST::SVal.new(:value('$!reified')),
+            ),
+          ),
+          QAST::Op.new(:op<bindattr>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!reified')),
+            QAST::Var.new(:name($buf), :scope<local>),
+          ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($target), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<callmethod>, :name<reification-target>,
+              $var-qast,
+            ),
+          ),
+          QAST::Op.new(:op<bindattr>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!reified')),
+            QAST::Var.new(:name($old), :scope<local>),
+          ),
+          # The operands evaluate here, inside the future list, and the
+          # eager part of the reification runs right after, both against
+          # the variable's old content.
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($todo), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<p6bindattrinvres>,
+              QAST::Op.new(:op<p6bindattrinvres>,
+                QAST::Op.new(:op<p6bindattrinvres>,
+                  QAST::Op.new(:op<create>,
+                    QAST::WVal.new(:value($Reifier))
+                  ),
+                  QAST::WVal.new(:value($Reifier)),
+                  QAST::SVal.new(:value('$!reified')),
+                  QAST::Var.new(:name($buf), :scope<local>),
                 ),
+                QAST::WVal.new(:value($Reifier)),
+                QAST::SVal.new(:value('$!reification-target')),
+                QAST::Var.new(:name($target), :scope<local>),
+              ),
+              QAST::WVal.new(:value($Reifier)),
+              QAST::SVal.new(:value('$!future')),
+              $future,
             ),
-            QAST::Op.new(
-                :op<bindattr>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!reified')),
-                QAST::Var.new(:name($buf), :scope<local>),
-            ),
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($target), :scope<local>, :decl<var>),
-                QAST::Op.new(
-                    :op<callmethod>, :name('reification-target'),
-                    $var-qast,
-                ),
-            ),
-            QAST::Op.new(
-                :op<bindattr>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!reified')),
-                QAST::Var.new(:name($old), :scope<local>),
-            ),
-            # The operands evaluate here, inside the future list, and the
-            # eager part of the reification runs right after, both against
-            # the variable's old content.
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($todo), :scope<local>, :decl<var>),
-                QAST::Op.new(
-                    :op<p6bindattrinvres>,
-                    QAST::Op.new(
-                        :op<p6bindattrinvres>,
-                        QAST::Op.new(
-                            :op<p6bindattrinvres>,
-                            QAST::Op.new(:op<create>,
-                                QAST::WVal.new(:value($Reifier))),
-                            QAST::WVal.new(:value($Reifier)),
-                            QAST::SVal.new(:value('$!reified')),
-                            QAST::Var.new(:name($buf), :scope<local>),
-                        ),
-                        QAST::WVal.new(:value($Reifier)),
-                        QAST::SVal.new(:value('$!reification-target')),
-                        QAST::Var.new(:name($target), :scope<local>),
-                    ),
-                    QAST::WVal.new(:value($Reifier)),
-                    QAST::SVal.new(:value('$!future')),
-                    $future,
-                ),
-            ),
-            QAST::Op.new(
-                :op<callmethod>, :name('reify-until-lazy'),
-                QAST::Var.new(:name($todo), :scope<local>),
-            ),
-            QAST::Op.new(
-                :op<bindattr>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!todo')),
-                QAST::Var.new(:name($todo), :scope<local>),
-            ),
-            QAST::Op.new(
-                :op<p6bindattrinvres>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!reified')),
-                QAST::Var.new(:name($buf), :scope<local>),
-            ),
+          ),
+          QAST::Op.new(:op<callmethod>, :name<reify-until-lazy>,
+            QAST::Var.new(:name($todo), :scope<local>),
+          ),
+          QAST::Op.new(:op<bindattr>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!todo')),
+            QAST::Var.new(:name($todo), :scope<local>),
+          ),
+          QAST::Op.new(:op<p6bindattrinvres>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!reified')),
+            QAST::Var.new(:name($buf), :scope<local>),
+          ),
         );
         $init.nosink(1);
+
         if nqp::isconcrete($fallback) {
-            $init := QAST::Op.new(
-                :op<if>,
-                QAST::Op.new(
-                    :op<eqaddr>,
-                    QAST::Op.new( :op<what_nd>, $var-qast ),
-                    QAST::WVal.new(:value(Array)),
-                ),
-                $init,
-                $fallback,
+            $init := QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<eqaddr>,
+                QAST::Op.new(:op<what_nd>, $var-qast),
+                QAST::WVal.new(:value(Array)),
+              ),
+              $init,
+              $fallback
             );
             $init.nosink(1);
         }
@@ -2263,20 +2257,21 @@ class RakuAST::Node {
     # optimize pass running. A with or when part tests something other
     # than truth, so code generation only rewrites plain if parts.
     method IMPL-MARK-NATIVE-CONDITION(RakuAST::Resolver $resolver, Mu $expr) {
-        if nqp::istype($expr, RakuAST::Statement::Loop)
-            || nqp::istype($expr, RakuAST::Statement::IfWith)
-            || nqp::istype($expr, RakuAST::Statement::Unless) {
-            $expr.IMPL-SET-NATIVE-CONDITION();
+        if nqp::istype($expr,RakuAST::Statement::Loop)
+          || nqp::istype($expr,RakuAST::Statement::IfWith)
+          || nqp::istype($expr,RakuAST::Statement::Unless) {
+            $expr.IMPL-SET-NATIVE-CONDITION;
         }
-        elsif nqp::istype($expr, RakuAST::Statement::Expression) {
+        elsif nqp::istype($expr,RakuAST::Statement::Expression) {
             my $loop := $expr.loop-modifier;
-            $loop.IMPL-SET-NATIVE-CONDITION()
-                if nqp::isconcrete($loop)
-                && nqp::istype($loop, RakuAST::StatementModifier::WhileUntil);
+            $loop.IMPL-SET-NATIVE-CONDITION
+              if nqp::isconcrete($loop)
+              && nqp::istype($loop,RakuAST::StatementModifier::WhileUntil);
+
             my $cond := $expr.condition-modifier;
-            $cond.IMPL-SET-NATIVE-CONDITION()
-                if nqp::isconcrete($cond)
-                && nqp::istype($cond, RakuAST::StatementModifier::IfUnless);
+            $cond.IMPL-SET-NATIVE-CONDITION
+              if nqp::isconcrete($cond)
+              && nqp::istype($cond,RakuAST::StatementModifier::IfUnless);
         }
         Nil
     }
@@ -2287,15 +2282,20 @@ class RakuAST::Node {
     # bare native-int variable reference is read as a value and compared
     # against zero, which is what its boolification comes down to.
     method IMPL-NATIVE-CONDITION-QAST(Mu $cond, Mu $then, Mu $else?) {
+
         # The op passes the condition to a branch that is a block taking an
         # argument, so the condition stays as it is for one.
-        return $cond
-          if self.IMPL-BRANCH-TAKES-CONDITION($then)
-          || self.IMPL-BRANCH-TAKES-CONDITION($else);
-        my $stripped := self.IMPL-STRIP-BOOL-CONDITION($cond);
-        return $stripped unless nqp::isnull($stripped);
-        if nqp::istype($cond, QAST::Var)
-            && nqp::objprimspec($cond.returns) == 1 {
+        if self.IMPL-BRANCH-TAKES-CONDITION($then)
+          || self.IMPL-BRANCH-TAKES-CONDITION($else) {
+            # no action
+        }
+        elsif nqp::not_i(nqp::isnull(
+          my $stripped := self.IMPL-STRIP-BOOL-CONDITION($cond)
+        )) {
+            return $stripped;
+        }
+        elsif nqp::istype($cond,QAST::Var)
+          && nqp::objprimspec($cond.returns) == 1 {
             my str $scope := $cond.scope;
             if $scope eq 'lexicalref' {
                 $cond.scope('lexical');
@@ -2303,13 +2303,14 @@ class RakuAST::Node {
             elsif $scope eq 'attributeref' {
                 $cond.scope('attribute');
             }
-            else {
-                return $cond unless $scope eq 'lexical' || $scope eq 'local';
+            elsif !($scope eq 'lexical' || $scope eq 'local') {
+                return $cond;
             }
-            return QAST::Op.new( :op('isne_i'), $cond, QAST::IVal.new( :value(0) ) );
+            $cond := QAST::Op.new(:op<isne_i>, $cond, QAST::IVal.new);
         }
         $cond
     }
+
 
     # Whether a conditional op passes its condition to this branch, the way
     # NQP decides it.

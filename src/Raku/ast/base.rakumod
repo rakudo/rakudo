@@ -4002,16 +4002,19 @@ class RakuAST::Node {
     # and its relatives do not qualify, and neither do the loop controls,
     # whose control exceptions a CONTROL block can resume the same way.
     method IMPL-STATEMENT-TERMINATES(RakuAST::Resolver $resolver, Mu $stmt) {
-        return 0 unless nqp::istype($stmt, RakuAST::Statement::Expression);
-        return 0 if nqp::isconcrete($stmt.condition-modifier)
-            || nqp::isconcrete($stmt.loop-modifier);
-        my $expr := $stmt.expression;
-        return 0 unless nqp::istype($expr, RakuAST::Call::Name)
-            && $expr.is-resolved
-            && $expr.name.is-identifier
-            && nqp::istype($expr.resolution, RakuAST::Declaration::External::Setting);
-        my str $name := $expr.name.canonicalize;
-        $name eq 'return' || $name eq 'return-rw' || $name eq 'exit'
+        nqp::istype($stmt, RakuAST::Statement::Expression)
+          && !(nqp::isconcrete($stmt.condition-modifier)
+                || nqp::isconcrete($stmt.loop-modifier)
+              )
+          && nqp::istype((my $expr := $stmt.expression),RakuAST::Call::Name)
+          && $expr.is-resolved
+          && nqp::istype(
+               $expr.resolution,
+               RakuAST::Declaration::External::Setting
+             )
+          && $expr.name.is-identifier
+          && (my str $name := $expr.name.canonicalize)
+          && ($name eq 'return' || $name eq 'return-rw' || $name eq 'exit')
     }
 
     # Statements following one that unconditionally leaves never run, so
@@ -4020,53 +4023,60 @@ class RakuAST::Node {
     # phaser statement, whose begin-time registration outlives its
     # position but whose spot in the list is left alone all the same.
     method IMPL-DROP-UNREACHABLE(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
+        CATCH { return Nil }
+
+        if nqp::not_i($resolver.IMPL-AHEAD-OF-UNIT-WALK)
+          && nqp::istype(self,RakuAST::StatementList)
+          && self.IMPL-STATEMENT-TERMINATES($resolver, $expr) {
+            self.IMPL-DROP-UNREACHABLE-IN(
+              self.IMPL-UNWRAP-LIST(self.statements), $expr
+            );
+            self.IMPL-DROP-UNREACHABLE-IN(
+              self.code-statements, $expr
+            );
         }
-        return Nil unless nqp::istype(self, RakuAST::StatementList);
-        return Nil unless self.IMPL-STATEMENT-TERMINATES($resolver, $expr);
-        self.IMPL-DROP-UNREACHABLE-IN(self.IMPL-UNWRAP-LIST(self.statements), $expr);
-        self.IMPL-DROP-UNREACHABLE-IN(self.code-statements, $expr);
         Nil
     }
 
     method IMPL-DROP-UNREACHABLE-IN(Mu $statements, Mu $expr) {
         my int $n := nqp::elems($statements);
-        my int $found := -1;
         my int $i := -1;
-        while ++$i < $n {
-            if nqp::eqaddr(nqp::atpos($statements, $i), $expr) {
-                $found := $i;
-                last;
-            }
-        }
-        return Nil if $found < 0;
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || nqp::eqaddr(nqp::atpos($statements,$i),$expr),
+          nqp::null
+        );
+
+        return Nil if $i == $n;
+
         my @kept;
         my int $dropped;
-        $i := $found;
-        while ++$i < $n {
-            my $following := nqp::atpos($statements, $i);
+        my int $found := $i;
+        while nqp::islt_i(++$i,$n) {
+            my $following := nqp::atpos($statements,$i);
+
             # A phaser's registration, and a CATCH or CONTROL block's
             # installation as the scope's handler, hold wherever the
             # statement sits, so they stay.
-            my int $declarative := nqp::istype($following, RakuAST::Statement::Catch)
-                || nqp::istype($following, RakuAST::Statement::Control)
-                || nqp::istype($following, RakuAST::Statement::Expression)
-                && nqp::istype($following.expression, RakuAST::StatementPrefix::Phaser);
-            if !$declarative && self.IMPL-DROPPABLE($following) {
-                $dropped := 1;
-            }
-            else {
-                nqp::push(@kept, $following);
-            }
+            nqp::istype($following,RakuAST::Statement::Catch)
+              || nqp::istype($following,RakuAST::Statement::Control)
+              || nqp::istype($following,RakuAST::Statement::Expression)
+                   && nqp::istype(
+                        $following.expression,
+                        RakuAST::StatementPrefix::Phaser
+                      )
+              || nqp::not_i(self.IMPL-DROPPABLE($following))
+              ?? nqp::push(@kept,$following)
+              !! ($dropped := 1);
         }
+
         if $dropped {
-            nqp::setelems($statements, $found + 1);
-            for @kept {
-                nqp::push($statements, $_);
+            nqp::setelems($statements,$found + 1);
+            for @kept {  # XXX splice???
+                nqp::push($statements,$_);
             }
         }
+
         Nil
     }
 
@@ -4155,29 +4165,36 @@ class RakuAST::Node {
     # parameterless block runs the same on its own.
     method IMPL-BRANCH-COLLAPSIBLE(Mu $block) {
         nqp::eqaddr($block.WHAT, RakuAST::Block)
-            && !nqp::isconcrete($block.placeholder-signature)
-            && (!nqp::isconcrete($block.signature)
-                || nqp::elems($block.IMPL-UNWRAP-LIST(
-                    $block.signature.parameters)) == 0)
+          && !nqp::isconcrete($block.placeholder-signature)
+          && (!nqp::isconcrete($block.signature)
+               || nqp::elems($block.IMPL-UNWRAP-LIST(
+                    $block.signature.parameters)
+                  ) == 0)
     }
 
     # The taken branch as a statement of its own: a bare block statement
     # runs where it stands and yields its last statement's value, the
     # same way the branch would have.
     method IMPL-BRANCH-STATEMENT(Mu $block) {
-        my $statement := RakuAST::Statement::Expression.new(:expression($block));
-        $statement.mark-block-statement();
+        my $statement :=
+          RakuAST::Statement::Expression.new(:expression($block));
+        $statement.mark-block-statement;
         $statement
     }
 
     # A statement standing where dropped code stood, evaluating to the
     # Empty a branchless conditional evaluates to.
     method IMPL-EMPTY-STATEMENT(RakuAST::Resolver $resolver, Mu $expr) {
-        my $empty := $resolver.resolve-name-constant-in-setting(
-            RakuAST::Name.from-identifier('Empty'));
-        return $expr unless nqp::isconcrete($empty);
-        RakuAST::Statement::Expression.new(
-            :expression(RakuAST::Literal.from-value($empty.compile-time-value)))
+        nqp::isconcrete(
+          my $empty := $resolver.resolve-name-constant-in-setting(
+            RakuAST::Name.from-identifier('Empty')
+          )
+        ) ?? RakuAST::Statement::Expression.new(
+               :expression(
+                 RakuAST::Literal.from-value($empty.compile-time-value)
+               )
+             )
+          !! $expr
     }
 
     # The links of a longer chain take part in the chain op protocol, so
@@ -4192,23 +4209,31 @@ class RakuAST::Node {
     # marks sit outside the soft gate, since a lone link's call
     # dispatches the operator as the chain op does, and pins nothing.
     method IMPL-MARK-CHAIN-LINKS(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix)
-            && nqp::istype($expr.infix, RakuAST::Infixish)
-            && $expr.infix.properties.chain;
-        my int $linked;
-        for [$expr.left, $expr.right] -> $operand {
-            if nqp::istype($operand, RakuAST::ApplyInfix)
-                && nqp::istype($operand.infix, RakuAST::Infixish)
-                && $operand.infix.properties.chain {
-                $linked := 1;
-                $operand.infix.IMPL-CLEAR-SMARTMATCH-MARKS()
-                    if nqp::istype($operand.infix, RakuAST::Infix);
+        if nqp::istype($expr,RakuAST::ApplyInfix)
+          && nqp::istype($expr.infix,RakuAST::Infixish)
+          && $expr.infix.properties.chain {
+            my int $lonelink := 1;
+            for $expr.left, $expr.right -> $operand {
+                if nqp::istype($operand,RakuAST::ApplyInfix)
+                  && nqp::istype(
+                       (my $infix := $operand.infix),
+                       RakuAST::Infixish
+                     )
+                  && $infix.properties.chain {
+                    $lonelink := 0;
+                    $infix.IMPL-CLEAR-SMARTMATCH-MARKS
+                      if nqp::istype($infix,RakuAST::Infix);
+                }
             }
+            my $base := $expr.infix;
+            nqp::while(
+              nqp::istype($base,RakuAST::MetaInfix),
+              $base := $base.infix
+            );
+
+            $base.IMPL-SET-LONE-LINK($lonelink)
+              if nqp::istype($base,RakuAST::Infix);
         }
-        my $base := $expr.infix;
-        $base := $base.infix while nqp::istype($base, RakuAST::MetaInfix);
-        $base.IMPL-SET-LONE-LINK($linked ?? 0 !! 1)
-            if nqp::istype($base, RakuAST::Infix);
         Nil
     }
 
@@ -4218,20 +4243,22 @@ class RakuAST::Node {
     # candidate can intercept. The check replaces evaluating the matcher,
     # so the value comes from IMPL-TRUSTED-COMPILE-TIME-VALUE.
     method IMPL-TYPEMATCH-MATCHER-TYPE(Mu $matcher) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
+
         my $type := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($matcher);
-        return nqp::null() if nqp::isnull($type) || nqp::isconcrete($type);
+        return nqp::null if nqp::isnull($type) || nqp::isconcrete($type);
+
         my $how := $type.HOW;
-        return nqp::null() unless nqp::can($how, 'archetypes');
-        return nqp::null() if $how.archetypes($type).generic;
-        my $accepts := nqp::tryfindmethod($type, 'ACCEPTS');
-        return nqp::null() unless nqp::isconcrete($accepts)
-            && nqp::can($accepts, 'IS-SETTING-ONLY')
-            && nqp::istrue($accepts.IS-SETTING-ONLY(
-                nqp::const::SIG_ELEM_DEFINED_ONLY));
-        $type
+        return nqp::null unless nqp::can($how,'archetypes');
+        return nqp::null if $how.archetypes($type).generic;
+
+        nqp::isconcrete(my $accepts := nqp::tryfindmethod($type, 'ACCEPTS'))
+          && nqp::can($accepts,'IS-SETTING-ONLY')
+          && nqp::istrue($accepts.IS-SETTING-ONLY(
+               nqp::const::SIG_ELEM_DEFINED_ONLY)
+             )
+          ?? $type
+          !! nqp::null
     }
 
     # Mark a when statement, or when statement modifier, whose matcher is
@@ -4241,48 +4268,49 @@ class RakuAST::Node {
     # reduced smartmatch takes for a topic that turns out to be a
     # concrete Junction.
     method IMPL-MARK-WHEN-TYPEMATCH(RakuAST::Resolver $resolver, Mu $expr) {
+        CATCH { return Nil }
+
         return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
-        }
-        my $when;
-        if nqp::istype($expr, RakuAST::Statement::When) {
-            $when := $expr;
-        }
-        elsif nqp::istype($expr, RakuAST::Statement::Expression) {
-            my $cond := $expr.condition-modifier;
-            $when := $cond
-                if nqp::isconcrete($cond)
-                && nqp::istype($cond, RakuAST::StatementModifier::When);
-        }
-        return Nil unless nqp::isconcrete($when);
-        my $matcher := nqp::istype($when, RakuAST::Statement::When)
-            ?? $when.condition
-            !! $when.expression;
-        my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($matcher);
-        if nqp::isnull($type) {
-            if nqp::istype($matcher, RakuAST::Literal) {
+
+        my $when := nqp::istype($expr,RakuAST::Statement::When)
+          ?? $expr
+          !! nqp::istype($expr,RakuAST::Statement::Expression)
+               && nqp::isconcrete(my $cond := $expr.condition-modifier)
+               && nqp::istype($cond,RakuAST::StatementModifier::When)
+            ?? $cond
+            !! (return Nil);
+
+        my $matcher := nqp::istype($when,RakuAST::Statement::When)
+          ?? $when.condition
+          !! $when.expression;
+
+        if nqp::isnull(my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($matcher)) {
+            if nqp::istype($matcher,RakuAST::Literal) {
                 my $data := self.IMPL-LITMATCH-DATA($resolver, $matcher);
                 $when.IMPL-SET-LITMATCH($data) unless nqp::isnull($data);
             }
-            elsif nqp::istype($matcher, RakuAST::ColonPair) {
+            elsif nqp::istype($matcher,RakuAST::ColonPair) {
                 my $data := self.IMPL-PAIRMATCH-DATA($resolver, $matcher);
                 $when.IMPL-SET-PAIRMATCH($data) unless nqp::isnull($data);
             }
             else {
                 my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $matcher);
                 unless nqp::isnull($data) {
-                    my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
+                    my $Junction :=
+                      self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
                     $when.IMPL-SET-JUNCTION-TYPEMATCH($data, $Junction)
-                        unless nqp::isnull($Junction);
+                      unless nqp::isnull($Junction);
                 }
             }
-            return Nil;
         }
-        my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
-        return Nil if nqp::isnull($Junction);
-        $when.IMPL-SET-TYPEMATCH($type,
-            nqp::istype($type, $Junction) ?? nqp::null() !! $Junction);
+        else {
+            my $Junction :=
+              self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
+            $when.IMPL-SET-TYPEMATCH(
+              $type,
+              nqp::istype($type,$Junction) ?? nqp::null !! $Junction
+            ) unless nqp::isnull($Junction);
+        }
         Nil
     }
 
@@ -4291,44 +4319,57 @@ class RakuAST::Node {
     # the branch reads directly. A topic that turns out to be a concrete
     # Junction autothreads over the matcher's ACCEPTS instead, as the full
     # match would.
-    method IMPL-WHEN-TYPEMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu $type, Mu $junction) {
+    method IMPL-WHEN-TYPEMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $topic-qast,
+                              Mu $type,
+                              Mu $junction
+    ) {
         $context.ensure-sc($type);
-        my str $tmp := QAST::Node.unique('when_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $check := QAST::Op.new( :op<istype>, $topic,
-            QAST::WVal.new( :value($type) ) );
+
+        my str $name := QAST::Node.unique('when_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+        my $check    := QAST::Op.new(:op<istype>,
+          $topic,
+          QAST::WVal.new(:value($type))
+        );
+
         unless nqp::isnull($junction) {
             $context.ensure-sc($junction);
-            my $negate-value := nqp::hllboolfor(0, 'Raku');
-            $context.ensure-sc($negate-value);
-            $check := QAST::Op.new(
-                :op<if>,
-                QAST::Op.new(
-                    :op<if>,
-                    QAST::Op.new( :op<istype>, $topic,
-                        QAST::WVal.new( :value($junction) ) ),
-                    QAST::Op.new( :op<isconcrete>, $topic )),
-                QAST::Op.new(
-                    :op<callmethod>, :name<BOOLIFY-ACCEPTS>,
-                    $topic,
-                    QAST::WVal.new( :value($type) ),
-                    QAST::WVal.new( :value($negate-value) )),
-                $check);
+            $context.ensure-sc(my $negate-value := nqp::hllboolfor(0, 'Raku'));
+
+            $check := QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<istype>,
+                  $topic,
+                  QAST::WVal.new(:value($junction))
+                ),
+                QAST::Op.new(:op<isconcrete>, $topic)
+              ),
+              QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
+                $topic,
+                QAST::WVal.new(:value($type)),
+                QAST::WVal.new(:value($negate-value))
+              ),
+              $check
+            );
         }
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
-            $check)
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $topic-qast
+          ),
+          $check
+        )
     }
 
     method IMPL-COLLAPSE-TYPEMATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
         # The checks introspect meta-objects the walk has no say over, so a
         # surprise from an unusual one declines rather than breaks the build.
-        CATCH {
-            return $expr;
-        }
+        CATCH { return $expr }
+
+        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
 
         # A lone application of the smartmatch operator.
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);

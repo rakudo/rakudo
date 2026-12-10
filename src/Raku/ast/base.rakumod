@@ -4634,26 +4634,29 @@ class RakuAST::Node {
     # reaches no declaration for keeps the stored resolution. Asking a
     # declaration without a compile-time value throws, and declining
     # keeps the use at runtime.
-    method IMPL-DECLARATION-CURRENT(RakuAST::Resolver $resolver, str $name, Mu $decl) {
-        CATCH {
-            return 0;
-        }
-        my $value := self.IMPL-DECLARATION-VALUE($decl);
-        return 0 unless nqp::isconcrete($value);
-        my $current := $resolver.resolve-lexical($name);
-        return 1 unless nqp::isconcrete($current);
-        my $current-value := self.IMPL-DECLARATION-VALUE($current);
-        nqp::isconcrete($current-value)
-            && nqp::eqaddr(nqp::decont($value), nqp::decont($current-value)) ?? 1 !! 0
+    method IMPL-DECLARATION-CURRENT(
+      RakuAST::Resolver $resolver,
+                    str $name,
+                     Mu $decl
+    ) {
+        CATCH { return 0 }
+
+        nqp::isconcrete(my $value := self.IMPL-DECLARATION-VALUE($decl))
+          ?? nqp::isconcrete(my $now := $resolver.resolve-lexical($name))
+            ?? nqp::isconcrete(
+                 my $now-value := self.IMPL-DECLARATION-VALUE($now)
+               ) && nqp::eqaddr(nqp::decont($value),nqp::decont($now-value))
+            !! 1
+          !! 0
     }
 
     # The compile-time value a declaration offers, or Mu when it has none.
     method IMPL-DECLARATION-VALUE(Mu $decl) {
         nqp::istype($decl, RakuAST::CompileTimeValue)
-            ?? $decl.compile-time-value
-            !! nqp::can($decl, 'maybe-compile-time-value')
-                ?? $decl.maybe-compile-time-value
-                !! Mu
+          ?? $decl.compile-time-value
+          !! nqp::can($decl,'maybe-compile-time-value')
+            ?? $decl.maybe-compile-time-value
+            !! Mu
     }
 
     # A ternary with a constant condition becomes the branch the condition
@@ -4662,6 +4665,7 @@ class RakuAST::Node {
     # condition is removed as well, so it too must be droppable.
     method IMPL-COLLAPSE-TERNARY(RakuAST::Resolver $resolver, Mu $expr) {
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
+
         return $expr unless nqp::istype($expr, RakuAST::Ternary);
         my int $truth := self.IMPL-CONSTANT-TRUTH($resolver, $expr.condition);
         return $expr if $truth < 0;
@@ -4679,6 +4683,7 @@ class RakuAST::Node {
     # stands in for the runtime test only when the left is droppable.
     method IMPL-COLLAPSE-SHORT-CIRCUIT(RakuAST::Resolver $resolver, Mu $expr) {
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
+
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
         my $infix := $expr.infix;
         return $expr
@@ -4712,16 +4717,14 @@ class RakuAST::Node {
     # program would test. Resolving the value types also declines during
     # early bootstrap, before they are available.
     method IMPL-CONSTANT-TRUTH(RakuAST::Resolver $resolver, Mu $expr) {
-        my $value := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($expr);
-        return -1 if nqp::isnull($value)
-            || !self.IMPL-IMMUTABLE-VALUE($resolver, $value);
-
         # A constant whose .Bool itself throws keeps that throw at runtime,
         # where the program put it, so the collapse declines.
-        CATCH {
-            return -1;
-        }
-        nqp::istrue($value.Bool) ?? 1 !! 0
+        CATCH { return -1 }
+
+        nqp::isnull(my $value := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($expr))
+          || !self.IMPL-IMMUTABLE-VALUE($resolver, $value)
+          ?? -1
+          !! nqp::istrue($value.Bool)
     }
 
     # Whether an expression may serve as an operand for compile-time

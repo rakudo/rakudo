@@ -3700,72 +3700,83 @@ class RakuAST::Node {
     # types, evaluated to the junction it builds. Returns the junction
     # value, whether it is conjunctive, and the types.
     method IMPL-JUNCTION-OF-TYPES(RakuAST::Resolver $resolver, Mu $node) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
+
         my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
         return nqp::null() if nqp::isnull($Junction);
+
         my @types;
         my int $all;
         my $junction;
+
         if $node.has-compile-time-value {
             # The checks replace evaluating the node.
             $junction := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($node);
-            return nqp::null() if nqp::isnull($junction);
-            return nqp::null() unless nqp::isconcrete($junction)
-                && nqp::eqaddr($junction.WHAT, $Junction);
+            return nqp::null if nqp::isnull($junction);
+
+            return nqp::null unless nqp::isconcrete($junction)
+              && nqp::eqaddr($junction.WHAT,$Junction);
             my str $jtype := nqp::getattr($junction, $Junction, '$!type');
-            return nqp::null() unless $jtype eq 'any' || $jtype eq 'all';
+            return nqp::null unless $jtype eq 'any' || $jtype eq 'all';
             $all := $jtype eq 'all';
-            my $states := nqp::getattr($junction, $Junction, '$!eigenstates');
+
+            my $states := nqp::getattr($junction,$Junction,'$!eigenstates');
             my int $n := nqp::elems($states);
             return nqp::null() if $n < 2;
+
             my int $i := -1;
             while ++$i < $n {
                 my $state := nqp::atpos($states, $i);
-                return nqp::null() if nqp::isconcrete($state);
+                return nqp::null if nqp::isconcrete($state);
+
                 my $how := $state.HOW;
-                return nqp::null() unless nqp::can($how, 'archetypes')
-                    && !$how.archetypes($state).generic;
-                my $accepts := nqp::tryfindmethod($state, 'ACCEPTS');
-                return nqp::null() unless nqp::isconcrete($accepts)
-                    && nqp::can($accepts, 'IS-SETTING-ONLY')
-                    && nqp::istrue($accepts.IS-SETTING-ONLY(
-                        nqp::const::SIG_ELEM_DEFINED_ONLY));
-                nqp::push(@types, $state);
+                return nqp::null unless nqp::can($how,'archetypes')
+                  && !$how.archetypes($state).generic;
+
+                my $accepts := nqp::tryfindmethod($state,'ACCEPTS');
+                nqp::isconcrete($accepts)
+                  && nqp::can($accepts,'IS-SETTING-ONLY')
+                  && nqp::istrue($accepts.IS-SETTING-ONLY(
+                      nqp::const::SIG_ELEM_DEFINED_ONLY)
+                     )
+                  ?? nqp::push(@types,$state)
+                  !! (return nqp::null);
             }
         }
         else {
             my $constructor;
             my $operands;
-            if nqp::istype($node, RakuAST::ApplyListInfix) {
+            if nqp::istype($node,RakuAST::ApplyListInfix) {
                 $constructor := $node.infix;
                 $operands := $node.IMPL-UNWRAP-LIST($node.operands);
             }
-            elsif nqp::istype($node, RakuAST::ApplyInfix) {
+            elsif nqp::istype($node,RakuAST::ApplyInfix) {
                 $constructor := $node.infix;
                 $operands := [$node.left, $node.right];
             }
             else {
-                return nqp::null();
+                return nqp::null;
             }
-            return nqp::null() unless nqp::istype($constructor, RakuAST::Infix)
-                && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
-                && nqp::elems($operands) >= 2
-                && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
+
+            return nqp::null() unless nqp::istype($constructor,RakuAST::Infix)
+              && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
+              && nqp::elems($operands) >= 2
+              && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
+
             $all := $op eq '&';
             for $operands {
-                my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($_);
-                return nqp::null() if nqp::isnull($type);
-                nqp::push(@types, $type);
+                nqp::isnull(my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($_))
+                  ?? (return nqp::null)
+                  !! nqp::push(@types,$type);
             }
             # The junction a topic that turns out to be a concrete
             # Junction falls back to matching against.
             my $routine := $constructor.resolution.compile-time-value;
             return nqp::null() unless nqp::isconcrete($routine);
+
             my @args;
             for @types {
-                nqp::push(@args, $_);
+                nqp::push(@args,$_);
             }
             $junction := $routine(|@args);
         }
@@ -3778,19 +3789,23 @@ class RakuAST::Node {
     # or all, of the types. Only a parameter whose declared type keeps a
     # Junction argument autothreading qualifies, so the constraint never
     # sees a junction itself.
-    method IMPL-MARK-PARAM-WHERE-JUNCTION(RakuAST::Resolver $resolver, Mu $expr) {
+    method IMPL-MARK-PARAM-WHERE-JUNCTION(
+      RakuAST::Resolver $resolver,
+                     Mu $expr
+    ) {
+        CATCH { return Nil }
+
         return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
-        }
         return Nil unless nqp::istype($expr, RakuAST::Parameter);
+
         # Only a constraint that is smartmatched rather than called can be
         # a junction of types
         my $written := $expr.where;
         return Nil unless nqp::isconcrete($written)
-            && !nqp::istype($written, RakuAST::Code)
-            && !$written.IMPL-PRIMED;
+          && nqp::not_i(nqp::istype($written,RakuAST::Code))
+          && !$written.IMPL-PRIMED;
         return Nil if self.IMPL-IN-SOFT-SCOPE($resolver);
+
         my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
         return Nil if nqp::isnull($Junction);
 
@@ -3798,12 +3813,12 @@ class RakuAST::Node {
         # constraint itself can see a junction, and a block parameter's
         # implicit Mu is such a type, so the meta-object's word is the
         # one that counts.
-        my $nominal := nqp::getattr($expr.meta-object, Parameter, '$!type');
-        return Nil if nqp::istype($Junction, nqp::decont($nominal));
+        my $nominal := nqp::getattr($expr.meta-object,Parameter,'$!type');
+        return Nil if nqp::istype($Junction,nqp::decont($nominal));
 
         my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $written);
-        return Nil if nqp::isnull($data);
-        $expr.IMPL-SET-WHERE-JUNCTION($data[2], $data[1]);
+        $expr.IMPL-SET-WHERE-JUNCTION($data[2], $data[1])
+          unless nqp::isnull($data);
         Nil
     }
 
@@ -3813,68 +3828,74 @@ class RakuAST::Node {
     # ACCEPTS no user candidate can intercept qualifies, and whose key
     # and boolified value are decided at compile time.
     method IMPL-PAIRMATCH-DATA(RakuAST::Resolver $resolver, Mu $matcher) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
+
         # The reduction replaces evaluating the matcher.
         my $pair := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($matcher);
-        return nqp::null() if nqp::isnull($pair);
-        my $Pair := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Pair');
+        return nqp::null if nqp::isnull($pair);
+
+        my $Pair  := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Pair');
         my $Assoc := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Associative');
-        return nqp::null() if nqp::isnull($Pair) || nqp::isnull($Assoc);
+        return nqp::null if nqp::isnull($Pair) || nqp::isnull($Assoc);
+
         return nqp::null() unless nqp::isconcrete($pair)
-            && nqp::istype($pair, $Pair)
-            && nqp::eqaddr($pair.WHAT, $Pair);
+          && nqp::eqaddr($pair.WHAT,$Pair);
+
         # A thunk claims its code object rather than its result, and a
         # mutable key or value can change before the match runs. A core
         # type object and a block written as the value have a fixed truth.
         my $value := nqp::getattr($pair, $Pair, '$!value');
-        return nqp::null()
-            unless self.IMPL-IMMUTABLE-VALUE($resolver, nqp::getattr($pair, $Pair, '$!key'))
-            && (self.IMPL-IMMUTABLE-VALUE($resolver, $value)
+        return nqp::null
+          unless self.IMPL-IMMUTABLE-VALUE(
+                   $resolver, nqp::getattr($pair,$Pair,'$!key')
+        ) && (self.IMPL-IMMUTABLE-VALUE($resolver, $value)
                 || !nqp::iscont($value) && !nqp::isconcrete($value)
                     && self.IMPL-CORE-VALUE-TYPE($resolver, $value.WHAT)
-                || self.IMPL-BLOCK-VALUED-COLONPAIR($matcher));
-        my $accepts := nqp::tryfindmethod($Pair, 'ACCEPTS');
-        return nqp::null() unless nqp::isconcrete($accepts)
-            && nqp::can($accepts, 'IS-SETTING-ONLY')
-            && nqp::istrue($accepts.IS-SETTING-ONLY(
-                nqp::const::SIG_ELEM_UNDEFINED_ONLY));
-        my str $method := $pair.key.Str;
-        my $expected := $pair.value.Bool;
-        return nqp::null() unless nqp::isconcrete($expected);
-        [$pair, $method, $expected, $Pair, $Assoc]
+                || self.IMPL-BLOCK-VALUED-COLONPAIR($matcher)
+             );
+
+        my $accepts := nqp::tryfindmethod($Pair,'ACCEPTS');
+        return nqp::null unless nqp::isconcrete($accepts)
+          && nqp::can($accepts,'IS-SETTING-ONLY')  # XXX huh??
+          && nqp::istrue($accepts.IS-SETTING-ONLY(
+               nqp::const::SIG_ELEM_UNDEFINED_ONLY)
+             );
+
+        nqp::isconcrete(my $expected := $pair.value.Bool)
+          ?? [$pair, $pair.key.Str, $expected, $Pair, $Assoc]
+          !! nqp::null
     }
 
     # A smartmatch against a compile-time Pair asks the topic the method
     # the key names. Mark the reduced form for code generation.
     method IMPL-COLLAPSE-PAIRMATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return $expr;
-        }
+        CATCH { return $expr }
 
+        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
+
         my $infix := $expr.infix;
-        return $expr unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved;
-        my str $op := $infix.operator;
-        return $expr unless $op eq '~~' || $op eq '!~~';
+        return $expr unless nqp::istype($infix,RakuAST::Infix)
+          && $infix.is-resolved
+          && $infix.IMPL-IS-SMARTMATCHER;
+
         my $left := $expr.left;
-        return $expr if nqp::istype($left, RakuAST::ApplyInfix)
+        return $expr if nqp::istype($left,RakuAST::ApplyInfix)
             && nqp::istype($left.infix, RakuAST::Infixish)
             && $left.infix.properties.chain;
-        return $expr if nqp::istype(self, RakuAST::ApplyInfix)
+
+        return $expr if nqp::istype(self,RakuAST::ApplyInfix)
             && nqp::istype(self.infix, RakuAST::Infixish)
             && self.infix.properties.chain
             && nqp::eqaddr(self.left, $expr);
+
         return $expr unless self.IMPL-OPERATOR-IS-CORE($resolver, $infix);
         return $expr if self.IMPL-IN-SOFT-SCOPE($resolver);
         return $expr if nqp::objprimspec($left.return-type);
 
         my $data := self.IMPL-PAIRMATCH-DATA($resolver, $expr.right);
-        return $expr if nqp::isnull($data);
-        $infix.IMPL-SET-PAIRMATCH($data);
+        $infix.IMPL-SET-PAIRMATCH($data) unless nqp::isnull($data);
+
         $expr
     }
 
@@ -3886,46 +3907,74 @@ class RakuAST::Node {
     # does a topic without the method, whose failure explains itself
     # better than a dispatch error would. A Junction topic autothreads in
     # the method dispatch just as it would in the ACCEPTS one.
-    method IMPL-PAIRMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu @data, int $negated) {
-        my $pair     := @data[0];
-        my str $meth := @data[1];
-        my $expected := @data[2];
-        my $Pair     := @data[3];
-        my $Assoc    := @data[4];
-        $context.ensure-sc($pair);
-        $context.ensure-sc($expected);
-        $context.ensure-sc($Pair);
-        $context.ensure-sc($Assoc);
-        my str $tmp := QAST::Node.unique('pairmatch_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $eligible := QAST::Op.new(
-            :op<if>,
-            QAST::Op.new( :op<can>, $topic, QAST::SVal.new( :value($meth) ) ),
-            QAST::Op.new(
-                :op<if>,
-                QAST::Op.new( :op<istype>, $topic, QAST::WVal.new( :value($Assoc) ) ),
-                QAST::IVal.new( :value(0) ),
-                QAST::Op.new( :op<not_i>,
-                    QAST::Op.new( :op<istype>, $topic, QAST::WVal.new( :value($Pair) ) ))),
-            QAST::IVal.new( :value(0) ));
-        my $answer := QAST::Op.new( :op<eqaddr>,
-            QAST::Op.new( :op<decont>,
-                QAST::Op.new( :op<callmethod>, :name<Bool>,
-                    QAST::Op.new( :op<callmethod>, :name($meth), $topic ))),
-            QAST::WVal.new( :value($expected) ));
-        $answer := QAST::Op.new( :op<not_i>, $answer ) if $negated;
-        my $fallback := QAST::Op.new( :op<callmethod>, :name($negated ?? 'not' !! 'Bool'),
-            QAST::Op.new( :op<callmethod>, :name<ACCEPTS>,
-                QAST::WVal.new( :value($pair) ),
-                $topic ));
+    method IMPL-PAIRMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $topic-qast,
+                              Mu @data,
+                             int $negated
+    ) {
+        $context.ensure-sc(my $pair     := nqp::atpos(@data,0));
+        $context.ensure-sc(my $expected := nqp::atpos(@data,2));
+        $context.ensure-sc(my $Pair     := nqp::atpos(@data,3));
+        $context.ensure-sc(my $Assoc    := nqp::atpos(@data,4));
+
+        my str $meth := nqp::atpos(@data,1);
+        my str $name := QAST::Node.unique('pairmatch_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+
+        my $eligible := QAST::Op.new(:op<if>,
+          QAST::Op.new(:op<can>,
+            $topic,
+            QAST::SVal.new(:value($meth))
+          ),
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<istype>,
+              $topic,
+              QAST::WVal.new(:value($Assoc))
+            ),
+            QAST::IVal.new,
+            QAST::Op.new(:op<not_i>,
+              QAST::Op.new(:op<istype>,
+                $topic,
+                QAST::WVal.new(:value($Pair))
+              )
+            )
+          ),
+          QAST::IVal.new
+        );
+
+        my $answer := QAST::Op.new(:op<eqaddr>,
+          QAST::Op.new(:op<decont>,
+            QAST::Op.new(:op<callmethod>, :name<Bool>,
+              QAST::Op.new(:op<callmethod>, :name($meth),
+                $topic
+              )
+            )
+          ),
+          QAST::WVal.new(:value($expected))
+        );
+
+        $answer := QAST::Op.new(:op<not_i>, $answer) if $negated;
+
+        my $fallback := QAST::Op.new(:op<callmethod>,
+          :name($negated ?? 'not' !! 'Bool'),
+          QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+            QAST::WVal.new(:value($pair)),
+            $topic
+          )
+        );
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
-            QAST::Op.new( :op<if>,
-                $eligible,
-                QAST::Op.new( :op<hllbool>, $answer ),
-                $fallback))
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $topic-qast
+          ),
+          QAST::Op.new(:op<if>,
+            $eligible,
+            QAST::Op.new(:op<hllbool>, $answer),
+            $fallback
+          )
+        )
     }
 
     # A decided smartmatch replaces the node with its answer, except in an
@@ -3936,11 +3985,13 @@ class RakuAST::Node {
     # operator instead, code generation emits it as the constant, and an
     # enclosing chain can still withdraw it.
     method IMPL-SMARTMATCH-FOLD-RESULT(Mu $expr, Mu $value) {
-        if nqp::istype(self, RakuAST::ArgList) {
+        if nqp::istype(self,RakuAST::ArgList) {
             $expr.infix.IMPL-SET-SMARTMATCH-FOLD($value);
-            return $expr;
+            $expr
         }
-        RakuAST::Literal.from-value($value)
+        else {
+            RakuAST::Literal.from-value($value)
+        }
     }
 
     # Whether a statement unconditionally leaves the surrounding code, so

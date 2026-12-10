@@ -342,7 +342,7 @@ my class Any { # declared in BOOTSTRAP
                :what('{} slice'),
                :source(try { self.VAR.name } // self.WHAT.raku),
                :unexpected(%unexpected.keys)
-             ).Failure
+             ).throw
           !! self
     }
 

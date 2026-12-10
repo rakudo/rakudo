@@ -88,7 +88,7 @@ my class Rakudo::Internals is implementation-detail {
           :source(try { object.VAR.name } // object.^name),
           :unexpected(%d.keys),
           :nogo(@nogo),
-        ).Failure
+        ).throw
     }
 
     method Array-with-one-elem(Mu \type, Mu \value) {

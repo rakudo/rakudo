@@ -3145,16 +3145,16 @@ class RakuAST::Node {
         my @constants;
         if $operand.has-compile-time-value {
             my $value := nqp::decont($operand.maybe-compile-time-value);
-            for nqp::getattr($value, $Junction, '$!eigenstates') {
-                nqp::push(@constants, $_);
+            for nqp::getattr($value,$Junction,'$!eigenstates') {
+                nqp::push(@constants,$_);
             }
         }
         else {
-            for nqp::istype($operand, RakuAST::ApplyListInfix)
+            for nqp::istype($operand,RakuAST::ApplyListInfix)
                 ?? $operand.IMPL-UNWRAP-LIST($operand.operands)
                 !! [$operand.left, $operand.right] {
-                nqp::push(@constants, nqp::decont($_.maybe-compile-time-value))
-                    if $_.has-compile-time-value;
+                nqp::push(@constants,nqp::decont($_.maybe-compile-time-value))
+                  if $_.has-compile-time-value;
             }
         }
         @constants
@@ -3163,18 +3163,24 @@ class RakuAST::Node {
     # The type every value an unfolded comparison compares must be for
     # the chain to stand in for autothreading, or null. Such values reach
     # a core candidate that compares natively, so skipping one goes unseen.
-    method IMPL-JUNCTION-FOLD-TYPE(RakuAST::Resolver $resolver, @constants, int $numeric) {
+    method IMPL-JUNCTION-FOLD-TYPE(
+      RakuAST::Resolver $resolver, @constants, int $numeric
+    ) {
         my $type := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver,
-            $numeric ?? 'Int' !! 'Str');
+          $numeric ?? 'Int' !! 'Str'
+        );
         if $numeric && nqp::elems(@constants) {
             my $Num := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Num');
-            $type := $Num if nqp::istype(@constants[0], $Num);
+            $type := $Num if nqp::istype(nqp::atpos(@constants,0),$Num);
         }
-        return nqp::null() if nqp::isnull($type);
-        for @constants {
-            return nqp::null() unless nqp::isconcrete($_)
-                && nqp::istype($_, $type);
+
+        unless nqp::isnull($type) {
+            for @constants {
+                return nqp::null
+                  unless nqp::isconcrete($_) && nqp::istype($_,$type);
+            }
         }
+
         $type
     }
 
@@ -3182,10 +3188,11 @@ class RakuAST::Node {
     # that name them as exact kinds, or fewer when one is not available.
     method IMPL-JUNCTION-FOLD-KINDS(RakuAST::Resolver $resolver) {
         my @kinds;
-        for ['Int', 'Num', 'Rat', 'Str'] {
+        for 'Int', 'Num', 'Rat', 'Str' {
             my $type := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, $_);
-            return @kinds if nqp::isnull($type);
-            nqp::push(@kinds, $type);
+            nqp::isnull($type)
+              ?? (last)
+              !! nqp::push(@kinds,$type);
         }
         @kinds
     }
@@ -3193,13 +3200,19 @@ class RakuAST::Node {
     # The bit for a value's exact type, 1 for Int, 2 for Num, 4 for Rat
     # and 8 for Str, or 0 for a type object or any other type.
     method IMPL-JUNCTION-FOLD-KIND(@kinds, Mu $value) {
-        return 0 unless nqp::isconcrete($value);
-        my $what := nqp::what($value);
-        my int $i := -1;
-        while ++$i < 4 {
-            return nqp::bitshiftl_i(1, $i) if nqp::eqaddr($what, nqp::atpos(@kinds, $i));
+        if nqp::isconcrete($value) {
+            my $what := nqp::what($value);
+            my int $i := -1;
+            nqp::until(
+              nqp::iseq_i(++$i,4)
+                || nqp::eqaddr($what,nqp::atpos(@kinds,$i)),
+              nqp::null
+            );
+            $i < 4 && nqp::bitshiftl_i(1,$i)
         }
-        0
+        else {
+            0
+        }
     }
 
     # The exact kinds, as bits, that the values of an unfolded comparison
@@ -3222,16 +3235,18 @@ class RakuAST::Node {
         if $operand.has-compile-time-value {
             my $value := nqp::decont($operand.maybe-compile-time-value);
             return -1 unless nqp::isconcrete($value);
-            $typed := !nqp::isnull($type) && nqp::istype($value, $type);
-            $kinded := ($mask +& self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value)) != 0;
+            $typed := !nqp::isnull($type) && nqp::istype($value,$type);
+            $kinded :=
+              ($mask +& self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value)) != 0;
         }
-        elsif nqp::istype($operand, RakuAST::Var::Lexical) && $operand.is-resolved {
-            my int $spec := nqp::objprimspec($operand.return-type);
-            return 1 unless $spec;
-            my int $index := $spec == 2 ?? 1 !! $spec == 3 ?? 3 !! 0;
-            $typed := !nqp::isnull($type)
-                && nqp::istype(nqp::atpos(@kinds, $index), $type);
-            $kinded := ($mask +& nqp::bitshiftl_i(1, $index)) != 0;
+        elsif nqp::istype($operand,RakuAST::Var::Lexical)
+          && $operand.is-resolved {
+            my int $primspec := nqp::objprimspec($operand.return-type);
+            return 1 unless $primspec;
+            my int $index := $primspec == 2 ?? 1 !! $primspec == 3 ?? 3 !! 0;
+            $typed := nqp::not_i(nqp::isnull($type))
+              && nqp::istype(nqp::atpos(@kinds,$index),$type);
+            $kinded := ($mask +& nqp::bitshiftl_i(1,$index)) != 0;
         }
         else {
             return 1;
@@ -3242,61 +3257,74 @@ class RakuAST::Node {
     # Whether a comparison operand is a junction the unfolding handles: a
     # compile-time concrete any or all Junction of two or more
     # eigenstates, or a call to the core | or & constructor.
-    method IMPL-JUNCTION-FOLD-OPERAND(RakuAST::Resolver $resolver, Mu $operand, Mu $Junction) {
+    method IMPL-JUNCTION-FOLD-OPERAND(
+      RakuAST::Resolver $resolver,
+                     Mu $operand,
+                     Mu $Junction
+    ) {
         if $operand.has-compile-time-value {
             my $value := nqp::decont($operand.maybe-compile-time-value);
-            return 1 if nqp::isconcrete($value)
-                && nqp::eqaddr($value.WHAT, $Junction)
-                && ((my str $type := nqp::getattr($value, $Junction, '$!type')) eq 'any'
-                    || $type eq 'all')
-                && nqp::elems(nqp::getattr($value, $Junction, '$!eigenstates')) >= 2;
-            return 0;
+            return nqp::isconcrete($value)
+              && nqp::eqaddr($value.WHAT,$Junction)
+              && (my str $type := nqp::getattr($value,$Junction,'$!type'))
+              && ($type eq 'any' || $type eq 'all')
+              && nqp::isge_i(
+                   nqp::elems(nqp::getattr($value,$Junction,'$!eigenstates')),
+                   2
+                 );
         }
+
         my $constructor;
         my $operands;
-        if nqp::istype($operand, RakuAST::ApplyListInfix) {
+        if nqp::istype($operand,RakuAST::ApplyListInfix) {
             $constructor := $operand.infix;
             $operands := $operand.IMPL-UNWRAP-LIST($operand.operands);
         }
-        elsif nqp::istype($operand, RakuAST::ApplyInfix) {
+        elsif nqp::istype($operand,RakuAST::ApplyInfix) {
             $constructor := $operand.infix;
             $operands := [$operand.left, $operand.right];
         }
         else {
             return 0;
         }
-        return 0 unless nqp::istype($constructor, RakuAST::Infix)
-            && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
-            && nqp::elems($operands) >= 2
-            && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
-        1
+
+        nqp::istype($constructor,RakuAST::Infix)
+          && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
+          && nqp::elems($operands) >= 2
+          && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
     }
 
     # Whether every candidate of the comparison takes Any or narrower for
     # every parameter, so a junction argument always autothreads rather
     # than binding to a candidate directly.
-    method IMPL-JUNCTION-CHAIN-HANDLES-ANY(RakuAST::Resolver $resolver, Mu $routine) {
-        CATCH {
-            return 0;
-        }
+    method IMPL-JUNCTION-CHAIN-HANDLES-ANY(
+      RakuAST::Resolver $resolver,
+                     Mu $routine
+    ) {
+        CATCH { return 0 }
+
         my $Any := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Any');
         return 0 if nqp::isnull($Any);
+
         my @candidates;
-        if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher {
-            return 0 unless nqp::can($routine, 'onlystar') && $routine.onlystar;
-            for nqp::getattr($routine, Routine, '@!dispatchees') {
-                nqp::push(@candidates, $_);
+        if nqp::can($routine,'is_dispatcher') && $routine.is_dispatcher {
+            return 0 unless nqp::can($routine,'onlystar') && $routine.onlystar;
+
+            for nqp::getattr($routine,Routine,'@!dispatchees') {
+                nqp::push(@candidates,$_);
             }
         }
         else {
-            nqp::push(@candidates, $routine);
+            nqp::push(@candidates,$routine);
         }
+
         for @candidates {
-            my $sig := nqp::getattr($_, Code, '$!signature');
+            my $sig := nqp::getattr($_,Code,'$!signature');
             return 0 unless nqp::isconcrete($sig);
-            for nqp::getattr($sig, Signature, '@!params') {
-                return 0 unless nqp::istype(
-                    nqp::getattr($_, Parameter, '$!type'), $Any);
+
+            for nqp::getattr($sig,Signature,'@!params') {
+                return 0
+                  unless nqp::istype(nqp::getattr($_,Parameter,'$!type'),$Any);
             }
         }
         1
@@ -3305,10 +3333,23 @@ class RakuAST::Node {
     # An unfolded junction comparison, or null when the junction operand
     # is not one of the shapes after all. Operands are bound in source
     # order, and any value outside the checks takes the plain comparison.
-    method IMPL-JUNCTION-FOLD-QAST(RakuAST::IMPL::QASTContext $context, str $chain-op, str $chain-name, Mu $left-qast, Mu $right-qast, int $side, Mu $Junction, int $guard, Mu $type, int $mask, @kinds, int $negated) {
+    method IMPL-JUNCTION-FOLD-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                             str $chain-op,
+                             str $chain-name,
+                              Mu $left-qast,
+                              Mu $right-qast,
+                             int $side,
+                              Mu $Junction,
+                             int $guard,
+                              Mu $type,
+                             int $mask,
+                             @kinds,
+                             int $negated
+    ) {
         my $junction-qast := $side == 1 ?? $left-qast !! $right-qast;
         my $other-qast    := $side == 1 ?? $right-qast !! $left-qast;
-        my int $typed := !nqp::isnull($type);
+        my int $typed := nqp::not_i(nqp::isnull($type));
         my @eigen;
         my @eigen-binds;
         my @containers;
@@ -3320,23 +3361,28 @@ class RakuAST::Node {
         # kinds it is not one of, and the chain needs one of the two left.
         my $constant := -> $value {
             if nqp::isconcrete($value) {
-                $typed := 0 unless $typed && nqp::istype($value, $type);
-                $mask := 0 unless $mask
-                    && (self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value) +& $mask);
+                $typed := 0 unless $typed
+                  && nqp::istype($value,$type);
+                $mask  := 0 unless $mask
+                  && (self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value) +& $mask);
                 $typed || $mask
             }
             else {
                 0
             }
         };
+
         if nqp::istype($junction-qast, QAST::WVal) {
             my $value := $junction-qast.value;
             return nqp::null() unless nqp::isconcrete($value)
                 && nqp::eqaddr($value.WHAT, $Junction);
             my str $junction-type := nqp::getattr($value, $Junction, '$!type');
-            return nqp::null() unless $junction-type eq 'any' || $junction-type eq 'all';
+
+            return nqp::null
+              unless $junction-type eq 'any' || $junction-type eq 'all';
             $conjunctive := $junction-type eq 'all';
-            my $states := nqp::getattr($value, $Junction, '$!eigenstates');
+
+            my $states := nqp::getattr($value,$Junction,'$!eigenstates');
             my int $n := nqp::elems($states);
             return nqp::null() if $n < 2;
             my int $i := -1;
@@ -3352,11 +3398,13 @@ class RakuAST::Node {
             && ($junction-qast.name eq '&infix:<|>' || $junction-qast.name eq '&infix:<&>') {
             $conjunctive := $junction-qast.name eq '&infix:<&>';
             my int $n := nqp::elems($junction-qast.list);
-            return nqp::null() if $n < 2;
+            return nqp::null if $n < 2;
+
             my int $i := -1;
             while ++$i < $n {
                 my $child := nqp::atpos($junction-qast.list, $i);
-                return nqp::null() if $child.named || $child.flat;
+                return nqp::null if $child.named || $child.flat;
+
                 # Each eigenstate expression evaluates in source order into
                 # a local, and its value is read once they all have, as
                 # building the junction does. A constant stays inline.
@@ -3442,44 +3490,60 @@ class RakuAST::Node {
             my $plain := -> @args { $compare($junction(@args), $tmp) };
             my $read := -> str $local, int $level {
                 $level == 1
-                    ?? QAST::Op.new( :op<dispatch>,
-                        QAST::SVal.new( :value<raku-concrete-value-of> ),
-                        QAST::Var.new( :name($local), :scope<local> ),
-                        QAST::WVal.new( :value($type) ) )
-                    !! QAST::Op.new( :op<dispatch>,
-                        QAST::SVal.new( :value<raku-core-value-of> ),
-                        QAST::Var.new( :name($local), :scope<local> ),
-                        QAST::IVal.new( :value($mask) ) )
+                  ?? QAST::Op.new(:op<dispatch>,
+                       QAST::SVal.new(:value<raku-concrete-value-of>),
+                       QAST::Var.new(:name($local), :scope<local> ),
+                       QAST::WVal.new(:value($type))
+                     )
+                  !! QAST::Op.new(:op<dispatch>,
+                       QAST::SVal.new(:value<raku-core-value-of>),
+                       QAST::Var.new(:name($local), :scope<local>),
+                       QAST::IVal.new(:value($mask))
+                     )
             };
+
             # Whether the value read from a local at a level is missing,
             # binding what was read. The first level declares the value local.
             my $missing := -> str $from, str $to, int $level {
-                my $target := QAST::Var.new( :name($to), :scope<local> );
+                my $target := QAST::Var.new(:name($to), :scope<local>);
                 $target.decl('var') if $level == $first;
-                QAST::Op.new( :op<isnull>,
-                    QAST::Op.new( :op<bind>, $target, $read($from, $level) ))
+
+                QAST::Op.new(:op<isnull>,
+                  QAST::Op.new(:op<bind>, $target, $read($from, $level))
+                )
             };
+
             my $either := -> $a, $b {
-                nqp::isnull($a) ?? $b
-                    !! nqp::isnull($b) ?? $a
-                    !! QAST::Op.new( :op<unless>, $a, $b )
+                nqp::isnull($a)
+                  ?? $b
+                  !! nqp::isnull($b)
+                  ?? $a
+                    !! QAST::Op.new(:op<unless>, $a, $b)
             };
+
             my $eigen-missing := -> int $level, int $from-values {
-                my $cond := nqp::null();
+                my $cond := nqp::null;
                 for @checks {
-                    $cond := $either($cond,
-                        $missing($from-values ?? $_[1] !! $_[0], $_[1], $level));
+                    $cond := $either(
+                      $cond,
+                      $missing($from-values ?? $_[1] !! $_[0], $_[1], $level)
+                    );
                 }
                 $cond
             };
+
             my $other-missing := -> int $level, int $from-value {
                 $guard
-                    ?? $missing($from-value ?? $chained !! $tmp, $chained, $level)
-                    !! nqp::null()
+                  ?? $missing($from-value ?? $chained !! $tmp, $chained, $level)
+                  !! nqp::null
             };
-            my $local := -> str $name { QAST::Var.new( :name($name), :scope<local> ) };
+
+            my $local := -> str $name {
+                QAST::Var.new(:$name, :scope<local>)
+            };
+
             my $int-local := -> str $name {
-                QAST::Var.new( :name($name), :scope<local>, :decl<var>, :returns(int) )
+                QAST::Var.new(:$name, :scope<local>, :decl<var>, :returns(int))
             };
 
             if !$second {
@@ -3490,74 +3554,138 @@ class RakuAST::Node {
                     # evaluates. When an eigenstate rules out the chain, the
                     # junction is built there and compared after that operand.
                     my str $built := QAST::Node.unique('junction_built');
-                    $stmts.push(QAST::Op.new( :op<bind>,
-                        QAST::Var.new( :name($built), :scope<local>, :decl<var> ),
-                        QAST::Op.new( :op<if>, $eigen,
-                            $junction(@containers),
-                            QAST::Op.new( :op<null> ) )));
-                    $result := QAST::Op.new( :op<if>, $other, $plain(@values), $result)
-                        unless nqp::isnull($other);
-                    $result := QAST::Op.new( :op<if>,
-                        QAST::Op.new( :op<isnull>, $local($built) ),
-                        $result,
-                        $compare($local($built), $tmp));
+                    $stmts.push(
+                      QAST::Op.new(:op<bind>,
+                        QAST::Var.new(:name($built), :scope<local>, :decl<var>),
+                        QAST::Op.new(:op<if>,
+                          $eigen,
+                          $junction(@containers),
+                          QAST::Op.new(:op<null>)
+                        )
+                      )
+                    );
+                    $result := QAST::Op.new(:op<if>,
+                      $other,
+                      $plain(@values),
+                      $result
+                    ) unless nqp::isnull($other);
+
+                    $result := QAST::Op.new(:op<if>,
+                      QAST::Op.new(:op<isnull>, $local($built)),
+                      $result,
+                      $compare($local($built), $tmp)
+                    );
                 }
                 else {
-                    $result := QAST::Op.new( :op<if>, $either($eigen, $other),
-                        $plain(@containers), $result);
+                    $result := QAST::Op.new(:op<if>,
+                      $either($eigen, $other),
+                      $plain(@containers),
+                      $result
+                    );
                 }
             }
+
+            # Every operand has evaluated, so a value the type rules out
+            # is read again for the kinds.
             elsif $side == 2 || !nqp::elems(@checks) {
-                # Every operand has evaluated, so a value the type rules out
-                # is read again for the kinds.
-                my $first-missing := $either($eigen-missing(1, 0), $other-missing(1, 0));
-                my $second-missing := $either($eigen-missing(2, 0), $other-missing(2, 0));
-                my $chain-ok := QAST::Op.new( :op<if>, $first-missing,
-                    QAST::Op.new( :op<not_i>, $second-missing ),
-                    QAST::IVal.new( :value(1) ));
-                $result := QAST::Op.new( :op<if>, $chain-ok, $result, $plain(@containers));
+                my $first-missing := $either(
+                  $eigen-missing(1, 0), $other-missing(1, 0)
+                );
+                my $second-missing :=
+                  $either($eigen-missing(2, 0), $other-missing(2, 0)
+                );
+                my $chain-ok := QAST::Op.new(:op<if>,
+                  $first-missing,
+                  QAST::Op.new(:op<not_i>, $second-missing),
+                  QAST::IVal.new(:value(1))
+                );
+                $result := QAST::Op.new(:op<if>,
+                  $chain-ok,
+                  $result,
+                  $plain(@containers)
+                );
             }
+
+            # A junction on the left is built before the right operand
+            # evaluates, so its eigenstates are checked at both levels
+            # there, and a junction they rule out is built there too.
             else {
-                # A junction on the left is built before the right operand
-                # evaluates, so its eigenstates are checked at both levels
-                # there, and a junction they rule out is built there too.
-                my str $first-missed := QAST::Node.unique('junction_missing');
+                my str $first-missed  := QAST::Node.unique('junction_missing');
                 my str $second-missed := QAST::Node.unique('junction_missing');
-                my str $built := QAST::Node.unique('junction_built');
-                $stmts.push(QAST::Op.new( :op<bind>, $int-local($first-missed),
-                    $eigen-missing(1, 0)));
-                $stmts.push(QAST::Op.new( :op<bind>, $int-local($second-missed),
-                    QAST::Op.new( :op<if>, $local($first-missed),
-                        $eigen-missing(2, 0),
-                        QAST::IVal.new( :value(0) ))));
-                $stmts.push(QAST::Op.new( :op<bind>,
-                    QAST::Var.new( :name($built), :scope<local>, :decl<var> ),
-                    QAST::Op.new( :op<if>,
-                        QAST::Op.new( :op<bitand_i>, $local($first-missed), $local($second-missed) ),
-                        $junction(@containers),
-                        QAST::Op.new( :op<null> ) )));
+                my str $built         := QAST::Node.unique('junction_built');
+
+                $stmts.push(
+                  QAST::Op.new(:op<bind>,
+                    $int-local($first-missed),
+                    $eigen-missing(1, 0)
+                  )
+                );
+                $stmts.push(
+                  QAST::Op.new(:op<bind>,
+                    $int-local($second-missed),
+                    QAST::Op.new(:op<if>,
+                      $local($first-missed),
+                      $eigen-missing(2, 0),
+                      QAST::IVal.new
+                    )
+                  )
+                );
+                $stmts.push(
+                  QAST::Op.new(:op<bind>,
+                    QAST::Var.new(:name($built), :scope<local>, :decl<var>),
+                    QAST::Op.new(:op<if>,
+                      QAST::Op.new(:op<bitand_i>,
+                        $local($first-missed),
+                        $local($second-missed)
+                      ),
+                      $junction(@containers),
+                      QAST::Op.new(:op<null>)
+                    )
+                  )
+                );
+
                 my $first-missing := $local($first-missed);
-                my $eigen-second := QAST::Op.new( :op<if>, $local($first-missed),
-                    $local($second-missed),
-                    $eigen-missing(2, 1));
-                my $other-second := nqp::null();
+                my $eigen-second := QAST::Op.new(:op<if>,
+                  $local($first-missed),
+                  $local($second-missed),
+                  $eigen-missing(2, 1)
+                );
+                my $other-second := nqp::null;
+
                 if $guard {
-                    my str $other-missed := QAST::Node.unique('junction_missing');
-                    $first-missing := QAST::Op.new( :op<bitor_i>, $first-missing,
-                        QAST::Op.new( :op<bind>, $int-local($other-missed),
-                            $other-missing(1, 0) ));
-                    $other-second := QAST::Op.new( :op<if>, $local($other-missed),
-                        $other-missing(2, 0),
-                        $other-missing(2, 1));
+                    my str $other-missed :=
+                      QAST::Node.unique('junction_missing');
+                    $first-missing := QAST::Op.new(:op<bitor_i>,
+                      $first-missing,
+                      QAST::Op.new(:op<bind>,
+                        $int-local($other-missed),
+                        $other-missing(1, 0)
+                      )
+                    );
+                    $other-second := QAST::Op.new(:op<if>,
+                      $local($other-missed),
+                      $other-missing(2, 0),
+                      $other-missing(2, 1)
+                    );
                 }
-                my $chain-ok := QAST::Op.new( :op<if>, $first-missing,
-                    QAST::Op.new( :op<not_i>, $either($eigen-second, $other-second) ),
-                    QAST::IVal.new( :value(1) ));
-                $result := QAST::Op.new( :op<if>, $chain-ok, $result,
-                    QAST::Op.new( :op<if>,
-                        QAST::Op.new( :op<isnull>, $local($built) ),
-                        $plain(@values),
-                        $compare($local($built), $tmp)));
+
+                my $chain-ok := QAST::Op.new(:op<if>,
+                  $first-missing,
+                  QAST::Op.new(:op<not_i>,
+                    $either($eigen-second, $other-second)
+                  ),
+                  QAST::IVal.new(:value(1))
+                );
+
+                $result := QAST::Op.new(:op<if>,
+                  $chain-ok,
+                  $result,
+                  QAST::Op.new(:op<if>,
+                    QAST::Op.new(:op<isnull>, $local($built)),
+                    $plain(@values),
+                    $compare($local($built), $tmp)
+                  )
+                );
             }
         }
 

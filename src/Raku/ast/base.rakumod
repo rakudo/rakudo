@@ -2858,55 +2858,62 @@ class RakuAST::Node {
     # takes Any or narrower, so no candidate could have bound the
     # junction itself in place of autothreading.
     method IMPL-MARK-JUNCTION-FOLD(RakuAST::Resolver $resolver, Mu $expr) {
+        CATCH { return Nil }
         return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
-        }
-        if nqp::istype($expr, RakuAST::Statement::Loop) {
+
+        if nqp::istype($expr,RakuAST::Statement::Loop) {
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
-                self.IMPL-BLOCK-TAKES-CONDITION($expr.body))
-                if nqp::isconcrete($expr.condition);
+              self.IMPL-BLOCK-TAKES-CONDITION($expr.body)
+            ) if nqp::isconcrete($expr.condition);
         }
-        elsif nqp::istype($expr, RakuAST::Statement::IfWith) {
+        elsif nqp::istype($expr,RakuAST::Statement::IfWith) {
             my int $value-used := self.IMPL-BLOCK-TAKES-CONDITION($expr.then)
-                || self.IMPL-BLOCK-TAKES-CONDITION($expr.else);
+              || self.IMPL-BLOCK-TAKES-CONDITION($expr.else);
+
             for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
                 $value-used := 1 if self.IMPL-BLOCK-TAKES-CONDITION($_.then);
             }
-            self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
-                $value-used)
-                if $expr.IMPL-QAST-TYPE eq 'if';
+
+            self.IMPL-TRY-BOOLEAN-CONDITION(
+              $resolver, $expr.condition, $value-used
+            ) if $expr.IMPL-QAST-TYPE eq 'if';
+
             for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
-                self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $_.condition,
-                    $value-used)
-                    if $_.IMPL-QAST-TYPE eq 'if';
+                self.IMPL-TRY-BOOLEAN-CONDITION(
+                  $resolver, $_.condition, $value-used
+                ) if $_.IMPL-QAST-TYPE eq 'if';
             }
         }
-        elsif nqp::istype($expr, RakuAST::Statement::Unless) {
-            self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
-                self.IMPL-BLOCK-TAKES-CONDITION($expr.body));
+
+        elsif nqp::istype($expr,RakuAST::Statement::Unless) {
+            self.IMPL-TRY-BOOLEAN-CONDITION(
+              $resolver,
+              $expr.condition,
+              self.IMPL-BLOCK-TAKES-CONDITION($expr.body)
+            );
         }
-        elsif nqp::istype($expr, RakuAST::Statement::Expression) {
+
+        elsif nqp::istype($expr,RakuAST::Statement::Expression) {
             my $loop := $expr.loop-modifier;
+
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $loop.expression, 0)
-                if nqp::isconcrete($loop)
-                && nqp::istype($loop, RakuAST::StatementModifier::WhileUntil);
+              if nqp::isconcrete($loop)
+              && nqp::istype($loop,RakuAST::StatementModifier::WhileUntil);
+
             my $cond := $expr.condition-modifier;
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $cond.expression, 0)
-                if nqp::isconcrete($cond)
-                && (nqp::istype($cond, RakuAST::StatementModifier::If)
-                    && !nqp::istype($cond, RakuAST::StatementModifier::When)
-                    || nqp::istype($cond, RakuAST::StatementModifier::Unless));
+              if nqp::isconcrete($cond)
+              && (nqp::istype($cond,RakuAST::StatementModifier::If)
+                   && !nqp::istype($cond,RakuAST::StatementModifier::When)
+                   || nqp::istype($cond,RakuAST::StatementModifier::Unless)
+                 );
         }
-        elsif nqp::istype($expr, RakuAST::ApplyPrefix) {
-            my $prefix := $expr.prefix;
-            if nqp::istype($prefix, RakuAST::Prefix) {
-                my str $op := $prefix.operator;
-                if ($op eq '?' || $op eq '!' || $op eq 'so' || $op eq 'not')
-                    && self.IMPL-OPERATOR-IS-CORE($resolver, $prefix) {
-                    self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.operand, 0);
-                }
-            }
+
+        elsif nqp::istype($expr,RakuAST::ApplyPrefix) {
+            self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.operand, 0)
+              if nqp::istype((my $prefix := $expr.prefix),RakuAST::Prefix)
+              && $prefix.IMPL-BOOLIFIES
+              && self.IMPL-OPERATOR-IS-CORE($resolver, $prefix);
         }
         Nil
     }
@@ -2914,7 +2921,11 @@ class RakuAST::Node {
     # A condition in boolean position may unfold a junction comparison,
     # unless a block takes its value and so expects the Junction, and may
     # reduce a smartmatch against a junction of types to type checks.
-    method IMPL-TRY-BOOLEAN-CONDITION(RakuAST::Resolver $resolver, Mu $cond, int $value-used) {
+    method IMPL-TRY-BOOLEAN-CONDITION(
+      RakuAST::Resolver $resolver,
+                     Mu $cond,
+                    int $value-used
+    ) {
         self.IMPL-TRY-JUNCTION-FOLD($resolver, $cond) unless $value-used;
         self.IMPL-TRY-JUNCTION-TYPEMATCH($resolver, $cond);
         Nil
@@ -2923,11 +2934,14 @@ class RakuAST::Node {
     # Whether a block takes the value of the condition that guards it,
     # which for a junction comparison is the Junction it produces.
     method IMPL-BLOCK-TAKES-CONDITION(Mu $block) {
-        return 0 unless nqp::isconcrete($block) && nqp::istype($block, RakuAST::Block);
-        my $signature := $block.signature || $block.placeholder-signature;
-        nqp::isconcrete($signature)
-            && nqp::elems($block.IMPL-UNWRAP-LIST($signature.parameters))
-            ?? 1 !! 0
+        if nqp::isconcrete($block) && nqp::istype($block, RakuAST::Block) {
+            my $signature := $block.signature || $block.placeholder-signature;
+            nqp::isconcrete($signature)
+              && nqp::elems($block.IMPL-UNWRAP-LIST($signature.parameters))
+        }
+        else {
+            0
+        }
     }
 
     # A smartmatch against a junction of type objects, in a position that
@@ -2936,27 +2950,36 @@ class RakuAST::Node {
     # Junction takes the full match instead, which threads the matcher's
     # eigenstates over it.
     method IMPL-TRY-JUNCTION-TYPEMATCH(RakuAST::Resolver $resolver, Mu $cond) {
-        CATCH {
-            return Nil;
+        CATCH { return Nil }
+
+        # Qualifiers
+        if nqp::istype($cond,RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $cond.infix),RakuAST::Infix)
+          && $infix.is-resolved
+          && $infix.IMPL-IS-SMARTMATCHER
+          && self.IMPL-OPERATOR-IS-CORE($resolver, $infix) {
+
+            # Disqualifiers
+            if (nqp::istype((my $left := $cond.left),RakuAST::ApplyInfix)
+                 && nqp::istype((my $linfix := $left.infix),RakuAST::Infixish)
+                 && $linfix.properties.chain
+               )
+              || self.IMPL-IN-SOFT-SCOPE($resolver)
+              || nqp::objprimspec($left.return-type) {
+                # no action
+            }
+
+            # Let's try
+            else {
+                my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $cond.right);
+                unless nqp::isnull($data) {
+                    my $Junction :=
+                      self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
+                    $infix.IMPL-SET-JUNCTION-TYPEMATCH($data, $Junction)
+                      unless nqp::isnull($Junction);
+                }
+            }
         }
-        return Nil unless nqp::istype($cond, RakuAST::ApplyInfix);
-        my $infix := $cond.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved;
-        my str $op := $infix.operator;
-        return Nil unless $op eq '~~' || $op eq '!~~';
-        my $left := $cond.left;
-        return Nil if nqp::istype($left, RakuAST::ApplyInfix)
-            && nqp::istype($left.infix, RakuAST::Infixish)
-            && $left.infix.properties.chain;
-        return Nil unless self.IMPL-OPERATOR-IS-CORE($resolver, $infix);
-        return Nil if self.IMPL-IN-SOFT-SCOPE($resolver);
-        return Nil if nqp::objprimspec($left.return-type);
-        my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $cond.right);
-        return Nil if nqp::isnull($data);
-        my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
-        return Nil if nqp::isnull($Junction);
-        $infix.IMPL-SET-JUNCTION-TYPEMATCH($data, $Junction);
         Nil
     }
 

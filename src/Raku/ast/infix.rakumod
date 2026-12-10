@@ -576,6 +576,10 @@ class RakuAST::Infix
         }
     }
 
+    method IMPL-IS-SMARTMATCHER() {
+        $!operator eq '~~' || $!operator eq '!~~'
+    }
+
     method IMPL-SET-HOP-CONSTANT(int $on) {
         nqp::bindattr_i(self, RakuAST::Infix, '$!hop-constant', $on)
     }

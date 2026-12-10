@@ -580,6 +580,28 @@ class RakuAST::Infix
         $!operator eq '~~' || $!operator eq '!~~'
     }
 
+    method IMPL-IS-NEGATOR() {
+        my constant NEGATORS := nqp::hash(
+          '!=', 0, '≠', 0, 'ne', 0
+        );
+        nqp::existskey(NEGATORS,$!operator)
+    }
+
+    method IMPL-IS-NUMERIC-COMPARATOR() {
+        my constant NUMERICS := nqp::hash(
+          '==', 0, '!=', 0, '≠', 0,
+          '<', 0, '<=', 0, '>', 0, '>=', 0, '≤', 0, '≥', 0
+        );
+        nqp::existskey(NUMERICS,$!operator)
+    }
+
+    method IMPL-IS-STRING-COMPARATOR() {
+        my constant STRINGIES := nqp::hash(
+          'eq', 0, 'ne', 0, 'lt', 0, 'le', 0, 'gt', 0, 'ge', 0
+        );
+        nqp::existskey(STRINGIES,$!operator)
+    }
+
     method IMPL-SET-HOP-CONSTANT(int $on) {
         nqp::bindattr_i(self, RakuAST::Infix, '$!hop-constant', $on)
     }

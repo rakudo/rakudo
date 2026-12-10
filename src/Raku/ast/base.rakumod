@@ -3047,76 +3047,94 @@ class RakuAST::Node {
     }
 
     method IMPL-TRY-JUNCTION-FOLD(RakuAST::Resolver $resolver, Mu $cond) {
-        return Nil unless nqp::istype($cond, RakuAST::ApplyInfix);
+        return Nil unless nqp::istype($cond,RakuAST::ApplyInfix);
+
         my $infix := $cond.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved
-            && $infix.properties.chain;
+        return Nil unless nqp::istype($infix,RakuAST::Infix)
+          && $infix.is-resolved
+          && $infix.properties.chain;
+
         my $left := $cond.left;
+        return Nil if nqp::istype($left,RakuAST::ApplyInfix)
+          && nqp::istype($left.infix,RakuAST::Infixish)
+          && $left.infix.properties.chain;
+
         my $right := $cond.right;
-        return Nil if nqp::istype($left, RakuAST::ApplyInfix)
-            && nqp::istype($left.infix, RakuAST::Infixish)
-            && $left.infix.properties.chain;
-        return Nil if nqp::istype($right, RakuAST::ApplyInfix)
-            && nqp::istype($right.infix, RakuAST::Infixish)
-            && $right.infix.properties.chain;
+        return Nil if nqp::istype($right,RakuAST::ApplyInfix)
+          && nqp::istype($right.infix,RakuAST::Infixish)
+          && $right.infix.properties.chain;
+
         return Nil unless self.IMPL-OPERATOR-IS-CORE($resolver, $infix);
         return Nil if self.IMPL-IN-SOFT-SCOPE($resolver);
-        my str $op := $infix.operator;
-        my int $negated := $op eq '!=' || $op eq '≠' || $op eq 'ne';
-        my int $numeric := $op eq '==' || $op eq '<' || $op eq '<='
-            || $op eq '>' || $op eq '>=' || $op eq '≤' || $op eq '≥'
-            || $op eq '!=' || $op eq '≠';
-        return Nil unless $numeric || $op eq 'eq' || $op eq 'lt'
-            || $op eq 'le' || $op eq 'gt' || $op eq 'ge' || $op eq 'ne';
+
+        my int $negated := $infix.IMPL-IS-NEGATOR;
+        my int $numeric := $infix.IMPL-IS-NUMERIC-COMPARATOR;
+        return Nil unless $numeric || $infix.IMPL-IS-STRING-COMPARATOR;
+
         my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
         return Nil if nqp::isnull($Junction);
+
         my @kinds := self.IMPL-JUNCTION-FOLD-KINDS($resolver);
         return Nil unless nqp::elems(@kinds) == 4;
+
         my int $side;
-        $side := 1 if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $left, $Junction);
-        $side := 2 if !$side && self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $right, $Junction);
+        $side := 1
+          if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $left, $Junction);
+        $side := 2
+          if nqp::not_i($side)
+          && self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $right, $Junction);
         return Nil unless $side;
+
         # The other operand must not be junction-ish itself: two junctions
         # thread into each other rather than short-circuiting.
         my $other := $side == 1 ?? $right !! $left;
-        return Nil if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $other, $Junction);
+        return Nil
+          if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $other, $Junction);
         return Nil if $other.has-compile-time-value
-            && nqp::istype(nqp::decont($other.maybe-compile-time-value), $Junction);
+          && nqp::istype(
+               nqp::decont($other.maybe-compile-time-value),
+               $Junction
+             );
+
         my $resolution := $infix.resolution;
-        my $routine;
-        if nqp::istype($resolution, RakuAST::CompileTimeValue) {
-            $routine := $resolution.compile-time-value;
-        }
-        elsif nqp::can($resolution, 'maybe-compile-time-value') {
-            $routine := $resolution.maybe-compile-time-value;
-        }
-        else {
-            return Nil;
-        }
+        my $routine := nqp::istype($resolution,RakuAST::CompileTimeValue)
+          ?? $resolution.compile-time-value
+          !! nqp::can($resolution,'maybe-compile-time-value')
+            ?? $resolution.maybe-compile-time-value
+            !! Nil;
         return Nil unless nqp::isconcrete($routine);
+
         # A negated comparison binds a junction to its Mu candidate and
         # negates the collapsed comparison, so its chain joins the other
         # way round rather than standing in for autothreading.
         return Nil unless $negated
-            || self.IMPL-JUNCTION-CHAIN-HANDLES-ANY($resolver, $routine);
+          || self.IMPL-JUNCTION-CHAIN-HANDLES-ANY($resolver, $routine);
+
         my @constants := self.IMPL-JUNCTION-FOLD-CONSTANTS(
-            $side == 1 ?? $left !! $right, $Junction);
-        my $type := self.IMPL-JUNCTION-FOLD-TYPE($resolver, @constants, $numeric);
-        my int $mask := self.IMPL-JUNCTION-FOLD-MASK(@kinds, @constants, $numeric);
+          $side == 1 ?? $left !! $right, $Junction
+        );
+        my $type := self.IMPL-JUNCTION-FOLD-TYPE(
+          $resolver, @constants, $numeric
+        );
+        my int $mask := self.IMPL-JUNCTION-FOLD-MASK(
+          @kinds, @constants, $numeric
+        );
         return Nil if nqp::isnull($type) && !$mask;
-        my int $guard := self.IMPL-JUNCTION-FOLD-GUARD(@kinds, $other, $type, $mask);
-        return Nil if $guard < 0;
-        if $guard == 2 {
-            $type := nqp::null();
-            $guard := 0;
+
+        my int $guard :=
+          self.IMPL-JUNCTION-FOLD-GUARD(@kinds, $other, $type, $mask);
+        if $guard >= 0 {
+            if $guard == 2 {
+                $type := nqp::null;
+                $guard := 0;
+            }
+            elsif $guard == 3 {
+                $mask := $guard := 0;
+            }
+            $infix.IMPL-SET-JUNCTION-FOLD(
+              $side, $Junction, $guard, $type, $mask, @kinds, $negated
+            );
         }
-        elsif $guard == 3 {
-            $mask := 0;
-            $guard := 0;
-        }
-        $infix.IMPL-SET-JUNCTION-FOLD($side, $Junction, $guard, $type, $mask,
-            @kinds, $negated);
         Nil
     }
 

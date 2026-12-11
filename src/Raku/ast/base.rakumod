@@ -5520,20 +5520,25 @@ class RakuAST::Node {
 
     # IMPL-BEGIN-TIME-EVALUATE wraps the operand in a thunk of its own, so the
     # operand's own thunks are put back afterwards.
-    method IMPL-COMPILE-OPERAND(RakuAST::IMPL::InterpContext $ctx, Mu $operand) {
-        my $thunks := nqp::getattr($operand, RakuAST::Expression, '$!thunks');
+    method IMPL-COMPILE-OPERAND(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $operand
+    ) {
+        my $thunks := nqp::getattr($operand,RakuAST::Expression,'$!thunks');
         CATCH {
-            nqp::bindattr($operand, RakuAST::Expression, '$!thunks', $thunks);
+            nqp::bindattr($operand,RakuAST::Expression,'$!thunks',$thunks);
             nqp::rethrow($_);
         }
-        nqp::bindattr($operand, RakuAST::Expression, '$!thunks', nqp::null());
+
+        nqp::bindattr($operand,RakuAST::Expression,'$!thunks',nqp::null);
         my $value := RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(
           $operand,
           $ctx.resolver,
           $ctx.context,
           :compile
         );
-        nqp::bindattr($operand, RakuAST::Expression, '$!thunks', $thunks);
+
+        nqp::bindattr($operand,RakuAST::Expression,'$!thunks',$thunks);
         $value
     }
 
@@ -5547,10 +5552,20 @@ class RakuAST::Node {
                              Bool :$box
     ) {
         my @values;
-        for @operands {
-            my $value := self.IMPL-INTERPRET-OPERAND($ctx, $_);
-            nqp::push(@values, $box ?? self.IMPL-BOX-VM-VALUE($value) !! $value);
+        if $box {
+            for @operands {
+                nqp::push(
+                  @values,
+                  self.IMPL-BOX-VM-VALUE(self.IMPL-INTERPRET-OPERAND($ctx, $_))
+                );
+            }
         }
+        else {
+            for @operands {
+                nqp::push(@values,self.IMPL-INTERPRET-OPERAND($ctx, $_));
+            }
+        }
+
         $callee(|@values)
     }
 
@@ -5559,15 +5574,17 @@ class RakuAST::Node {
     # lexical rather than a local.
     method IMPL-MARK-PACKAGES-IN-HIDDEN-BLOCK() {
         self.visit-dfs(-> $node {
-            if nqp::istype($node, RakuAST::Package) {
+            if nqp::istype($node,RakuAST::Package) {
                 $node.IMPL-SET-IN-HIDDEN-BLOCK;
                 0
             }
             else {
-                !nqp::istype($node, RakuAST::LexicalScope)
-                  && !(nqp::istype($node, RakuAST::MayCreateBlock) && $node.creates-block)
+                nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
+                  && !(nqp::istype($node,RakuAST::MayCreateBlock)
+                        && $node.creates-block)
             }
         });
+
         Nil
     }
 
@@ -5576,7 +5593,8 @@ class RakuAST::Node {
         my int $declares;
         $code.visit-dfs(-> $node {
             $declares := 1 if nqp::istype($node, RakuAST::VarDeclaration);
-            !$declares && !nqp::istype($node, RakuAST::LexicalScope)
+            nqp::not_i($declares)
+              && nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
         });
         $declares
     }
@@ -5599,22 +5617,22 @@ class RakuAST::Node {
             # the referenced value, leaving a VM-level box for the
             # code below.
             if nqp::iscont_i($result) {
-                $result := nqp::box_i(nqp::decont_i($result), nqp::bootint());
+                $result := nqp::box_i(nqp::decont_i($result),nqp::bootint);
             }
             elsif nqp::iscont_u($result) {
-                $result := nqp::box_u(nqp::decont_u($result), nqp::bootint());
+                $result := nqp::box_u(nqp::decont_u($result),nqp::bootint);
             }
             elsif nqp::iscont_n($result) {
-                $result := nqp::box_n(nqp::decont_n($result), nqp::bootnum());
+                $result := nqp::box_n(nqp::decont_n($result),nqp::bootnum);
             }
             elsif nqp::iscont_s($result) {
-                $result := nqp::box_s(nqp::decont_s($result), nqp::bootstr());
+                $result := nqp::box_s(nqp::decont_s($result),nqp::bootstr);
             }
             my $type := nqp::what($result);
-            $result := nqp::hllizefor($result, 'Raku')
-              if nqp::eqaddr($type, nqp::bootint())
-              || nqp::eqaddr($type, nqp::bootnum())
-              || nqp::eqaddr($type, nqp::bootstr());
+            $result := nqp::hllizefor($result,'Raku')
+              if nqp::eqaddr($type,nqp::bootint)
+              || nqp::eqaddr($type,nqp::bootnum)
+              || nqp::eqaddr($type,nqp::bootstr);
         }
         $result
     }
@@ -5651,21 +5669,24 @@ class RakuAST::Node {
         # A primed argument (a WhateverCode) may be interpreted here, as
         # its static block compiles against a real QAST context, and so may
         # an application whose operands the interpreter cannot all run.
-        my $*IMPL-INTERPRET-PRIMED := $resolver;
-        my $*IMPL-INTERPRET-COMPILES := $resolver;
+        my $*IMPL-INTERPRET-PRIMED   :=
+          my $*IMPL-INTERPRET-COMPILES := $resolver;
 
         # Ready to call
         if $callee.is-resolved
-          && nqp::istype($callee.resolution, RakuAST::CompileTimeValue)
+          && nqp::istype($callee.resolution,RakuAST::CompileTimeValue)
           && $args.IMPL-CAN-INTERPRET {
             my $resolved := $callee.resolution.compile-time-value;
-            my $interpreted := self.IMPL-BEGIN-TIME-INTERPRET-ARGS($args, $resolver, $context);
-            return Nil if nqp::isnull($interpreted);
+            return Nil if nqp::isnull(
+              my $interpreted := self.IMPL-BEGIN-TIME-INTERPRET-ARGS(
+                $args, $resolver, $context
+              )
+            );
 
             # Separate out positional and named args first before flattening
             # them, as NQP is not as smart as is sometimes expected
-            my @pos   := $interpreted[0];
-            my %named := $interpreted[1];
+            my @pos   := nqp::atpos($interpreted,0);
+            my %named := nqp::atpos($interpreted,1);
             $resolved(|@pos, |%named)
         }
 
@@ -5678,7 +5699,8 @@ class RakuAST::Node {
             # The call has no origin of its own, so an error in it reports at
             # the locus.
             $call.set-origin($locus.origin)
-              if nqp::isconcrete($locus) && nqp::isconcrete($locus.origin);
+              if nqp::isconcrete($locus)
+              && nqp::isconcrete($locus.origin);
             $call.to-begin-time($resolver, $context);
             self.IMPL-BEGIN-TIME-EVALUATE($call, $resolver, $context)
         }

@@ -32,8 +32,10 @@ class RakuAST::Signature
     }
 
     method parameters() {
-        self.IMPL-WRAP-LIST($!parameters // [])
+        self.IMPL-WRAP-LIST(self.IMPL-PARAMETERS)
     }
+
+    method IMPL-PARAMETERS() { $!parameters // [] }
     method parameters-initialized() {
         nqp::isconcrete($!parameters) || nqp::isconcrete($!returns)
           ?? True

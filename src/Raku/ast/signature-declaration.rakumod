@@ -174,7 +174,7 @@ class RakuAST::VarDeclaration::Signature
                 # declaration; push it into each target before their begin
                 # time turns them into attribute declarations. The targets
                 # find their own attribute package at parse time.
-                for self.IMPL-UNWRAP-LIST(self.signature.parameters) {
+                for self.signature.IMPL-PARAMETERS {
                     my $target := $_.target;
                     $target.replace-scope($scope)
                       if $target
@@ -191,7 +191,7 @@ class RakuAST::VarDeclaration::Signature
             # declaration it carries, and turn the required marker into
             # the `is required` trait, so `has ($.a is rw, $.b = 42, $.c!)`
             # means the same as separate `has` declarations.
-            for self.IMPL-UNWRAP-LIST(self.signature.parameters) -> $param {
+            for self.signature.IMPL-PARAMETERS -> $param {
                 my $target := $param.target;
                 if $target
                   && nqp::istype($target, RakuAST::ParameterTarget::Var)
@@ -239,7 +239,7 @@ class RakuAST::VarDeclaration::Signature
           && !$!sig-literal
           && !(nqp::isconcrete($!initializer) && $!initializer.is-binding) {
 
-            for self.IMPL-UNWRAP-LIST(self.signature.parameters) -> $param {
+            for self.signature.IMPL-PARAMETERS -> $param {
                 my $target := $param.target;
                 if $target
                   && nqp::istype($target, RakuAST::ParameterTarget::Var)
@@ -297,7 +297,7 @@ class RakuAST::VarDeclaration::Signature
         }
 
         my $binding := self.initializer && self.initializer.is-binding;
-        for self.IMPL-UNWRAP-LIST(self.signature.parameters) -> $param {
+        for self.signature.IMPL-PARAMETERS -> $param {
             my $value  := $param.value;
             my $target := $param.target;
 
@@ -355,7 +355,7 @@ class RakuAST::VarDeclaration::Signature
                     'X::Syntax::Variable::SignatureWithoutInitializer');
             }
             else {
-                for self.IMPL-UNWRAP-LIST(self.signature.parameters) -> $param {
+                for self.signature.IMPL-PARAMETERS -> $param {
                     if nqp::istype(
                          $param.target,RakuAST::ParameterTarget::Term
                     ) {
@@ -411,7 +411,7 @@ class RakuAST::VarDeclaration::Signature
               if nqp::istype($target,RakuAST::ParameterTarget::Term);
 
             my $nested := $_.sub-signature
-              ?? self.IMPL-UNWRAP-LIST($_.sub-signature.parameters)
+              ?? $_.sub-signature.IMPL-PARAMETERS
               !! Mu;
 
             if $target {
@@ -501,7 +501,7 @@ class RakuAST::VarDeclaration::Signature
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $initializer   := $!initializer;
-        my @params        := self.IMPL-UNWRAP-LIST($!signature.parameters);
+        my @params        := $!signature.IMPL-PARAMETERS;
         my str $scope     := self.scope;
         my int $attribute := $scope eq 'has' || $scope eq 'HAS';
         my int $assign    :=

@@ -905,7 +905,7 @@ class RakuAST::Role
         $body-node.replace-signature($signature);
 
         if $role-body {
-            for $signature.IMPL-UNWRAP-LIST($signature.parameters) {
+            for $signature.IMPL-PARAMETERS {
                 $_.set-owner($role-body);
             }
             my @parameters;

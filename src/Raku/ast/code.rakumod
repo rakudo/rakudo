@@ -1375,7 +1375,7 @@ class RakuAST::ExpressionThunk
         # From the block, compiling the signature.
         my $signature := self.IMPL-GET-OR-PRODUCE-SIGNATURE;
         my $stmts := QAST::Stmts.new();
-        for self.IMPL-UNWRAP-LIST($signature.parameters) {
+        for $signature.IMPL-PARAMETERS {
             $stmts.push($_.target.IMPL-QAST-DECL($context)) if $_.target.lexical-name ne '$_' || self.declare-topic;
         }
         $stmts.push($signature.IMPL-QAST-BINDINGS($context));
@@ -1385,7 +1385,7 @@ class RakuAST::ExpressionThunk
                     :blocktype('declaration_static'),
                     $stmts),
                 :key);
-        for self.IMPL-UNWRAP-LIST($signature.parameters) {
+        for $signature.IMPL-PARAMETERS {
             my $target := $_.target;
             $block.add_local_debug_mapping($target.IMPL-LOWERED-LOCAL-NAME, $target.lexical-name)
                 if nqp::istype($target, RakuAST::ParameterTarget::Term)
@@ -2904,7 +2904,7 @@ class RakuAST::PointyBlock
     # the parameter's local matches what the call would have done: no
     # explicit type, no default, no where, no adverbs, no traits.
     method IMPL-FLATTEN-ARG-PARAMETER() {
-        my @params := self.IMPL-UNWRAP-LIST($!signature.parameters);
+        my @params := $!signature.IMPL-PARAMETERS;
         return nqp::null unless nqp::elems(@params) == 1;
         my $param := @params[0];
         return nqp::null if nqp::isconcrete($param.type)
@@ -3365,7 +3365,7 @@ class RakuAST::Routine
                     nqp::push(@declarations, $_);
                 }
             }
-            for self.IMPL-UNWRAP-LIST($!signature.parameters) {
+            for $!signature.IMPL-PARAMETERS {
                 if ($_.target) {
                     my $name := $_.target.lexical-name;
                     $slash := 0            if $name eq '$/';

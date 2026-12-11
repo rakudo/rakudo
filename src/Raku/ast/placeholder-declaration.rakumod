@@ -119,7 +119,7 @@ class RakuAST::VarDeclaration::Placeholder
             '$!placeholder-signature');
         return nqp::null() unless nqp::isconcrete($signature);
         my str $name := self.lexical-name;
-        for self.IMPL-UNWRAP-LIST($signature.parameters) {
+        for $signature.IMPL-PARAMETERS {
             my $target := $_.target;
             if nqp::istype($target, RakuAST::ParameterTarget::Var)
                 && $target.name eq $name

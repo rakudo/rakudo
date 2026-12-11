@@ -2708,9 +2708,7 @@ class RakuAST::Node {
     method IMPL-BLOCK-TAKES-CONDITION(Mu $block) {
         return 0 unless nqp::isconcrete($block) && nqp::istype($block, RakuAST::Block);
         my $signature := $block.signature || $block.placeholder-signature;
-        nqp::isconcrete($signature)
-            && nqp::elems($block.IMPL-UNWRAP-LIST($signature.parameters))
-            ?? 1 !! 0
+        nqp::isconcrete($signature) && nqp::elems($signature.IMPL-PARAMETERS)
     }
 
     # A smartmatch against a junction of type objects, in a position that

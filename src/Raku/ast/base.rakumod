@@ -5116,11 +5116,9 @@ class RakuAST::Node {
         # Asking a resolution without a compile-time value, the way an
         # operator bound to a lexical variable resolves, throws. Declining
         # keeps such operators at runtime.
-        CATCH {
-            return 0;
-        }
-        my $routine := $operator.resolution.compile-time-value;
-        nqp::can($routine, 'is-pure') ?? 1 !! 0
+        CATCH { return 0 }
+
+        nqp::can($operator.resolution.compile-time-value,'is-pure')
     }
 
     # Whether an operator is pure. A pure operator has no effect, so the
@@ -5130,9 +5128,10 @@ class RakuAST::Node {
     # is not flagged. A meta operator or one not yet resolved keeps the
     # operator node's own classification.
     method IMPL-SUNK-OPERATOR-PURE(Mu $operator) {
-        $operator := $operator.IMPL-UNBRACKETED if nqp::istype($operator, RakuAST::Infixish);
-        (nqp::istype($operator, RakuAST::Infix)
-          || nqp::istype($operator, RakuAST::Prefix))
+        $operator := $operator.IMPL-UNBRACKETED
+          if nqp::istype($operator,RakuAST::Infixish);
+        (nqp::istype($operator,RakuAST::Infix)
+          || nqp::istype($operator,RakuAST::Prefix))
           && $operator.is-resolved
             ?? self.IMPL-PURE-ROUTINE($operator)
             !! $operator.is-pure
@@ -5142,23 +5141,21 @@ class RakuAST::Node {
     # unit. Each restriction carries its own explanation, and a new one
     # belongs here with the same treatment.
     method IMPL-FOLDABLE-VALUE(RakuAST::Resolver $resolver, Mu $value) {
-        CATCH {
-            return 0;
-        }
+        CATCH { return 0 }
 
-        # A Failure stands for an error the runtime raises where the value
-        # is used, so it stays a runtime result. It is marked handled before
-        # declining, since an unused Failure warns when it is destroyed.
         my $Failure := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Failure');
         if !nqp::isnull($Failure) && nqp::istype($value, $Failure) {
-            $value.Bool;
-            return 0;
+            $value.Bool;  # disarm Failure
+            0
         }
 
         # An Iterable result is potentially lazy or one-shot, so consuming
         # it at compile time would not preserve the program.
-        my $Iterable := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Iterable');
-        return 0 if !nqp::isnull($Iterable) && nqp::istype($value, $Iterable);
+        elsif nqp::istype(
+             $value,self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Iterable')
+           ) {
+            0
+        }
 
         # An oversized string stays a runtime computation: the runtime can
         # represent an enormous repetition cheaply, while a folded constant
@@ -5173,12 +5170,13 @@ class RakuAST::Node {
         # limit already passed. 1024 is the threshold the QAST optimizer's
         # own check uses, described there as just a heuristic rather than a
         # measured boundary, and a larger value may well be fine.
-        if nqp::istype($value, Str) {
+        elsif nqp::istype($value,Str) {
             my str $str := nqp::unbox_s($value);
-            return 0 if nqp::chars($str) > 1024 || nqp::codes($str) > 1024;
+            nqp::not_i(nqp::chars($str) > 1024 || nqp::codes($str) > 1024)
         }
-
-        1
+        else {
+            1
+        }
     }
 
     # Resolve a setting type by name for use as an optimization guard, or return
@@ -5187,9 +5185,9 @@ class RakuAST::Node {
     # exist, and declines rather than acting on incomplete information.
     method IMPL-OPTIMIZE-SETTING-TYPE(RakuAST::Resolver $resolver, str $name) {
         my $decl := $resolver.resolve-lexical($name);
-        nqp::isconcrete($decl) && nqp::can($decl, 'compile-time-value')
-            ?? $decl.compile-time-value
-            !! nqp::null
+        nqp::isconcrete($decl) && nqp::can($decl,'compile-time-value')
+          ?? $decl.compile-time-value
+          !! nqp::null
     }
 
     # If the expression is grouping parentheses around a single constant with
@@ -5199,19 +5197,27 @@ class RakuAST::Node {
     # parenthesized constant expression has already folded by the time this
     # runs.
     method IMPL-FOLD-PARENS(Mu $expr) {
-        return $expr unless nqp::istype($expr, RakuAST::Circumfix::Parentheses);
         # Some constructs build grouping parentheses around a bare expression
         # rather than a semilist, such as a regex assertion's argument, so the
         # payload's shape is checked rather than assumed.
-        my $semilist := $expr.semilist;
-        return $expr unless nqp::istype($semilist, RakuAST::SemiList)
-            && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-        my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
-        return $expr
-            if nqp::isconcrete($statement.condition-modifier)
-            || nqp::isconcrete($statement.loop-modifier);
-        my $inner := $statement.expression;
-        self.IMPL-FOLDABLE-OPERAND($inner) ?? $inner !! $expr
+        if nqp::istype($expr,RakuAST::Circumfix::Parentheses) {
+            my $semilist := $expr.semilist;
+
+            if nqp::istype($semilist, RakuAST::SemiList)
+              && $semilist.IMPL-IS-SINGLE-EXPRESSION {
+                my $statement := nqp::atpos(
+                  self.IMPL-UNWRAP-LIST($semilist.statements),0
+                );
+
+                unless nqp::isconcrete($statement.condition-modifier)
+                  || nqp::isconcrete($statement.loop-modifier) {
+                    my $inner := $statement.expression;
+                    $expr := $inner
+                      if self.IMPL-FOLDABLE-OPERAND($inner);
+                }
+            }
+        }
+        $expr
     }
 
     # What a pseudo-stash lookup asks once the context chain it walks runs
@@ -5227,8 +5233,8 @@ class RakuAST::Node {
       RakuAST::IMPL::QASTContext $context
     ) {
         nqp::isconcrete($context)
-          ?? nqp::list($resolver, $context.begin-time-marker)
-          !! nqp::null()
+          ?? nqp::list($resolver,$context.begin-time-marker)
+          !! nqp::null
     }
 
     # The declarations under this node a scope outside its frame can own,

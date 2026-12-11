@@ -4858,31 +4858,43 @@ class RakuAST::Node {
     # The compile time value of a node that gives it each time it is
     # evaluated and holds no code, or null.
     method IMPL-LITERAL-VALUE(Mu $node) {
-        my $value := self.IMPL-EVALUATED-VALUE($node);
-        nqp::isnull($value) || !self.IMPL-NO-CODE($node) ?? nqp::null() !! $value
+        nqp::isnull(my $value := self.IMPL-EVALUATED-VALUE($node))
+          || !self.IMPL-NO-CODE($node)
+          ?? nqp::null
+          !! $value
     }
 
     # Whether the node holds no code at all, formed or not.
     method IMPL-NO-CODE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::Code);
         my int $none := 1;
-        $node.visit-children(-> $child {
-            $none := 0 if $none && !self.IMPL-NO-CODE($child);
-        });
+        if nqp::isconcrete($node) {
+            if nqp::istype($node, RakuAST::Code) {
+                $none := 0;
+            }
+            else {
+                $node.visit-children(-> $child {
+                    $none := 0 if $none && !self.IMPL-NO-CODE($child);
+                });
+            }
+        }
         $none
     }
 
     # Whether no code in the node has formed its block yet. A package counts
     # as formed code, as BEGIN time made the code objects of its methods.
     method IMPL-NO-FORMED-CODE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::Code) && $node.IMPL-HAS-QAST-BLOCK;
-        return 0 if nqp::istype($node, RakuAST::Package);
         my int $none := 1;
-        $node.visit-children(-> $child {
-            $none := 0 if $none && !self.IMPL-NO-FORMED-CODE($child);
-        });
+        if nqp::isconcrete($node) {
+            if (nqp::istype($node,RakuAST::Code) && $node.IMPL-HAS-QAST-BLOCK)
+              || nqp::istype($node,RakuAST::Package) {
+                $none := 0;
+            }
+            else {
+                $node.visit-children(-> $child {
+                    $none := 0 if $none && !self.IMPL-NO-FORMED-CODE($child);
+                });
+            }
+        }
         $none
     }
 
@@ -4890,42 +4902,60 @@ class RakuAST::Node {
     # may not use it in place of evaluating the node, which must give it and
     # be safe to remove. A container's content can change, so it never counts.
     method IMPL-TRUSTED-COMPILE-TIME-VALUE(Mu $node) {
-        my $value := self.IMPL-EVALUATED-VALUE($node);
-        nqp::isnull($value) || !self.IMPL-DROPPABLE($node) ?? nqp::null() !! $value
+        nqp::isnull(my $value := self.IMPL-EVALUATED-VALUE($node))
+          || !self.IMPL-DROPPABLE($node)
+          ?? nqp::null
+          !! $value
     }
 
     # Whether a value is of a core value type, a core enum value, or a
     # reified List of such values, whose content never changes and whose
     # truth and string form no user code decides.
     method IMPL-IMMUTABLE-VALUE(RakuAST::Resolver $resolver, Mu $value is raw) {
-        return 0 if nqp::iscont($value) || !nqp::isconcrete($value);
-        my $what := $value.WHAT;
-        return 1 if self.IMPL-CORE-VALUE-TYPE($resolver, $what);
-        my $how := $what.HOW;
-        if nqp::istype($how, Metamodel::EnumHOW) {
-            my $core := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, $how.name($what));
-            return !nqp::isnull($core) && nqp::eqaddr($core, $what) ?? 1 !! 0;
+        if nqp::iscont($value) || !nqp::isconcrete($value) {
+            0
         }
-        my $List := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'List');
-        return 0 if nqp::isnull($List) || !nqp::eqaddr($what, $List)
-            || nqp::isconcrete(nqp::getattr($value, $List, '$!todo'));
-        my $reified := nqp::getattr($value, $List, '$!reified');
-        if nqp::isconcrete($reified) {
-            my int $i := -1;
-            my int $n := nqp::elems($reified);
-            while ++$i < $n {
-                return 0 unless self.IMPL-IMMUTABLE-VALUE($resolver,
-                    nqp::atpos($reified, $i));
+        elsif self.IMPL-CORE-VALUE-TYPE($resolver,my $what := $value.WHAT) {
+            1
+        }
+        elsif nqp::istype((my $how := $what.HOW),Metamodel::EnumHOW) {
+            my $core := self.IMPL-OPTIMIZE-SETTING-TYPE(
+              $resolver, $how.name($what)
+            );
+            nqp::not_i(nqp::isnull($core)) && nqp::eqaddr($core,$what)
+        }
+        else {
+            my $List := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'List');
+            if nqp::isnull($List)
+              || nqp::not_i(nqp::eqaddr($what,$List))
+              || nqp::isconcrete(nqp::getattr($value,$List,'$!todo')) {
+                0
+            }
+            elsif nqp::isconcrete(
+                 my $reified := nqp::getattr($value,$List,'$!reified')
+               ) {
+                my int $i := -1;
+                my int $n := nqp::elems($reified);
+                nqp::while(
+                  nqp::islt_i(++$i,$n)
+                    && self.IMPL-IMMUTABLE-VALUE(
+                         $resolver, nqp::atpos($reified,$i)
+                       ),
+                  nqp::null
+                );
+                nqp::iseq_i($i,$n)
+            }
+            else {
+                1
             }
         }
-        1
     }
 
     # Whether a type is exactly one of the core value types.
     method IMPL-CORE-VALUE-TYPE(RakuAST::Resolver $resolver, Mu $what) {
         for <Bool Int Str Num Rat Complex IntStr NumStr RatStr ComplexStr> {
             my $type := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, $_);
-            return 1 if !nqp::isnull($type) && nqp::eqaddr($what, $type);
+            return 1 if nqp::eqaddr($what,$type);
         }
         0
     }
@@ -4935,21 +4965,25 @@ class RakuAST::Node {
     method IMPL-BLOCK-VALUED-COLONPAIR(Mu $matcher) {
         my $pair := self.IMPL-UNWRAP-PARENS($matcher);
         nqp::istype($pair, RakuAST::ColonPair::Value)
-            && nqp::istype(self.IMPL-UNWRAP-PARENS($pair.value), RakuAST::Block)
-            ?? 1 !! 0
+          && nqp::istype(self.IMPL-UNWRAP-PARENS($pair.value),RakuAST::Block)
     }
 
     # The expression inside any grouping parentheses around a single
     # statement without a modifier, or the node itself.
     method IMPL-UNWRAP-PARENS(Mu $node) {
-        while nqp::istype($node, RakuAST::Circumfix::Parentheses) {
+        while nqp::istype($node,RakuAST::Circumfix::Parentheses) {
             my $semilist := $node.semilist;
-            return $node unless nqp::istype($semilist, RakuAST::SemiList)
-                && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-            my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
-            return $node if nqp::isconcrete($statement.condition-modifier)
-                || nqp::isconcrete($statement.loop-modifier);
-            $node := $statement.expression;
+            return $node
+              unless nqp::istype($semilist, RakuAST::SemiList)
+              && $semilist.IMPL-IS-SINGLE-EXPRESSION;
+
+            my $statement := nqp::atpos(
+              self.IMPL-UNWRAP-LIST($semilist.statements),0
+            );
+            nqp::isconcrete($statement.condition-modifier)
+              || nqp::isconcrete($statement.loop-modifier)
+              ?? (return $node)
+              !! ($node := $statement.expression);
         }
         $node
     }
@@ -4966,15 +5000,16 @@ class RakuAST::Node {
     # before the guard types are available (early bootstrap).
     method IMPL-FOLD-CONSTANT(RakuAST::Resolver $resolver, Mu $expr) {
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
+
         return $expr unless nqp::isconcrete($expr);
 
         # Grouping parentheses around a single constant are transparent, so a
         # parenthesized literal folds into the expression that holds it.
         my $unparen := self.IMPL-FOLD-PARENS($expr);
-        return $unparen unless $unparen =:= $expr;
+        return $unparen unless nqp::eqaddr($unparen,$expr);
 
         my int $foldable;
-        if nqp::istype($expr, RakuAST::ApplyInfix) {
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
             my $infix := $expr.infix;
             # A chaining comparison (a < b < c) means (a < b) && (b < c), so it
             # reuses the middle operand and is not the binary operation its
@@ -4987,13 +5022,13 @@ class RakuAST::Node {
             # argument-position delivery below leaves the node in place, so
             # the enclosing chain can withdraw the answer and keep its
             # middle-operand sharing.
-            $foldable := nqp::istype($infix, RakuAST::Infix)
-                && $infix.is-resolved
-                && self.IMPL-PURE-ROUTINE($infix)
-                && !nqp::isconcrete($expr.args.arg-at-pos(2))
-                && self.IMPL-FOLDABLE-OPERAND($expr.left)
-                && self.IMPL-FOLDABLE-OPERAND($expr.right)
-                && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix);
+            $foldable := nqp::istype($infix,RakuAST::Infix)
+              && $infix.is-resolved
+              && self.IMPL-PURE-ROUTINE($infix)
+              && !nqp::isconcrete($expr.args.arg-at-pos(2))
+              && self.IMPL-FOLDABLE-OPERAND($expr.left)
+              && self.IMPL-FOLDABLE-OPERAND($expr.right)
+              && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix)
         }
         elsif nqp::istype($expr, RakuAST::ApplyPrefix) {
             my $prefix := $expr.prefix;
@@ -5001,14 +5036,14 @@ class RakuAST::Node {
             # interpreter does not pass on, so an operator carrying one is left
             # for runtime. The infix case is covered by the arg-at-pos check
             # above, which sees the adverb as a further argument.
-            $foldable := nqp::istype($prefix, RakuAST::Prefix)
-                && $prefix.is-resolved
-                && self.IMPL-PURE-ROUTINE($prefix)
-                && nqp::elems($prefix.colonpairs) == 0
-                && self.IMPL-FOLDABLE-OPERAND($expr.operand)
-                && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $prefix);
+            $foldable := nqp::istype($prefix,RakuAST::Prefix)
+              && $prefix.is-resolved
+              && self.IMPL-PURE-ROUTINE($prefix)
+              && nqp::elems($prefix.colonpairs) == 0
+              && self.IMPL-FOLDABLE-OPERAND($expr.operand)
+              && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $prefix)
         }
-        elsif nqp::istype($expr, RakuAST::ApplyListInfix) {
+        elsif nqp::istype($expr,RakuAST::ApplyListInfix) {
             my $infix := $expr.infix;
             # The comma is skipped without evaluating: it is marked pure, but
             # its list result would only be declined by the Iterable guard
@@ -5019,7 +5054,9 @@ class RakuAST::Node {
               && $infix.is-resolved
               && self.IMPL-PURE-ROUTINE($infix)
               && !$infix.properties.chain
-              && nqp::elems(nqp::getattr($expr, RakuAST::ApplyListInfix, '$!adverbs')) == 0 {
+              && nqp::not_i(nqp::elems(
+                   nqp::getattr($expr,RakuAST::ApplyListInfix,'$!adverbs')
+                 )) {
                 my @operands := self.IMPL-UNWRAP-LIST($expr.operands);
                 if nqp::elems(@operands) {
                     $foldable := 1;
@@ -5027,7 +5064,10 @@ class RakuAST::Node {
                         $foldable := 0 unless self.IMPL-FOLDABLE-OPERAND($_);
                     }
                     $foldable := 0
-                        if $foldable && !self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix);
+                      if $foldable
+                      && nqp::not_i(self.IMPL-OPERATOR-RESOLUTION-CURRENT(
+                           $resolver, $infix
+                         ));
                 }
             }
         }
@@ -5036,22 +5076,23 @@ class RakuAST::Node {
         # Evaluation and the value checks rely on setting types, so during
         # early bootstrap, before Failure resolves, folding declines.
         return $expr
-            if nqp::isnull(self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Failure'));
+          if nqp::isnull(self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Failure'));
 
         my @result := self.IMPL-CONSTANT-FOLD-EVALUATE($expr);
-        return $expr unless @result[0];
-        my $value := @result[1];
+        return $expr unless nqp::atpos(@result,0);
+        my $value := nqp::atpos(@result,1);
         return $expr unless self.IMPL-FOLDABLE-VALUE($resolver, $value);
 
-        if nqp::istype($expr, RakuAST::ApplyInfix)
-            && nqp::istype($expr.infix, RakuAST::Infix)
-            && $expr.infix.properties.chain {
-            return self.IMPL-SMARTMATCH-FOLD-RESULT($expr, $value);
+        if nqp::istype($expr,RakuAST::ApplyInfix)
+          && nqp::istype($expr.infix,RakuAST::Infix)
+          && $expr.infix.properties.chain {
+            self.IMPL-SMARTMATCH-FOLD-RESULT($expr, $value);
         }
-
-        my $literal := RakuAST::Literal.from-value($value);
-        $literal.set-origin($expr.origin) if nqp::isconcrete($expr.origin);
-        $literal
+        else {
+            my $literal := RakuAST::Literal.from-value($value);
+            $literal.set-origin($expr.origin) if nqp::isconcrete($expr.origin);
+            $literal
+        }
     }
 
     # Interpret the expression at compile time, returning a (success, value)
@@ -5059,10 +5100,8 @@ class RakuAST::Node {
     # is kept. The handler is a block here rather than nqp::handle, which does
     # not lower cleanly in this source.
     method IMPL-CONSTANT-FOLD-EVALUATE(Mu $expr) {
-        CATCH {
-            return nqp::list(0, nqp::null);
-        }
-        nqp::list(1, $expr.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new))
+        CATCH { return nqp::list(0,nqp::null) }
+        nqp::list(1,$expr.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new))
     }
 
     # Whether a resolved operator's routine carries the `is pure` trait, the

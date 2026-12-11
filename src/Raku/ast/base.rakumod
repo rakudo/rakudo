@@ -392,7 +392,7 @@ class RakuAST::Node {
             nqp::push(@decls, $node)
               if nqp::istype($node, RakuAST::VarDeclaration::Anonymous) && $node.scope eq 'state';
             if nqp::istype($node, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
+                for $node.get-implicit-declarations {
                     nqp::push(@decls, $_)
                       if nqp::istype($_, RakuAST::VarDeclaration::Implicit::State)
                       && $_.is-simple-lexical-declaration;

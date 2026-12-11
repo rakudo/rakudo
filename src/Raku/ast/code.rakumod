@@ -1304,7 +1304,7 @@ class RakuAST::ExpressionThunk
             unless %seen{nqp::objectid($node)}++ {
                 if nqp::istype($node, RakuAST::ImplicitDeclarations)
                   && !self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
-                    for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+                    for $node.get-implicit-declarations -> $decl {
                         nqp::push(@decls, $decl)
                           if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State)
                           && $decl.is-simple-lexical-declaration;
@@ -1395,14 +1395,14 @@ class RakuAST::ExpressionThunk
         my $evaluates-expression := self.IMPL-EVALUATES-EXPRESSION;
         my $alone := $evaluates-expression && $expression.IMPL-THUNK-COMPILED-ALONE;
         if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) -> $decl {
+            for self.get-implicit-declarations -> $decl {
                 if $decl.is-simple-lexical-declaration {
                     nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                 }
             }
         }
         if $evaluates-expression && self.IMPL-DECLARES-IMPLICIT-STATE($expression, :$alone) {
-            for self.IMPL-UNWRAP-LIST($expression.get-implicit-declarations()) -> $decl {
+            for $expression.get-implicit-declarations -> $decl {
                 if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
                     nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                 }
@@ -1431,7 +1431,7 @@ class RakuAST::ExpressionThunk
             my $visit := @code-todo.shift;
             $visit.visit-children: -> $node {
                 if self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
-                    for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+                    for $node.get-implicit-declarations -> $decl {
                         if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
                             nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                         }
@@ -2616,7 +2616,7 @@ class RakuAST::Block
         if $placeholder-signature {
             $placeholder-signature.IMPL-BEGIN($resolver, $context);
             if $!implicit-topic-mode > 0 {
-                my $topic := self.IMPL-UNWRAP-LIST(self.get-implicit-declarations)[0];
+                my $topic := nqp::atpos(self.get-implicit-declarations,0);
                 $topic.set-parameter(False);
             }
         }
@@ -3401,7 +3401,7 @@ class RakuAST::Routine
     # routine without one.
     method IMPL-SELF-DECLARATION() {
         if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) {
+            for self.get-implicit-declarations {
                 return $_ if nqp::istype($_, RakuAST::VarDeclaration::Implicit::Self);
             }
         }

@@ -219,7 +219,7 @@ role RakuAST::LexicalScope
                             $declare($inner) if $inner.is-simple-lexical-declaration;
                             if nqp::istype($inner, RakuAST::ImplicitDeclarations)
                               && !nqp::istype($inner, RakuAST::LexicalScope) {
-                                for self.IMPL-UNWRAP-LIST($inner.get-implicit-declarations()) {
+                                for $inner.get-implicit-declarations {
                                     $declare($_) if $_.is-simple-lexical-declaration;
                                 }
                             }
@@ -255,7 +255,7 @@ role RakuAST::LexicalScope
                 elsif $node =:= self || !nqp::istype($node, RakuAST::LexicalScope) {
                     if nqp::istype($node, RakuAST::ImplicitDeclarations)
                       && !(nqp::istype($node, RakuAST::Declaration) && $node.is-hoisted-to-outer) {
-                        for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+                        for $node.get-implicit-declarations -> $decl {
                             if $decl.is-simple-lexical-declaration {
                                 if (nqp::istype($decl, RakuAST::VarDeclaration::Implicit::BlockTopic)
                                       && $decl.IMPL-NOT-IF-DUPLICATE)

@@ -2538,7 +2538,7 @@ class RakuAST::Resolver::Compile::Scope
         nqp::die('Should not be calling create-implicits in batch mode')
           if $!batch-mode;
         if nqp::istype($!scope, RakuAST::ImplicitDeclarations) {
-            for $!scope.IMPL-UNWRAP-LIST($!scope.get-implicit-declarations) -> $decl {
+            for $!scope.get-implicit-declarations -> $decl {
                 if $decl.is-lexical {
                     $!live-decl-map{$decl.lexical-name} := $decl;
                 }

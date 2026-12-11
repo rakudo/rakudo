@@ -728,7 +728,7 @@ class RakuAST::Regex::CapturingGroup
         # quantified.
         my $block := self.IMPL-QAST-FORM-BLOCK($context, :blocktype('declaration_static'));
         self.IMPL-LINK-META-OBJECT($context, $block);
-        my $decl := self.IMPL-UNWRAP-LIST(self.get-implicit-declarations())[0];
+        my $decl := nqp::atpos(self.get-implicit-declarations,0);
         QAST::Stmts.new(
             $block,
             self.IMPL-DECLS-PLACED-INLINE
@@ -748,7 +748,7 @@ class RakuAST::Regex::CapturingGroup
         nqp::bindattr(self, RakuAST::Regex::CapturingGroup, '$!body-qast', $body-qast);
         QAST::Regex.new(
             :rxtype('subrule'), :subtype('capture'),
-            QAST::NodeList.new(self.IMPL-UNWRAP-LIST(self.get-implicit-declarations())[0].IMPL-LOOKUP-QAST($context)),
+            QAST::NodeList.new(nqp::atpos(self.get-implicit-declarations,0).IMPL-LOOKUP-QAST($context)),
             $body-qast
         )
     }

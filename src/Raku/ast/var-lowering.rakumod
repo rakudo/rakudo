@@ -689,7 +689,7 @@ class RakuAST::IMPL::VarLowering {
         # Uses can resolve to a scope's implicit declarations, whose
         # identities decide whether the implicits go unused.
         if $is-scope && nqp::istype($node, RakuAST::ImplicitDeclarations) {
-            for $node.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
+            for $node.get-implicit-declarations {
                 if nqp::istype($_, RakuAST::VarDeclaration::Implicit) {
                     $frame.register-implicit(~nqp::objectid($_), $_);
                     # The invocant is bound once at frame entry and only

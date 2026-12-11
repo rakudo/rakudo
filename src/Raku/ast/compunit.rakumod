@@ -885,7 +885,7 @@ class RakuAST::CompUnit
         # Find the GLOBAL package among the implicit declarations rather than
         # relying on a fixed positional index, so gating per-compunit decls in
         # PRODUCE-IMPLICIT-DECLARATIONS doesn't break this lookup.
-        for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations) -> $decl {
+        for self.get-implicit-declarations -> $decl {
             return $decl.compile-time-value if nqp::istype($decl, RakuAST::Package);
         }
         nqp::die('Could not find generated GLOBAL package in implicit declarations')

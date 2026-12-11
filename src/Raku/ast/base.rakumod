@@ -5381,17 +5381,18 @@ class RakuAST::Node {
     # Whether an operand has a thunk other than a prime, which compiled code
     # passes in its place.
     method IMPL-THUNKED-OPERAND(Mu $operand) {
-        my $thunk := nqp::istype($operand, RakuAST::Expression)
+        my $thunk := nqp::istype($operand,RakuAST::Expression)
           ?? $operand.outer-most-thunk
           !! Mu;
-        $thunk && !nqp::istype($thunk, RakuAST::PrimeThunk) ?? 1 !! 0
+        $thunk && nqp::not_i(nqp::istype($thunk,RakuAST::PrimeThunk))
     }
 
     # The block or routine literal an operand is, parenthesized or not, whose
     # BEGIN time value is its own code object.
     method IMPL-CODE-LITERAL(Mu $operand) {
         my $code := self.IMPL-UNWRAP-PARENS($operand);
-        nqp::istype($code, RakuAST::Block) || nqp::istype($code, RakuAST::Routine)
+        nqp::istype($code,RakuAST::Block)
+          || nqp::istype($code,RakuAST::Routine)
           ?? $code
           !! Nil
     }
@@ -5402,31 +5403,41 @@ class RakuAST::Node {
     method IMPL-CAN-INTERPRET-OPERAND(Mu $operand, Bool :$compile) {
         $compile && self.IMPL-CAN-COMPILE-OPERANDS
           || !self.IMPL-THUNKED-OPERAND($operand)
-            && ($operand.IMPL-CAN-INTERPRET || $compile && self.IMPL-CODE-LITERAL($operand))
+            && ($operand.IMPL-CAN-INTERPRET
+                 || $compile && self.IMPL-CODE-LITERAL($operand)
+               )
     }
 
-    method IMPL-INTERPRET-OPERAND(RakuAST::IMPL::InterpContext $ctx, Mu $operand) {
-        my $code := self.IMPL-CODE-LITERAL($operand);
-        $code ?? $code.meta-object !! $operand.IMPL-INTERPRET($ctx)
+    method IMPL-INTERPRET-OPERAND(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $operand
+    ) {
+        (my $code := self.IMPL-CODE-LITERAL($operand))
+          ?? $code.meta-object
+          !! $operand.IMPL-INTERPRET($ctx)
     }
 
     # Runs an application at BEGIN time as compiled code runs it. Unless the
     # interpreter runs every operand, the application compiles whole, so its
     # operands share a frame as they do in compiled code.
-    method IMPL-INTERPRET-OR-COMPILE(RakuAST::IMPL::InterpContext $ctx, Mu $interpret) {
-        return $interpret() unless self.IMPL-CAN-COMPILE-OPERANDS;
-        self.IMPL-INTERPRETS-EACH-OPERAND
-          ?? self.IMPL-INTERPRET-WITHOUT-COMPILING($interpret)
-          !! self.IMPL-COMPILE-APPLICATION($ctx)
+    method IMPL-INTERPRET-OR-COMPILE(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $interpret
+    ) {
+        self.IMPL-CAN-COMPILE-OPERANDS
+          ?? self.IMPL-INTERPRETS-EACH-OPERAND
+            ?? self.IMPL-INTERPRET-WITHOUT-COMPILING($interpret)
+            !! self.IMPL-COMPILE-APPLICATION($ctx)
+          !! $interpret()
     }
 
     method IMPL-INTERPRETS-EACH-OPERAND() {
-        my $*IMPL-INTERPRET-COMPILES := nqp::null();
+        my $*IMPL-INTERPRET-COMPILES := nqp::null;
         self.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET-WITHOUT-COMPILING(Mu $interpret) {
-        my $*IMPL-INTERPRET-COMPILES := nqp::null();
+        my $*IMPL-INTERPRET-COMPILES := nqp::null;
         $interpret()
     }
 
@@ -5435,19 +5446,21 @@ class RakuAST::Node {
     # the same frame. None when a declared variable could reach one.
     method IMPL-STATIC-OPERANDS() {
         my @static;
-        return @static if self.IMPL-DECLARES-VARIABLE(self);
-        my @applications := [self];
-        while @applications {
-            for nqp::shift(@applications).IMPL-FRAME-OPERANDS {
-                next if self.IMPL-THUNKED-OPERAND($_);
-                my $operand := self.IMPL-UNWRAP-PARENS($_);
-                if self.IMPL-CODE-LITERAL($operand)
-                  || nqp::istype($operand, RakuAST::WhateverApplicable)
-                    && $operand.IMPL-PRIMED-CAN-INTERPRET {
-                    nqp::push(@static, $operand);
-                }
-                elsif nqp::elems($operand.IMPL-FRAME-OPERANDS) {
-                    nqp::push(@applications, $operand);
+        unless self.IMPL-DECLARES-VARIABLE(self) {
+            my @applications := [self];
+            while nqp::elems(@applications) {
+                for nqp::shift(@applications).IMPL-FRAME-OPERANDS {
+                    unless self.IMPL-THUNKED-OPERAND($_) {
+                        my $operand := self.IMPL-UNWRAP-PARENS($_);
+                        if self.IMPL-CODE-LITERAL($operand)
+                          || nqp::istype($operand,RakuAST::WhateverApplicable)
+                            && $operand.IMPL-PRIMED-CAN-INTERPRET {
+                            nqp::push(@static,$operand);
+                        }
+                        elsif nqp::elems($operand.IMPL-FRAME-OPERANDS) {
+                            nqp::push(@applications,$operand);
+                        }
+                    }
                 }
             }
         }
@@ -5463,23 +5476,45 @@ class RakuAST::Node {
     method IMPL-COMPILE-APPLICATION(RakuAST::IMPL::InterpContext $ctx) {
         my @static := self.IMPL-STATIC-OPERANDS;
         my @thunks;
-        CATCH {
+        my sub update-thunks() {
+            my int $n := nqp::elems(@thunks);
             my int $i := -1;
-            nqp::bindattr(@static[$i], RakuAST::Expression, '$!thunks', @thunks[$i])
-              while ++$i < nqp::elems(@thunks);
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::bindattr(
+                nqp::atpos(@static,$i),
+                RakuAST::Expression,
+                '$!thunks',
+                nqp::atpos(@thunks,$i)
+              )
+            );
+        }
+
+        CATCH {
+            update-thunks();
             nqp::rethrow($_);
         }
+
         for @static -> $operand {
             my $code := self.IMPL-CODE-LITERAL($operand);
-            my $value := $code ?? $code.meta-object !! $operand.IMPL-PRIMED-INTERPRET($ctx);
-            nqp::push(@thunks, nqp::getattr($operand, RakuAST::Expression, '$!thunks'));
-            nqp::bindattr($operand, RakuAST::Expression, '$!thunks',
-              RakuAST::IMPL::BeginTimeValue.new($value));
+            my $value := $code
+              ?? $code.meta-object
+              !! $operand.IMPL-PRIMED-INTERPRET($ctx);
+
+            nqp::push(
+              @thunks,
+              nqp::getattr($operand,RakuAST::Expression,'$!thunks')
+            );
+            nqp::bindattr(
+              $operand,
+              RakuAST::Expression,
+              '$!thunks',
+              RakuAST::IMPL::BeginTimeValue.new($value)
+            );
         }
+
         my $value := self.IMPL-COMPILE-OPERAND($ctx, self);
-        my int $i := -1;
-        nqp::bindattr(@static[$i], RakuAST::Expression, '$!thunks', @thunks[$i])
-          while ++$i < nqp::elems(@thunks);
+        update-thunks();
         $value
     }
 

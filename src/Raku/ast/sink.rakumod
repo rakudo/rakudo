@@ -19,9 +19,7 @@ role RakuAST::SinkBoundary {
     }
 
     # Checks if sink context has been calculated for this sink unit.
-    method sink-calculated() {
-        $!sink-calculated ?? True !! False
-    }
+    method sink-calculated() { $!sink-calculated }
 
     # Returns True if we should sink even the final statement of this sink unit,
     # and False if not. For example, for a compilation unit, this would be True

@@ -177,7 +177,7 @@ role RakuAST::Code
     # Whether the scope the code belongs to declares the code, as one binding
     # its lexical or firing it as a phaser does, so the closure that scope
     # takes has it as its outer.
-    method IMPL-DECLARED-BY-ITS-SCOPE() { $!fired-by-its-scope ?? True !! False }
+    method IMPL-DECLARED-BY-ITS-SCOPE() { $!fired-by-its-scope }
 
     # Marks code that runs apart from where it sits, as the block of a will
     # trait does, which the scope declaring its target declares.
@@ -2918,11 +2918,11 @@ class RakuAST::PointyBlock
             || $param.default-raw
             || !($param.slurpy =:= RakuAST::Parameter::Slurpy)
             || nqp::elems($param.IMPL-UNWRAP-LIST($param.names))
-            || nqp::elems($param.IMPL-UNWRAP-LIST($param.traits));
+            || $param.num-traits;
         my $target := $param.target;
         return nqp::null unless nqp::istype($target, RakuAST::ParameterTarget::Var)
             && nqp::isconcrete($target.declaration)
-            && !nqp::elems($target.declaration.IMPL-UNWRAP-LIST($target.declaration.traits));
+            && nqp::not_i($target.declaration.num-traits);
         $param
     }
 
@@ -4039,7 +4039,7 @@ class RakuAST::Routine
     # still closes over that block, unless a FIRST or POST phaser moved it.
     method IMPL-DECLARED-BY-ITS-SCOPE() {
         self.is-lexical && self.lexical-name && !$!declared-by-evaluating-code
-          && (!self.is-hoisted-to-outer || self.IMPL-HOISTED-BY-PHASER) ?? True !! False
+          && (!self.is-hoisted-to-outer || self.IMPL-HOISTED-BY-PHASER) ?? 1 !! 0
     }
 
     method generate-lookup() {
@@ -4274,7 +4274,7 @@ class RakuAST::RoleBody
     }
 
     # The role's lexical fixup declares the body.
-    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
+    method IMPL-DECLARED-BY-ITS-SCOPE() { 0 }
 
     # The lexical fixup nodes IMPL-FINISH-ROLE-BODY appended to the
     # formed block. The throwaway block's outer annotation names the

@@ -19,9 +19,8 @@ class RakuAST::Node {
     # Recursively applies sinking up until a sink boundary.
     method apply-sink(Bool $is-sunk) {
         # If we are sunk and this is a sinkable node, apply that.
-        if $is-sunk && nqp::istype(self, RakuAST::Sinkable) {
-            self.mark-sunk();
-        }
+        self.mark-sunk
+          if $is-sunk && nqp::istype(self,RakuAST::Sinkable);
 
         # If this node knows how to propagate sinks itself, ask it to do so.
         if nqp::istype(self, RakuAST::SinkPropagator) {
@@ -30,7 +29,7 @@ class RakuAST::Node {
 
         # Otherwise, we assume it's a wanted child, and just walk its children,
         # unless it is a sink boundary.
-        elsif !nqp::istype(self, RakuAST::SinkBoundary) {
+        elsif nqp::not_i(nqp::istype(self,RakuAST::SinkBoundary)) {
             self.visit-children: -> $child {
                 $child.apply-sink(False);
             }
@@ -48,18 +47,20 @@ class RakuAST::Node {
     # Compiles a bind to this node, checking the source against the
     # target's bind constraint. The default performs no check, so a node
     # whose target carries a constraint must override this.
-    method IMPL-CHECKED-BIND-QAST(RakuAST::IMPL::QASTContext $context, Mu $source-qast) {
-        self.IMPL-BIND-QAST($context, $source-qast)
+    method IMPL-CHECKED-BIND-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast) {
+        self.IMPL-BIND-QAST($context, $qast)
     }
 
     # Builds the exception thrown when this cannot be bound to, but someone
     # tries to do so anyway.
     method build-bind-exception(RakuAST::Resolver $resolver) {
-        $resolver.build-exception: 'X::Bind'
+        $resolver.build-exception('X::Bind')
     }
 
     method set-origin(RakuAST::Origin $origin) {
-        nqp::bindattr(self, RakuAST::Node, '$!origin', $origin);
+        nqp::bindattr(self,RakuAST::Node,'$!origin',$origin);
     }
 
     # Attaches this node's file, line and source excerpt, at its locus or with
@@ -67,16 +68,21 @@ class RakuAST::Node {
     # without a sourced origin, or a type object, leaves the exception as is.
     method IMPL-LOCATE-EXCEPTION(Mu $exception, Bool :$at-start) {
         if nqp::isconcrete(self)
-          && nqp::isconcrete($!origin)
-          && nqp::isconcrete($!origin.source)
+          && nqp::isconcrete(my $origin := $!origin)
+          && nqp::isconcrete($origin.source)
           && nqp::can($exception, 'SET_FILE_LINE') {
-            my $source := $!origin.source;
-            my int $pos := $at-start ?? $!origin.from !! $!origin.locus;
+            my $source := $origin.source;
+            my int $pos := $at-start ?? $origin.from !! $origin.locus;
             my @location := $source.location-of-pos($pos);
-            $exception.SET_FILE_LINE(@location[2], @location[0]);
-            if nqp::can($exception, 'SET_PRE_POST') {
+
+            $exception.SET_FILE_LINE(
+              nqp::atpos(@location,2), nqp::atpos(@location,0)
+            );
+            if nqp::can($exception,'SET_PRE_POST') {
                 my @prepost := $source.prepost-of-pos($pos);
-                $exception.SET_PRE_POST(@prepost[0], @prepost[1]);
+                $exception.SET_PRE_POST(
+                  nqp::atpos(@prepost,0), nqp::atpos(@prepost,1)
+                );
             }
         }
         Nil
@@ -86,8 +92,9 @@ class RakuAST::Node {
     # such as from an EVAL, keeps it, as does a group of located errors.
     method IMPL-LOCATE-UNLOCATED-EXCEPTION(Mu $exception) {
         self.IMPL-LOCATE-EXCEPTION($exception)
-          unless nqp::can($exception, 'sorrows')
-          || nqp::can($exception, 'line') && nqp::isconcrete($exception.line);
+          unless nqp::can($exception,'sorrows')
+            || nqp::can($exception,'line')
+                 && nqp::isconcrete($exception.line);
         Nil
     }
 
@@ -104,140 +111,172 @@ class RakuAST::Node {
 
     # Find the narrowest key origin node for an original position
     method locate-node(int $pos, Int $to?, :$key) {
-        return Nil unless nqp::isconcrete($!origin)
-                            && $pos >= $!origin.from && $pos < $!origin.to
-                            && (!nqp::isconcrete($to) || $to <= $!origin.to);
+        if nqp::isconcrete(my $origin := $!origin)
+          && $pos >= $origin.from
+          && $pos < $origin.to
+          && (nqp::not_i(nqp::isconcrete($to)) || $to <= $origin.to) {
+            if $key {
+                nqp::die("Only a key node can search for key nodes")
+                  unless $origin.is-key;
 
-        if $key && !$!origin.is-key {
-            nqp::die("Only a key node can search for key nodes")
-        }
-        if $key {
-            my @nestings := $!origin.nestings;
-            for @nestings {
-                my $cand := $_.locate-node($pos, $to, :key);
-                return $cand if nqp::isconcrete($cand);
+                my @nestings := $origin.nestings;
+                for @nestings {
+                    my $cand := $_.locate-node($pos, $to, :key);
+                    return $cand if nqp::isconcrete($cand);
+                }
             }
+            else {
+                self.visit-children(-> $child {
+                    my $cand := $child.locate-node($pos, $to);
+                    return $cand if nqp::isconcrete($cand);
+                });
+            }
+
+            # If no nested key node gave a match then we are the one.
+            self
         }
+
+        # alas, nothing to look for
         else {
-            self.visit-children(-> $child {
-                my $cand := $child.locate-node($pos, $to);
-                return $cand if nqp::isconcrete($cand);
-            });
+            Nil
         }
-        # If no nested key node gave a match then we are the one.
-        self
     }
 
     # Bring the node up to parse time. Returns the node itself.
-    method to-parse-time(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self, RakuAST::ImplicitLookups) {
-            self.implicit-lookups-to-begin-time($resolver, $context);
-        }
-        if nqp::istype(self, RakuAST::ParseTime) {
-            self.ensure-parse-performed($resolver, $context);
-        }
+    method to-parse-time(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.implicit-lookups-to-begin-time($resolver, $context)
+          if nqp::istype(self,RakuAST::ImplicitLookups);
+
+        self.ensure-parse-performed($resolver, $context)
+          if nqp::istype(self,RakuAST::ParseTime);
+
         self
     }
 
     # Bring the node up to begin time. Returns the node itself.
-    method to-begin-time(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self, RakuAST::ImplicitLookups) {
-            self.implicit-lookups-to-begin-time($resolver, $context);
-        }
-        if nqp::istype(self, RakuAST::ParseTime) {
-            self.ensure-parse-performed($resolver, $context);
-        }
-        # Apply implicit block semantics.
-        if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider) {
-            self.apply-implicit-block-semantics(:$resolver, :$context);
-        }
-        if nqp::istype(self, RakuAST::BeginTime) {
-            self.ensure-begin-performed($resolver, $context);
-        }
+    method to-begin-time(
+              RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.implicit-lookups-to-begin-time($resolver, $context)
+          if nqp::istype(self,RakuAST::ImplicitLookups);
+
+        self.ensure-parse-performed($resolver, $context)
+          if nqp::istype(self, RakuAST::ParseTime);
+
+        self.apply-implicit-block-semantics(:$resolver, :$context)
+          if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider);
+
+        self.ensure-begin-performed($resolver, $context)
+          if nqp::istype(self, RakuAST::BeginTime);
+
         self
     }
 
-    # Drive parse-time and BEGIN-time actitivites on this node and its children. In the context of
-    # the compiler, this is done while parsing takes place. For a synthetic AST, however, it needs
-    # to be performed.
-    method IMPL-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        # Ensure implicit lookups are driven to their begin state ahead of the node's parse
-        # time (in that sense, they are a bit like implicit children of the node).
-        if nqp::istype(self, RakuAST::ImplicitLookups) {
-            self.implicit-lookups-to-begin-time($resolver, $context);
-        }
-        # Apply implicit block semantics.
-        if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider) {
-            self.apply-implicit-block-semantics(:$resolver, :$context);
-        }
+    # Drive parse-time and BEGIN-time actitivites on this node and its
+    # children. In the context of the compiler, this is done while parsing
+    # takes place. For a synthetic AST, however, it needs to be performed.
+    method IMPL-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # Ensure implicit lookups are driven to their begin state ahead
+        # of the node's parse time (in that sense, they are a bit like
+        # implicit children of the node).
+        self.implicit-lookups-to-begin-time($resolver, $context)
+          if nqp::istype(self, RakuAST::ImplicitLookups);
 
-        # Ensure parse time was performed already before visiting children, when it is a
-        # lexical scope that we are entering.
-        my int $is-scope := nqp::istype(self, RakuAST::LexicalScope);
-        my int $is-parse-time := nqp::istype(self, RakuAST::ParseTime);
+        # Apply implicit block semantics.
+        self.apply-implicit-block-semantics(:$resolver, :$context)
+          if nqp::istype(self, RakuAST::ImplicitBlockSemanticsProvider);
+
+        # Ensure parse time was performed already before visiting children,
+        # when it is a lexical scope that we are entering.
+        my int $is-scope      := nqp::istype(self,RakuAST::LexicalScope);
+        my int $is-parse-time := nqp::istype(self,RakuAST::ParseTime);
         if $is-scope && $is-parse-time {
             self.ensure-parse-performed($resolver, $context);
             $is-parse-time := 0;
         }
 
         # Visit children.
-        my int $is-package := nqp::istype(self, RakuAST::Package);
-        $resolver.push-scope(self) if $is-scope;
+        my int $is-package := nqp::istype(self,RakuAST::Package);
+        $resolver.push-scope(self)   if $is-scope;
         $resolver.push-package(self) if $is-package;
         $is-scope
-          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child { $child.IMPL-BEGIN($resolver, $context) })
-          !! self.visit-children(-> $child { $child.IMPL-BEGIN($resolver, $context) });
-        $resolver.pop-scope() if $is-scope;
-        $resolver.pop-package() if $is-package;
+          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child {
+                 $child.IMPL-BEGIN($resolver, $context)
+             })
+          !! self.visit-children(-> $child {
+                 $child.IMPL-BEGIN($resolver, $context)
+             });
+        $resolver.pop-scope   if $is-scope;
+        $resolver.pop-package if $is-package;
 
         # Perform parse time and BEGIN time as needed.
-        my int $is-begin-time := nqp::istype(self, RakuAST::BeginTime);
-        if $is-parse-time {
-            self.ensure-parse-performed($resolver, $context);
-        }
-        if $is-begin-time {
-            self.ensure-begin-performed($resolver, $context);
-        }
+        self.ensure-parse-performed($resolver, $context)
+          if $is-parse-time;
+
+        self.ensure-begin-performed($resolver, $context)
+          if nqp::istype(self,RakuAST::BeginTime);
 
         Nil
     }
 
-    # Drive CHECK-time activities on this node and its children. Assumes that BEGIN time and
-    # parse time has already completely happened.
-    method IMPL-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self, RakuAST::SinkBoundary) && !self.sink-calculated {
-            self.calculate-sink();
-        }
+    # Drive CHECK-time activities on this node and its children. Assumes
+    # that BEGIN time and parse time has already completely happened.
+    method IMPL-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.calculate-sink
+          if nqp::istype(self,RakuAST::SinkBoundary)
+          && nqp::not_i(self.sink-calculated);
 
         # Visit children and do their CHECK time.
-        my int $is-scope := nqp::istype(self, RakuAST::LexicalScope);
+        my int $is-scope   := nqp::istype(self, RakuAST::LexicalScope);
         my int $is-package := nqp::istype(self, RakuAST::Package);
-        $resolver.push-scope(self) if $is-scope;
+        $resolver.push-scope(self)   if $is-scope;
         $resolver.push-package(self) if $is-package;
         $is-scope
-          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child { $child.IMPL-CHECK($resolver, $context) })
-          !! self.visit-children(-> $child { $child.IMPL-CHECK($resolver, $context) });
-        $resolver.pop-scope() if $is-scope;
-        $resolver.pop-package() if $is-package;
+          ?? self.IMPL-VISIT-CHILDREN-RESOLVING(-> $child {
+                 $child.IMPL-CHECK($resolver, $context)
+             })
+          !! self.visit-children(-> $child {
+                 $child.IMPL-CHECK($resolver, $context)
+             });
+        $resolver.pop-scope   if $is-scope;
+        $resolver.pop-package if $is-package;
 
-        if nqp::istype(self, RakuAST::CheckTime) {
+        if nqp::istype(self,RakuAST::CheckTime) {
             self.PERFORM-CHECK($resolver, $context);
+
             if self.has-check-time-problems {
-                if $resolver.find-scope-property(-> $scope { $scope.fatal }) {
-                    self.promote-worries-to-sorries;
-                }
-                my $worries := $resolver.find-scope-property(-> $scope { $scope.tell-worries });
-                if nqp::isconcrete($worries) && !$worries {
-                    self.clear-worries;
-                }
-                $resolver.add-node-with-check-time-problems(self) if self.has-check-time-problems;
+                self.promote-worries-to-sorries
+                  if $resolver.find-scope-property(-> $scope {
+                         $scope.fatal
+                     });
+
+                my $worries := $resolver.find-scope-property(-> $scope {
+                                   $scope.tell-worries
+                               });
+
+                self.clear-worries
+                  if nqp::isconcrete($worries) && !$worries;
+
+                $resolver.add-node-with-check-time-problems(self)
+                  if self.has-check-time-problems;  # may have changed
             }
         }
         # A name a heredoc body may not use is reported as such instead.
-        if nqp::istype(self, RakuAST::Lookup) && !self.is-resolved
-          && !self.IMPL-HEREDOC-REPORT($resolver) && self.needs-resolution {
-            $resolver.add-node-unresolved-after-check-time(self);
-        }
+        $resolver.add-node-unresolved-after-check-time(self)
+          if nqp::istype(self,RakuAST::Lookup)
+          && !self.is-resolved
+          && !self.IMPL-HEREDOC-REPORT($resolver)
+          && self.needs-resolution;
 
         self.IMPL-SETTLE-ARGUMENT-PASSING($resolver);
 
@@ -248,20 +287,24 @@ class RakuAST::Node {
     # They answer to the tree as parsed, not to any rewrite, so the check
     # walk settles them and the optimize walk settles them again.
     method IMPL-SETTLE-ARGUMENT-PASSING(RakuAST::Resolver $resolver) {
-        my int $infix := nqp::istype(self, RakuAST::ApplyInfix);
-        if $infix {
+        my int $is-infix := nqp::istype(self,RakuAST::ApplyInfix);
+
+        if $is-infix {
             self.IMPL-WITHDRAW-NEGATE-NOT(self);
             self.IMPL-WITHDRAW-LONE-LINK(self);
             self.IMPL-POISON-NATIVE-INDEX-BIND(self);
         }
+
         self.IMPL-WITHDRAW-IDENTITY-MARKS(self)
-            if self.IMPL-IN-SOFT-SCOPE($resolver);
+          if self.IMPL-IN-SOFT-SCOPE($resolver);
+
         self.IMPL-MARK-VALUE-ARGS($resolver, self)
-            if $infix
-            || nqp::istype(self, RakuAST::ApplyPrefix)
-            || nqp::istype(self, RakuAST::ApplyPostfix)
-            || nqp::istype(self, RakuAST::Call::Name);
-        if $infix {
+          if $is-infix
+          || nqp::istype(self,RakuAST::ApplyPrefix)
+          || nqp::istype(self,RakuAST::ApplyPostfix)
+          || nqp::istype(self,RakuAST::Call::Name);
+
+        if $is-infix {
             self.IMPL-MARK-CHAIN-LINKS($resolver, self);
             self.IMPL-MARK-NEGATE-NOT($resolver, self);
         }
@@ -269,9 +312,9 @@ class RakuAST::Node {
     }
 
     method IMPL-CALCULATE-SINK() {
-        if nqp::istype(self, RakuAST::SinkBoundary) && !self.sink-calculated {
-            self.calculate-sink();
-        }
+        self.calculate-sink
+          if nqp::istype(self,RakuAST::SinkBoundary)
+          && nqp::not_i(self.sink-calculated);
 
         self.visit-children(-> $child { $child.IMPL-CALCULATE-SINK() });
 
@@ -326,6 +369,7 @@ class RakuAST::Node {
             nqp::push(@children,$child)
               if nqp::istype($child,RakuAST::IMPL::Optimizable);
         });
+
         for @children -> $child {
             my $result := self.IMPL-OPTIMIZE-EXPRESSION($resolver, $child);
             self.IMPL-REPLACE-CHILD($child, $result)
@@ -348,32 +392,39 @@ class RakuAST::Node {
     # A rewrite takes the thunks over, unless its value can stand in for them
     # and they can give way to it. The original stays when the rewrite cannot
     # take them, or when a thunk is already compiled around the original.
-    method IMPL-REPLACE-THUNKED(RakuAST::Resolver $resolver, Mu $expr, Mu $result) {
-        return $result
-          unless nqp::istype($expr, RakuAST::Expression) && $expr.outer-most-thunk;
-        # A where keeps its thunk, which the declarations it constrains hold on to.
-        return $expr if $expr.IMPL-WHERE-THUNK;
-        return $expr if $expr.IMPL-THUNK-COMPILED;
-        return $result
-          if $expr.IMPL-THUNKS-GIVE-WAY-TO-VALUE
-          && self.IMPL-VALUE-STANDS-FOR-THUNK($resolver, $result);
-        return $expr
-          unless nqp::istype($result, RakuAST::Expression) && !$result.outer-most-thunk;
-        $result.IMPL-TAKE-THUNKS($expr);
-        $result
+    method IMPL-REPLACE-THUNKED(
+      RakuAST::Resolver $resolver,
+                     Mu $expr,
+                     Mu $result
+    ) {
+        !(nqp::istype($expr,RakuAST::Expression) && $expr.outer-most-thunk)
+          ?? $result
+          # A where keeps its thunk, which declarations it constrains hold to
+          !! $expr.IMPL-WHERE-THUNK || $expr.IMPL-THUNK-COMPILED
+            ?? $expr
+            !! $expr.IMPL-THUNKS-GIVE-WAY-TO-VALUE
+                 && self.IMPL-VALUE-STANDS-FOR-THUNK($resolver, $result)
+              ?? $result
+              !! nqp::not_i(nqp::istype($result,RakuAST::Expression))
+                   || $result.outer-most-thunk
+                ?? $expr
+                !! $result.IMPL-TAKE-THUNKS($expr)
     }
 
     # Whether a node's compile time value can stand in for a thunk whose user
     # takes a value in its place. Code in the node needs the thunk as its outer,
     # a user calls a Callable value, and xx flattens a Slip only from a thunk.
     method IMPL-VALUE-STANDS-FOR-THUNK(RakuAST::Resolver $resolver, Mu $node) {
-        my $value := self.IMPL-LITERAL-VALUE($node);
-        return 0 if nqp::isnull($value);
-        for <Callable Slip> {
-            my $type := self.IMPL-SETTING-TYPE($resolver, $_);
-            return 0 if nqp::isnull($type) || nqp::istype($value, $type);
+        if nqp::isnull(my $value := self.IMPL-LITERAL-VALUE($node)) {
+            0
         }
-        1
+        else {
+            for <Callable Slip> {
+                my $type := self.IMPL-SETTING-TYPE($resolver, $_);
+                return 0 if nqp::isnull($type) || nqp::istype($value,$type);
+            }
+            1
+        }
     }
 
     # A type of the setting, which a lexical of the same name does not
@@ -388,23 +439,29 @@ class RakuAST::Node {
     # would.
     method IMPL-STATE-WITHIN() {
         my @decls;
-        my $collect := -> $node {
+        my sub collect($node) {
             nqp::push(@decls, $node)
-              if nqp::istype($node, RakuAST::VarDeclaration::Anonymous) && $node.scope eq 'state';
-            if nqp::istype($node, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
+              if nqp::istype($node,RakuAST::VarDeclaration::Anonymous)
+              && $node.scope eq 'state';
+
+            if nqp::istype($node,RakuAST::ImplicitDeclarations) {
+                for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations) {
                     nqp::push(@decls, $_)
-                      if nqp::istype($_, RakuAST::VarDeclaration::Implicit::State)
+                      if nqp::istype(
+                           $_,RakuAST::VarDeclaration::Implicit::State
+                         )
                       && $_.is-simple-lexical-declaration;
                 }
             }
-        };
-        $collect(self);
+        }
+
+        collect(self);
         my @todo := [self];
         while @todo {
             @todo.shift.visit-children: -> $node {
-                $collect($node);
-                @todo.push($node) unless nqp::istype($node, RakuAST::LexicalScope);
+                collect($node);
+                @todo.push($node)
+                  unless nqp::istype($node,RakuAST::LexicalScope);
             }
         }
         @decls
@@ -423,9 +480,7 @@ class RakuAST::Node {
         # The scan introspects every node class the walk meets, so a surprise
         # from an unusual meta-object must not break compilation. Skipping the
         # replacement only costs the rewrite.
-        CATCH {
-            return Nil;
-        }
+        CATCH { return Nil }
         for self.IMPL-UNWRAP-LIST(self.HOW.mro(self)) -> $class {
             for self.IMPL-UNWRAP-LIST($class.HOW.attributes($class, :local)) -> $attr {
                 next if nqp::objprimspec($attr.type);
@@ -450,44 +505,56 @@ class RakuAST::Node {
 
     method IMPL-QAST-NESTED-BLOCK-DECLS(RakuAST::IMPL::QASTContext $context) {
         my $stmts := QAST::Stmts.new;
-        # A scope declares the code it binds the lexical of or fires, wherever
-        # that code sits below it.
-        if nqp::istype(self, RakuAST::LexicalScope) {
+
+        # A scope declares the code it binds the lexical of or fires,
+        # wherever that code sits below it.
+        if nqp::istype(self,RakuAST::LexicalScope) {
             for self.IMPL-OWNED-CODE -> $code {
                 $stmts.push($code.IMPL-QAST-DECL-CODE($context));
             }
         }
+
         # The type of a variable's `of` trait is also its type, so a package
         # there is reached twice.
         my %packages-seen;
+
         # The nodes a regex thunk evaluates in a frame of its own.
         my %in-regex-frame;
         my @code-todo := [self];
         while @code-todo {
             my $visit := @code-todo.shift;
-            my int $visit-in-regex := nqp::existskey(%in-regex-frame, nqp::objectid($visit));
-            $visit.visit-children: -> $node {
+            my int $visit-in-regex :=
+              nqp::existskey(%in-regex-frame,nqp::objectid($visit));
+
+            $visit.visit-children(-> $node {
                 my int $owned := self.IMPL-OWNED-BY-SCOPE($node);
                 my int $in-regex := $visit-in-regex
-                  || nqp::istype($visit, RakuAST::RegexThunk) && nqp::istype($node, RakuAST::Regex);
-                if nqp::istype($node, RakuAST::Code) {
-                    if nqp::istype($visit, RakuAST::IMPL::ImmediateBlockUser) &&
-                            $visit.IMPL-IMMEDIATELY-USES($node) {
+                  || nqp::istype($visit,RakuAST::RegexThunk)
+                       && nqp::istype($node,RakuAST::Regex);
+
+                if nqp::istype($node,RakuAST::Code) {
+                    if nqp::istype($visit,RakuAST::IMPL::ImmediateBlockUser)
+                      && $visit.IMPL-IMMEDIATELY-USES($node) {
+                        # immediate user, no action
                     }
-                    elsif nqp::istype($node, RakuAST::Block) && $node.IMPL-FLATTEN-APPROVED {
+                    elsif nqp::istype($node,RakuAST::Block)
+                      && $node.IMPL-FLATTEN-APPROVED {
                         # A flattened loop body's statements are emitted
                         # inline by its loop; a block declaration for it
                         # would re-emit them referencing locals of the
                         # frame it flattened into.
                     }
-                    elsif nqp::istype($node, RakuAST::RegexThunk) && $node.IMPL-DECLS-PLACED-INLINE {
+                    elsif nqp::istype($node,RakuAST::RegexThunk)
+                      && $node.IMPL-DECLS-PLACED-INLINE {
                         # Its declaration already lives in the containing
                         # regex's own block.
                     }
                     elsif $owned {
-                        # The scope that binds its lexical or fires it declares it.
+                        # The scope that binds its lexical or fires
+                        # it declares it.
                     }
-                    elsif nqp::istype($node, RakuAST::Expression) && $node.IMPL-CODE-DECLARED-BY-THUNK {
+                    elsif nqp::istype($node,RakuAST::Expression)
+                      && $node.IMPL-CODE-DECLARED-BY-THUNK {
                         # The thunk that evaluates it declares it.
                     }
                     else {
@@ -495,35 +562,45 @@ class RakuAST::Node {
                         $stmts.push($code);
                     }
                 }
-                elsif nqp::istype($node, RakuAST::FakeSignature) && !$node.outer-most-thunk {
-                    # A signature literal binds under the code of its block, which a
-                    # thunked literal leaves to its thunk to declare.
+                elsif nqp::istype($node,RakuAST::FakeSignature)
+                  && !$node.outer-most-thunk {
+                    # A signature literal binds under the code of its block,
+                    # which a thunked literal leaves to its thunk to declare.
                     $stmts.push($node.block.IMPL-QAST-DECL-CODE($context));
                 }
-                if nqp::istype($node, RakuAST::Expression) {
-                    $node.IMPL-QAST-ADD-THUNK-DECL-CODE($context, $stmts);
-                }
 
-                if nqp::istype($node, RakuAST::LexicalScope) {
+                $node.IMPL-QAST-ADD-THUNK-DECL-CODE($context, $stmts)
+                  if nqp::istype($node,RakuAST::Expression);
+
+                if nqp::istype($node,RakuAST::LexicalScope) {
                     # A code object declares the blocks among its children,
                     # its traits' too. The block evaluating a package declares
                     # its body, unless a thunk or a regex evaluates the package.
-                    if nqp::istype($node, RakuAST::Package) && !$node.outer-most-thunk
-                      && !$in-regex && !%packages-seen{nqp::objectid($node)}++ {
-                        $stmts.push($node.IMPL-QAST-DECLS-WHERE-EVALUATED($context));
+                    if nqp::istype($node,RakuAST::Package)
+                      && !$node.outer-most-thunk
+                      && !$in-regex
+                      && nqp::not_i(
+                           nqp::existskey(%packages-seen,nqp::objectid($node))
+                         ) {
+                        nqp::bindkey(%packages-seen,nqp::objectid($node),1);  
+                        $stmts.push(
+                          $node.IMPL-QAST-DECLS-WHERE-EVALUATED($context)
+                        );
                     }
                 }
                 elsif $owned {
                     # It declares what it holds when its scope declares it.
                 }
-                elsif nqp::istype($node, RakuAST::MayCreateBlock) && $node.creates-block {
+                elsif nqp::istype($node,RakuAST::MayCreateBlock)
+                  && $node.creates-block {
                     # A thunk or statement prefix declares the code in it.
                 }
                 else {
                     @code-todo.push($node);
-                    %in-regex-frame{nqp::objectid($node)} := 1 if $in-regex;
+                    nqp::bindkey(%in-regex-frame,nqp::objectid($node),1)
+                      if $in-regex;
                 }
-            }
+            });
         }
         $stmts
     }
@@ -531,14 +608,17 @@ class RakuAST::Node {
     # Whether a scope around the node declares it, as for a routine whose
     # lexical it binds, a phaser it fires and the block of a will trait.
     method IMPL-OWNED-BY-SCOPE(Mu $node) {
-        nqp::istype($node, RakuAST::Code) && $node.IMPL-DECLARED-BY-ITS-SCOPE ?? 1 !! 0
+        nqp::istype($node, RakuAST::Code)
+          && $node.IMPL-DECLARED-BY-ITS-SCOPE
     }
 
     # The code node to declare for code a scope declares, which for a phaser
     # with a block is that block.
     method IMPL-OWNED-CARRIER(Mu $node) {
-        nqp::istype($node, RakuAST::StatementPrefix) && nqp::istype($node.blorst, RakuAST::Block)
-          ?? $node.blorst !! $node
+        nqp::istype($node,RakuAST::StatementPrefix)
+          && nqp::istype($node.blorst,RakuAST::Block)
+          ?? $node.blorst
+          !! $node
     }
 
     # The code in the node that a scope around it declares, which a compilation
@@ -551,7 +631,7 @@ class RakuAST::Node {
                 if self.IMPL-OWNED-BY-SCOPE($node) {
                     nqp::push(@code, self.IMPL-OWNED-CARRIER($node));
                 }
-                elsif !nqp::istype($node, RakuAST::LexicalScope) {
+                elsif nqp::not_i(nqp::istype($node, RakuAST::LexicalScope)) {
                     nqp::push(@todo, $node);
                 }
             }
@@ -567,7 +647,8 @@ class RakuAST::Node {
     method find-nodes(
         Mu  $type,       # type to select on
       Code :$condition,  # condition to perform (if concrete)
-        Mu :$stopper     # type/code to prevent going deeper
+        Mu :$stopper,    # type/code to prevent going deeper
+       int :$dontwrap    # don't HLLize result array
     ) {
 
         # Variables that need visibility from collectors
@@ -577,42 +658,42 @@ class RakuAST::Node {
         # Different types of collectors
         my sub collector-no-stopper-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type)
+              if nqp::istype($node,$type)
               && $condition($node);
-            nqp::push(@visit-queue, $node);
+            nqp::push(@visit-queue,$node);
         }
         my sub collector-no-stopper-no-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type);
-            nqp::push(@visit-queue, $node);
+              if nqp::istype($node,$type);
+            nqp::push(@visit-queue,$node);
         }
         my sub collector-run-stopper-condition($node) {
             unless $stopper($node) {
-                nqp::push(@result, $node)
-                  if nqp::istype($node, $type)
+                nqp::push(@result,$node)
+                  if nqp::istype($node,$type)
                   && $condition($node);
                 nqp::push(@visit-queue, $node);
             }
         }
         my sub collector-run-stopper-no-condition($node) {
             unless $stopper($node) {
-                nqp::push(@result, $node)
-                  if nqp::istype($node, $type);
-                nqp::push(@visit-queue, $node);
+                nqp::push(@result,$node)
+                  if nqp::istype($node,$type);
+                nqp::push(@visit-queue,$node);
             }
         }
         my sub collector-is-stopper-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type)
+              if nqp::istype($node,$type)
               && $condition($node);
-            nqp::push(@visit-queue, $node)
-              unless nqp::istype($node, $stopper);
+            nqp::push(@visit-queue,$node)
+              unless nqp::istype($node,$stopper);
         }
         my sub collector-is-stopper-no-condition($node) {
             nqp::push(@result, $node)
-              if nqp::istype($node, $type);
-            nqp::push(@visit-queue, $node)
-              unless nqp::istype($node, $stopper);
+              if nqp::istype($node,$type);
+            nqp::push(@visit-queue,$node)
+              unless nqp::istype($node,$stopper);
         }
 
         # Set up the collector
@@ -629,12 +710,15 @@ class RakuAST::Node {
               !! &collector-is-stopper-no-condition;
 
         # Walk the tree, also handling any elements added on the way
-        while @visit-queue {
-            nqp::shift(@visit-queue).visit-children($collector);
-        }
+        nqp::while(
+          nqp::elems(@visit-queue),
+          nqp::shift(@visit-queue).visit-children($collector)
+        );
 
-        # Return the result in HLL format
-        self.IMPL-WRAP-LIST(@result)
+        # Return the result, possibly in HLL format
+        $dontwrap
+          ?? @result
+          !! self.IMPL-WRAP-LIST(@result)
     }
 
     # Visit the AST starting at the current node. Call the callback for each
@@ -643,26 +727,24 @@ class RakuAST::Node {
     # node.
     method visit(Code $callback, Bool :$strict) {
         my @visit-queue;
-        if $strict || $callback(self) {
-            @visit-queue[0] := self;
-        }
-        my $visitor := -> $node {
-            if $callback($node) {
-                nqp::push(@visit-queue, $node);
-            }
-        }
-        while @visit-queue {
-            nqp::shift(@visit-queue).visit-children($visitor);
-        }
+        nqp::push(@visit-queue,self)
+          if $strict
+          || $callback(self);
+
+        nqp::while(
+          nqp::elems(@visit-queue),
+          nqp::shift(@visit-queue).visit-children(
+            -> $node { nqp::push(@visit-queue,$node) if $callback($node) }
+          )
+        );
+
         Nil
     }
 
     method visit-dfs(Code $callback, Bool :$strict) {
         my $visitor;
         $visitor := -> $node {
-            if $callback($node) {
-                $node.visit-children($visitor);
-            }
+            $node.visit-children($visitor) if $callback($node);
         }
         self.visit-children($visitor) if $strict || $callback(self);
         Nil
@@ -671,7 +753,9 @@ class RakuAST::Node {
     method IMPL-CAN-INTERPRET() { False }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        nqp::die('Missing IMPL-INTERPRET implementation on ' ~ self.HOW.name(self))
+        nqp::die(
+          'Missing IMPL-INTERPRET implementation on ' ~ self.HOW.name(self)
+        )
     }
 
     # The revision of the compilation unit in dynamic scope, or the
@@ -685,13 +769,14 @@ class RakuAST::Node {
     }
 
     method IMPL-WRAP-LIST(Mu $vm-array) {
-        if nqp::istype($vm-array, List) {
+        if nqp::istype($vm-array,List) {
             # It already is a list
             $vm-array
         }
         else {
-            my $result := nqp::create(List);
-            nqp::bindattr($result, List, '$!reified', $vm-array);
+            nqp::bindattr(
+              (my $result := nqp::create(List)),List,'$!reified',$vm-array
+            );
             $result
         }
     }
@@ -701,16 +786,18 @@ class RakuAST::Node {
             # Wasn't wrapped anyway
             $list
         }
-        elsif nqp::istype($list, List) {
-            my $todo := nqp::getattr($list, List, '$!todo');
+        elsif nqp::istype($list,List) {
+            my $todo := nqp::getattr($list,List,'$!todo');
             if nqp::isconcrete($todo) {
                 $todo.reify-all;
-                nqp::getattr($list, List, '$!reified')
+                nqp::getattr($list,List,'$!reified')
             }
             else {
-                nqp::isconcrete(nqp::getattr($list, List, '$!reified'))
-                    ?? nqp::getattr($list, List, '$!reified')
-                    !! nqp::bindattr($list, List, '$!reified', nqp::create(IterationBuffer));
+                nqp::isconcrete(nqp::getattr($list,List,'$!reified'))
+                  ?? nqp::getattr($list,List,'$!reified')
+                  !! nqp::bindattr($list,List,'$!reified',
+                       nqp::create(IterationBuffer)
+                     );
             }
         }
         else {
@@ -719,13 +806,14 @@ class RakuAST::Node {
     }
 
     method IMPL-WRAP-MAP(Mu $vm-hash) {
-        if nqp::istype($vm-hash, Map) {
+        if nqp::istype($vm-hash,Map) {
             # It already is a map
             $vm-hash
         }
         else {
-            my $result := nqp::create(Map);
-            nqp::bindattr($result, Map, '$!storage', $vm-hash);
+            nqp::bindattr(
+              (my $result := nqp::create(Map)),Map,'$!storage',$vm-hash
+            );
             $result
         }
     }
@@ -745,17 +833,26 @@ class RakuAST::Node {
 
     method dump-markers() {
         my @markers;
-        @markers.push('⚓') if nqp::istype(self, RakuAST::Sinkable) && self.sunk;
-        @markers.push('▪') if nqp::istype(self, RakuAST::BlockStatementSensitive) && self.is-block-statement;
-        if nqp::isconcrete($!origin) {
-            @markers.push('𝄞') if $!origin.is-key();
-        }
+        @markers.push('⚓')
+          if nqp::istype(self,RakuAST::Sinkable)
+          && self.sunk;
+
+        @markers.push('▪')
+          if nqp::istype(self,RakuAST::BlockStatementSensitive)
+          && self.is-block-statement;
+
+        @markers.push('𝄞')
+          if nqp::isconcrete($!origin)
+          && $!origin.is-key;
+
         nqp::join('', @markers)
     }
 
-    # Dump any extra information about the node if there is any and when it doesn't fit into the primary line. Extras
-    # are placed below the line and are expected to respect the indentation level provided with $indent and be
-    # terminated with a new line. See RakuAST::Expression.dump-extras() as a reference implementation.
+    # Dump any extra information about the node if there is any and when
+    # it doesn't fit into the primary line. Extras are placed below the
+    # line and are expected to respect the indentation level provided with
+    # $indent and be terminated with a new line.
+    # See RakuAST::Expression.dump-extras() as a reference implementation.
     method dump-extras(int $indent) { '' }
 
     method dump-children(int $indent) {
@@ -768,18 +865,20 @@ class RakuAST::Node {
 
     method dump-origin() {
         my @chunks;
-        if nqp::isconcrete($!origin) {
-            my $from := $!origin.from;
-            my $orig-source := $!origin.source;
-            if $!origin.is-key {
+        if nqp::isconcrete(my $origin := $!origin) {
+            my $from := $origin.from;
+            my $orig-source := $origin.source;
+            if $origin.is-key {
                 my @location := $orig-source.location-of-pos($from);
                 @chunks.push(@location[2] ~ ':' ~ @location[0]);
             }
 
-            my $src := nqp::escape(nqp::substr($orig-source.orig, $from, $!origin.to - $from));
-            if nqp::chars($src) > 50 {
-                $src := nqp::substr($src, 0, 49) ~ '…';
-            }
+            my $src := nqp::escape(
+              nqp::substr($orig-source.orig, $from, $origin.to - $from)
+            );
+            $src := nqp::substr($src, 0, 49) ~ '…'
+              if nqp::chars($src) > 50;
+
             @chunks.push(' ⎡');
             @chunks.push($src ~ '⎤');
         }
@@ -787,10 +886,10 @@ class RakuAST::Node {
     }
 
     method dump(int $indent?) {
-        my @chunks := [
-            nqp::x(' ', $indent),
-            nqp::substr(self.HOW.name(self), nqp::chars('RakuAST::'))
-        ];
+        my @chunks :=
+          nqp::x(' ', $indent),
+          nqp::substr(self.HOW.name(self), nqp::chars('RakuAST::'))
+        ;
 
         if (my $markers := self.dump-markers()) {
             @chunks.push(' ' ~ $markers);
@@ -804,9 +903,11 @@ class RakuAST::Node {
         if (my $extras := self.dump-extras($indent + 2)) {
             @chunks.push($extras);
         }
+
         if (my $children := self.dump-children($indent + 2)) {
             @chunks.push($children);
         }
+
         nqp::join('', @chunks)
     }
 
@@ -838,89 +939,95 @@ class RakuAST::Node {
         # Due to these classes being pieced together at compile time we can't
         # reach the sorted_hash sub in the NQP setting, so it's copied here.
         my @keys;
-        for $hash {
-            nqp::push(@keys, $_.key);
+        my $iter := nqp::iterator($hash);
+        nqp::while(
+          $iter,
+          nqp::push(@keys,nqp::iterkey_s(nqp::shift($iter)))
+        );
+
+        if nqp::elems(@keys) > 2 {
+            my int $count := +@keys;
+            my int $start := $count / 2 - 1;
+            while $start >= 0 {
+                self.IMPL-SIFT-DOWN(@keys, $start, $count - 1);
+                $start := $start - 1;
+            }
+
+            my int $end := +@keys - 1;
+            while $end > 0 {
+                my str $swap := @keys[$end];
+                @keys[$end] := @keys[0];
+                @keys[0] := $swap;
+                $end := $end - 1;
+                self.IMPL-SIFT-DOWN(@keys, 0, $end);
+            }
+        }
+        elsif nqp::elems(@keys) == 2 {
+            @keys := [nqp::atpos(@keys,1),nqp::atpos(@keys,0)]
+              if nqp::atpos(@keys,0) gt nqp::atpos(@keys,1);
         }
 
-        my int $count := +@keys;
-        my int $start := $count / 2 - 1;
-        while $start >= 0 {
-            self.IMPL-SIFT-DOWN(@keys, $start, $count - 1);
-            $start := $start - 1;
-        }
-
-        my int $end := +@keys - 1;
-        while $end > 0 {
-            my str $swap := @keys[$end];
-            @keys[$end] := @keys[0];
-            @keys[0] := $swap;
-            $end := $end - 1;
-            self.IMPL-SIFT-DOWN(@keys, 0, $end);
-        }
-
-        return @keys;
+        @keys
     }
 
     method IMPL-SIFT-DOWN(Mu $a, int $start, int $end) {
         my @a := $a;
         my int $root := $start;
 
-        while 2*$root + 1 <= $end {
-            my $child := 2*$root + 1;
-            my $swap := $root;
+        while (my int $child := 2 * $root + 1) <= $end {
+            my int $swap := $root;
 
-            if @a[$swap] gt @a[$child] {
-                $swap := $child;
-            }
-            if $child + 1 <= $end && @a[$swap] ge @a[$child + 1] {
-                $swap := $child + 1;
-            }
-            if $swap == $root {
-                return;
-            } else {
-                my str $tmp := @a[$root];
-                @a[$root] := @a[$swap];
-                @a[$swap] := $tmp;
-                $root := $swap;
-            }
+            $swap := $child
+              if nqp::atpos(@a,$swap) gt nqp::atpos(@a,$child);
+
+            $swap := $child + 1
+              if $child + 1 <= $end
+              && nqp::atpos(@a,$swap) ge nqp::atpos(@a,$child + 1);
+
+            return Nil if $swap == $root;
+
+            my str $tmp := nqp::atpos(@a,$root);
+            nqp::bindpos(@a,$root,nqp::atpos(@a,$swap));
+            nqp::bindpos(@a,$swap,$tmp);
+            $root := $swap;
         }
     }
 
     method IMPL-TEMPORARIZE-TOPIC(Mu $new-topic-qast, Mu $with-topic-qast) {
-        my $temporary := QAST::Node.unique('save_topic');
+        my str $name := QAST::Node.unique('save_topic');
         QAST::Stmt.new(
-            :resultchild(2),
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($temporary), :scope('local'), :decl('var') ),
-                QAST::Var.new( :name('$_'), :scope('lexical') )
-            ),
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name('$_'), :scope('lexical') ),
-                $new-topic-qast
-            ),
-            $with-topic-qast,
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name('$_'), :scope('lexical') ),
-                QAST::Var.new( :name($temporary), :scope('local') )
-            )
+          :resultchild(2),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            QAST::Var.new(:name('$_'), :scope<lexical>)
+          ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name('$_'), :scope<lexical>),
+            $new-topic-qast
+          ),
+          $with-topic-qast,
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name('$_'), :scope<lexical>),
+            QAST::Var.new(:$name, :scope<local>)
+          )
         )
     }
 
-    # Set QAST .node() from the origin. With :key named argument the narrowest parent key node would be used instead
-    # of node's own .origin. With :start the node is at the start of the origin rather than at its locus.
-    # Origin information is not critical to the overall compilation process. Therefore no exceptions are thrown and any
-    # absence of information is treated as irrelevant. The only possible case when this dies is when key node is not
-    # found. But this is only possible as a side effect of a worse error somewhere else.
+    # Set QAST .node() from the origin. With :key named argument the
+    # narrowest parent key node would be used instead of node's own
+    # .origin. With :start the node is at the start of the origin rather
+    # than at its locus.  Origin information is not critical to the overall
+    # compilation process. Therefore no exceptions are thrown and any
+    # absence of information is treated as irrelevant. The only possible
+    # case when this dies is when key node is not found. But this is only
+    # possible as a side effect of a worse error somewhere else.
     method IMPL-SET-NODE(Mu $qast, :$key, :$start) {
         my $orig := self.origin;
         if nqp::isconcrete($orig) && nqp::isconcrete($orig.source) {
             if $key && !$orig.is-key {
-                my $comp-unit := $*CU;
-                if nqp::isconcrete($comp-unit) {
-                    my $key-node := $comp-unit.locate-node($orig.from, $orig.to, :key);
+                my $CU := $*CU;
+                if nqp::isconcrete($CU) {
+                    my $key-node := $CU.locate-node($orig.from, $orig.to, :key);
                     $orig := $key-node.origin if nqp::isconcrete($key-node);
                 }
             }
@@ -929,10 +1036,9 @@ class RakuAST::Node {
         $qast
     }
 
-    # If has-compile-time-value is True, the node must also have a maybe-compile-time-value method.
-    method has-compile-time-value() {
-        False
-    }
+    # If has-compile-time-value is True, the node must also have a
+    # maybe-compile-time-value method.
+    method has-compile-time-value() { False }
 
     # Optimize a child expression, returning a node to use in its place (the
     # same node if nothing applies). The optimize walk offers every visited
@@ -1140,15 +1246,23 @@ class RakuAST::Node {
     # decided.
     method IMPL-MARK-HOP-CONSTANT(RakuAST::Resolver $resolver, Mu $expr) {
         my $base := $expr.infix;
-        return Nil unless nqp::istype($base, RakuAST::MetaInfix)
-            || nqp::istype($expr, RakuAST::Term::Reduce);
-        $base := $base.infix while nqp::istype($base, RakuAST::MetaInfix);
-        return Nil unless nqp::istype($base, RakuAST::Infix) && $base.is-resolved;
-        $base.IMPL-SET-HOP-CONSTANT(
-            nqp::istype($base.resolution, RakuAST::Declaration::External::Setting)
-            && !self.IMPL-IN-SOFT-SCOPE($resolver)
-            && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $base) ?? 1 !! 0);
-        Nil
+
+        if nqp::istype($base,RakuAST::MetaInfix)
+             || nqp::istype($expr,RakuAST::Term::Reduce) {
+
+            nqp::while(
+              nqp::istype($base,RakuAST::MetaInfix),
+              $base := $base.infix
+            );
+
+            $base.IMPL-SET-HOP-CONSTANT(
+               nqp::istype(
+                 $base.resolution,
+                 RakuAST::Declaration::External::Setting
+               ) && !self.IMPL-IN-SOFT-SCOPE($resolver)
+                 && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $base)
+            ) if nqp::istype($base, RakuAST::Infix) && $base.is-resolved;
+        }
     }
 
     # Mark a lookup whose name still reaches the declaration it resolved
@@ -1159,30 +1273,42 @@ class RakuAST::Node {
     method IMPL-MARK-VALUE-ARGS(RakuAST::Resolver $resolver, Mu $expr) {
         my $lookup;
         my int $current;
-        if nqp::istype($expr, RakuAST::ApplyInfix) {
+
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
             $lookup := $expr.infix;
-            $lookup := $lookup.infix while nqp::istype($lookup, RakuAST::MetaInfix);
-            $current := self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
-                if nqp::istype($lookup, RakuAST::Infix);
+            nqp::while(
+              nqp::istype($lookup,RakuAST::MetaInfix),
+              $lookup := $lookup.infix
+            );
+            $current :=
+              self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
+              if nqp::istype($lookup,RakuAST::Infix);
         }
-        elsif nqp::istype($expr, RakuAST::ApplyPrefix) {
+
+        elsif nqp::istype($expr,RakuAST::ApplyPrefix) {
             $lookup := $expr.prefix;
-            $current := self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
-                if nqp::istype($lookup, RakuAST::Prefix);
+            $current :=
+              self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
+              if nqp::istype($lookup,RakuAST::Prefix);
         }
+
         elsif nqp::istype($expr, RakuAST::ApplyPostfix) {
             $lookup := $expr.postfix;
-            $current := self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
-                if nqp::istype($lookup, RakuAST::Postfix);
+            $current :=
+              self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $lookup)
+              if nqp::istype($lookup,RakuAST::Postfix);
         }
-        elsif nqp::istype($expr, RakuAST::Call::Name) {
+
+        elsif nqp::istype($expr,RakuAST::Call::Name) {
             $lookup := $expr;
-            $current := self.IMPL-DECLARATION-CURRENT($resolver,
-                '&' ~ $expr.name.canonicalize, $expr.resolution)
-                if $expr.is-resolved && $expr.name.is-identifier;
+            $current := self.IMPL-DECLARATION-CURRENT(
+              $resolver, '&' ~ $expr.name.canonicalize,
+              $expr.resolution
+            ) if $expr.is-resolved && $expr.name.is-identifier;
         }
+
         $lookup.IMPL-SET-VALUE-ARGS($current)
-            if nqp::istype($lookup, RakuAST::Lookup);
+          if nqp::istype($lookup,RakuAST::Lookup);
         Nil
     }
 
@@ -1463,12 +1589,15 @@ class RakuAST::Node {
     # Mark a call to a named sub whose callee lexical is bound once for a
     # static callee lookup at code generation.
     method IMPL-MARK-STATIC-CALL(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::Call::Name)
-            && $expr.name.is-identifier
-            && $expr.is-resolved;
         $expr.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $expr.resolution,
-                '&' ~ $expr.name.canonicalize) ?? 1 !! 0);
+          self.IMPL-RESOLUTION-BOUND-ONCE(
+            $resolver,
+            $expr.resolution,
+            '&' ~ $expr.name.canonicalize
+          )
+        ) if nqp::istype($expr,RakuAST::Call::Name)
+          && $expr.name.is-identifier
+          && $expr.is-resolved;
         Nil
     }
 
@@ -1539,7 +1668,7 @@ class RakuAST::Node {
             && !nqp::isconcrete($decl.shape)
             && !nqp::isconcrete($decl.where)
             && !nqp::istype($decl.initializer, RakuAST::Initializer::Bind)
-            && nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)) == 0;
+            && nqp::not_i($decl.num-traits);
         my int $spec := nqp::objprimspec($decl.IMPL-OF-TYPE);
         return 0 unless $spec == 1 || $spec == 2 || $spec == 3;
         my $statements := $postfix.index.code-statements;
@@ -1649,21 +1778,25 @@ class RakuAST::Node {
     # Mark a plain constant term whose lexical is bound once for
     # compiling as its value. A name read through the frame chain costs
     # on every evaluation, and a setting name's lookup op keeps the
-    # surrounding frame from ever inlining. A container stays a lookup, since the
-    # fold would change what identity the read produces.
+    # surrounding frame from ever inlining. A container stays a lookup,
+    # since the fold would change what identity the read produces.
     method IMPL-MARK-CONSTANT-TERM(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::Term::Name)
-            && $expr.is-resolved
-            && $expr.name.is-identifier
-            && !$expr.name.is-pseudo-package
-            && !$expr.name.is-package-search;
-        my $resolution := $expr.resolution;
-        return Nil unless nqp::istype($resolution, RakuAST::CompileTimeValue)
-            && $resolution.has-compile-time-value;
-        return Nil if nqp::iscont($resolution.compile-time-value);
-        $expr.IMPL-SET-COMPILE-TO-VALUE(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution,
-                $expr.name.canonicalize) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::Term::Name)
+          && $expr.is-resolved
+          && (my $name := $expr.name).is-identifier
+          && !$name.is-pseudo-package
+          && !$name.is-package-search
+          && nqp::istype(
+               (my $resolution := $expr.resolution),
+               RakuAST::CompileTimeValue
+             )
+          && $resolution.has-compile-time-value {
+            $expr.IMPL-SET-COMPILE-TO-VALUE(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver, $resolution, $expr.name.canonicalize
+              )
+            ) unless nqp::iscont($resolution.compile-time-value);
+        }
         Nil
     }
 
@@ -1671,15 +1804,23 @@ class RakuAST::Node {
     # static callee lookup at code generation. The operator beneath a
     # meta-op takes the mark, which the meta-ops that call it by name use.
     method IMPL-MARK-STATIC-CHAIN(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        $infix := $infix.infix while nqp::istype($infix, RakuAST::MetaInfix);
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved
-            && $infix.properties.chain;
-        $infix.IMPL-SET-CHAINSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $infix.resolution,
-                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
+            my $infix := $expr.infix;
+            nqp::while(
+              nqp::istype($infix,RakuAST::MetaInfix),
+              $infix := $infix.infix
+            );
+
+            $infix.IMPL-SET-CHAINSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver,
+                $infix.resolution,
+                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
+              )
+            ) if nqp::istype($infix,RakuAST::Infix)
+              && $infix.is-resolved
+              && $infix.properties.chain;
+        }
         Nil
     }
 
@@ -1688,59 +1829,78 @@ class RakuAST::Node {
     # business, which decides its static lookup whether it compiles to a
     # chain op or to a call.
     method IMPL-MARK-STATIC-INFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        $infix := $infix.infix while nqp::istype($infix, RakuAST::MetaInfix);
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved
-            && !$infix.properties.chain;
-        $infix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $infix.resolution,
-                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
+            my $infix := $expr.infix;
+            nqp::while(
+              nqp::istype($infix,RakuAST::MetaInfix),
+              $infix := $infix.infix
+            );
+            $infix.IMPL-SET-CALLSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver,
+                $infix.resolution,
+                '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
+              )
+            ) if nqp::istype($infix, RakuAST::Infix)
+              && $infix.is-resolved
+              && !$infix.properties.chain;
+        }
         Nil
     }
 
     # Mark a prefix operator whose lexical is bound once for a static callee
     # lookup at code generation.
     method IMPL-MARK-STATIC-PREFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyPrefix);
-        my $prefix := $expr.prefix;
-        return Nil unless nqp::istype($prefix, RakuAST::Prefix)
-            && $prefix.is-resolved;
-        $prefix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $prefix.resolution,
-                '&prefix' ~ $resolver.IMPL-CANONICALIZE-PAIR($prefix.operator)) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyPrefix) {
+            my $prefix := $expr.prefix;
+
+            $prefix.IMPL-SET-CALLSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver,
+                $prefix.resolution,
+                '&prefix' ~ $resolver.IMPL-CANONICALIZE-PAIR($prefix.operator)
+              )
+            ) if nqp::istype($prefix,RakuAST::Prefix)
+              && $prefix.is-resolved;
+        }
         Nil
     }
 
     # Mark a postfix operator whose lexical is bound once for a static callee
     # lookup at code generation. A literal postfix goes by its routine's name.
     method IMPL-MARK-STATIC-POSTFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyPostfix);
-        my $postfix := $expr.postfix;
-        my int $literal := nqp::istype($postfix, RakuAST::Postfix::Literal);
-        return Nil unless ($literal || nqp::istype($postfix, RakuAST::Postfix))
-            && $postfix.is-resolved;
-        my $resolution := $postfix.resolution;
-        my $name := $literal
-            ?? $resolution.lexical-name
-            !! '&postfix' ~ $resolver.IMPL-CANONICALIZE-PAIR($postfix.operator);
-        $postfix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $name) ?? 1 !! 0);
+        if nqp::istype($expr, RakuAST::ApplyPostfix) {
+            my $postfix := $expr.postfix;
+            my int $literal := nqp::istype($postfix,RakuAST::Postfix::Literal);
+            if ($literal || nqp::istype($postfix,RakuAST::Postfix))
+              && $postfix.is-resolved {
+                my $resolution := $postfix.resolution;
+                my $name := $literal
+                  ?? $resolution.lexical-name
+                  !! '&postfix'
+                       ~ $resolver.IMPL-CANONICALIZE-PAIR($postfix.operator);
+
+                $postfix.IMPL-SET-CALLSTATIC(
+                  self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $name)
+                );
+            }
+        }
         Nil
     }
 
     # Mark a list operator whose lexical is bound once for a static
     # callee lookup at code generation.
     method IMPL-MARK-STATIC-LIST-INFIX(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyListInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved;
-        my $resolution := $infix.resolution;
-        $infix.IMPL-SET-CALLSTATIC(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution,
-                $resolution.lexical-name) ?? 1 !! 0);
+        if nqp::istype($expr,RakuAST::ApplyListInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infix)
+          && $infix.is-resolved {
+            my $resolution := $infix.resolution;
+            $infix.IMPL-SET-CALLSTATIC(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver, $resolution, $resolution.lexical-name
+              )
+            );
+        }
         Nil
     }
 
@@ -1748,39 +1908,48 @@ class RakuAST::Node {
     # of its own, or Nil. A capture variable reads the match through the
     # subscript its implicit lookup names.
     method IMPL-ROUTINE-LOOKUP(Mu $expr) {
-        my $postfix := nqp::istype($expr, RakuAST::ApplyPostfix)
+        my $postfix := nqp::istype($expr,RakuAST::ApplyPostfix)
             ?? $expr.postfix
-            !! nqp::istype($expr, RakuAST::ApplyDottyInfix)
+            !! nqp::istype($expr,RakuAST::ApplyDottyInfix)
                 ?? $expr.right
-                !! nqp::istype($expr, RakuAST::Term::TopicCall)
+                !! nqp::istype($expr,RakuAST::Term::TopicCall)
                     ?? $expr.call
                     !! Nil;
+
         if nqp::isconcrete($postfix) {
-            return nqp::istype($postfix, RakuAST::Postcircumfix)
-                && nqp::istype($postfix, RakuAST::Lookup)
-                ?? $postfix
-                !! Nil;
+            nqp::istype($postfix,RakuAST::Postcircumfix)
+              && nqp::istype($postfix,RakuAST::Lookup)
+              ?? $postfix
+              !! Nil
         }
-        return $expr if nqp::istype($expr, RakuAST::Circumfix::ArrayComposer)
-            || nqp::istype($expr, RakuAST::Circumfix::HashComposer)
-            || nqp::istype($expr, RakuAST::Term::Named)
-            || nqp::istype($expr, RakuAST::Term::EmptySet)
-            || nqp::istype($expr, RakuAST::Term::Rand);
-        return $expr.get-implicit-lookups[0]
-            if nqp::istype($expr, RakuAST::Var::PositionalCapture)
-            || nqp::istype($expr, RakuAST::Var::NamedCapture);
-        Nil
+        elsif nqp::istype($expr,RakuAST::Circumfix::ArrayComposer)
+          || nqp::istype($expr,RakuAST::Circumfix::HashComposer)
+          || nqp::istype($expr,RakuAST::Term::Named)
+          || nqp::istype($expr,RakuAST::Term::EmptySet)
+          || nqp::istype($expr,RakuAST::Term::Rand) {
+            $expr
+        }
+        elsif nqp::istype($expr,RakuAST::Var::PositionalCapture)
+          || nqp::istype($expr,RakuAST::Var::NamedCapture) {
+            nqp::atpos($expr.get-implicit-lookups,0)
+        }
+        else {
+            Nil
+        }
     }
 
     # Mark the lookup IMPL-ROUTINE-LOOKUP yields, when its lexical is
     # bound once, for a static callee lookup at code generation.
     method IMPL-MARK-STATIC-LOOKUP(RakuAST::Resolver $resolver, Mu $expr) {
-        my $lookup := self.IMPL-ROUTINE-LOOKUP($expr);
-        return Nil unless nqp::isconcrete($lookup) && $lookup.is-resolved;
-        my $resolution := $lookup.resolution;
-        $lookup.IMPL-SET-STATIC-LOOKUP(
-            self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution,
-                $resolution.lexical-name) ?? 1 !! 0);
+        if nqp::isconcrete(my $lookup := self.IMPL-ROUTINE-LOOKUP($expr))
+          && $lookup.is-resolved {
+            my $resolution := $lookup.resolution;
+            $lookup.IMPL-SET-STATIC-LOOKUP(
+              self.IMPL-RESOLUTION-BOUND-ONCE(
+                $resolver, $resolution, $resolution.lexical-name
+              )
+            );
+        }
         Nil
     }
 
@@ -1795,20 +1964,24 @@ class RakuAST::Node {
     # setting's prefix ! is the one the meta-op applies, so it pins
     # nothing the meta-op does not.
     method IMPL-MARK-NEGATE-NOT(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::MetaInfix::Negate);
-        return Nil if nqp::elems($expr.colonpairs);
-        if $infix.properties.chain {
-            for [$expr.left, $expr.right] {
-                return Nil if nqp::istype($_, RakuAST::ApplyInfix)
-                    && $_.infix.properties.chain;
+        if nqp::istype($expr, RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::MetaInfix::Negate)
+          && nqp::not_i(nqp::elems($expr.colonpairs)) {
+            if $infix.properties.chain {
+                for $expr.left, $expr.right {
+                    return Nil
+                      if nqp::istype($_,RakuAST::ApplyInfix)
+                      && $_.infix.properties.chain;
+                }
             }
+            my $not := $resolver.resolve-lexical-constant-in-setting(
+              '&prefix:<!>'
+            );
+            nqp::isconcrete($not)
+              && nqp::istype($not, RakuAST::CompileTimeValue)
+              ?? $infix.IMPL-SET-NEGATE-NOT($not.compile-time-value)
+              !! $infix.IMPL-CLEAR-NEGATE-NOT;
         }
-        my $not := $resolver.resolve-lexical-constant-in-setting('&prefix:<!>');
-        nqp::isconcrete($not) && nqp::istype($not, RakuAST::CompileTimeValue)
-            ?? $infix.IMPL-SET-NEGATE-NOT($not.compile-time-value)
-            !! $infix.IMPL-CLEAR-NEGATE-NOT();
         Nil
     }
 
@@ -1818,15 +1991,15 @@ class RakuAST::Node {
     # enclosing node and regardless of the soft pragma, since a link
     # must never emit as a standalone negation.
     method IMPL-WITHDRAW-NEGATE-NOT(Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infixish)
-            && $infix.properties.chain;
-        for [$expr.left, $expr.right] {
-            $_.infix.IMPL-CLEAR-NEGATE-NOT()
-                if nqp::istype($_, RakuAST::ApplyInfix)
-                && nqp::istype($_.infix, RakuAST::MetaInfix::Negate)
-                && $_.infix.properties.chain;
+        if nqp::istype($expr, RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infixish)
+          && $infix.properties.chain {
+            for $expr.left, $expr.right {
+                $_.infix.IMPL-CLEAR-NEGATE-NOT
+                  if nqp::istype($_,RakuAST::ApplyInfix)
+                  && nqp::istype($_.infix,RakuAST::MetaInfix::Negate)
+                  && $_.infix.properties.chain;
+            }
         }
         Nil
     }
@@ -1835,17 +2008,21 @@ class RakuAST::Node {
     # link of a longer chain, since a link must never emit as a plain
     # call. Unconditional for the reason the negate withdrawal is.
     method IMPL-WITHDRAW-LONE-LINK(Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix);
-        my $infix := $expr.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infixish)
-            && $infix.properties.chain;
-        for [$expr.left, $expr.right] {
-            if nqp::istype($_, RakuAST::ApplyInfix)
-                && nqp::istype($_.infix, RakuAST::Infixish)
-                && $_.infix.properties.chain {
-                my $base := $_.infix;
-                $base := $base.infix while nqp::istype($base, RakuAST::MetaInfix);
-                $base.IMPL-SET-LONE-LINK(0) if nqp::istype($base, RakuAST::Infix);
+        if nqp::istype($expr, RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infixish)
+          && $infix.properties.chain {
+            for $expr.left, $expr.right {
+                if nqp::istype($_,RakuAST::ApplyInfix)
+                  && nqp::istype($_.infix,RakuAST::Infixish)
+                  && $_.infix.properties.chain {
+                    my $base := $_.infix;
+                    nqp::while(
+                      nqp::istype($base,RakuAST::MetaInfix),
+                      $base := $base.infix
+                    );
+                    $base.IMPL-SET-LONE-LINK(0)
+                      if nqp::istype($base,RakuAST::Infix);
+                }
             }
         }
         Nil
@@ -1856,8 +2033,8 @@ class RakuAST::Node {
     # check happens at code generation, where the body QAST exists; the mark
     # only carries that the optimize pass ran.
     method IMPL-MARK-RETURN-DECONT(RakuAST::Resolver $resolver, Mu $expr) {
-        $expr.IMPL-SET-ELIDE-RETURN-DECONT()
-            if nqp::istype($expr, RakuAST::Routine);
+        $expr.IMPL-SET-ELIDE-RETURN-DECONT
+          if nqp::istype($expr,RakuAST::Routine);
         Nil
     }
 
@@ -1867,25 +2044,29 @@ class RakuAST::Node {
     # dispatch and the intermediate list the comma call builds.
     method IMPL-MARK-ARRAY-INIT(RakuAST::Resolver $resolver, Mu $expr) {
         if nqp::istype($expr, RakuAST::ApplyInfix) {
+
             # The assignment form emits a runtime type guard with a STORE
             # fallback, and both branches compile the operands, so an operand
             # declaring a lexical must keep the plain STORE.
-            my $infix := $expr.infix;
-            if nqp::istype($infix, RakuAST::Infix) {
+            if nqp::istype((my $infix := $expr.infix),RakuAST::Infix) {
                 $infix.IMPL-SET-LOWERED-ARRAY-INIT(
-                    $infix.operator eq '='
+                  $infix.operator eq '='
                     && nqp::istype($expr.left, RakuAST::Var::Lexical)
                     && $expr.left.is-resolved
                     && self.IMPL-PLAIN-ARRAY-DECL($expr.left.resolution)
                     && self.IMPL-CORE-COMMA-LIST($resolver, $expr.right)
-                    && self.IMPL-DROPPABLE($expr.right) ?? 1 !! 0);
+                    && self.IMPL-DROPPABLE($expr.right)
+                );
             }
         }
-        elsif nqp::istype($expr, RakuAST::VarDeclaration::Simple) {
+        elsif nqp::istype($expr,RakuAST::VarDeclaration::Simple) {
             $expr.IMPL-SET-LOWERED-ARRAY-INIT(
-                self.IMPL-PLAIN-ARRAY-DECL($expr)
+              self.IMPL-PLAIN-ARRAY-DECL($expr)
                 && nqp::istype($expr.initializer, RakuAST::Initializer::Assign)
-                && self.IMPL-CORE-COMMA-LIST($resolver, $expr.initializer.expression) ?? 1 !! 0);
+                && self.IMPL-CORE-COMMA-LIST(
+                     $resolver, $expr.initializer.expression
+                   )
+            )
         }
         Nil
     }
@@ -1895,16 +2076,17 @@ class RakuAST::Node {
     # replicates. A bind initializer disqualifies it, since the bound value
     # replaces that container with anything, like a native array.
     method IMPL-PLAIN-ARRAY-DECL(Mu $decl) {
-        nqp::istype($decl, RakuAST::VarDeclaration::Simple)
+        nqp::istype($decl,RakuAST::VarDeclaration::Simple)
           && $decl.sigil eq '@'
           && $decl.twigil eq ''
           && $decl.scope eq 'my'
-          && !nqp::isconcrete($decl.type)
-          && !nqp::isconcrete($decl.shape)
-          && !nqp::isconcrete($decl.where)
-          && !nqp::istype($decl.initializer, RakuAST::Initializer::Bind)
-          && nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)) == 0
-            ?? 1 !! 0
+          && nqp::not_i(nqp::isconcrete($decl.type))
+          && nqp::not_i(nqp::isconcrete($decl.shape))
+          && nqp::not_i(nqp::isconcrete($decl.where))
+          && nqp::not_i(
+               nqp::istype($decl.initializer,RakuAST::Initializer::Bind)
+             )
+          && nqp::not_i($decl.num-traits)
     }
 
     # An application of the core comma operator with plain operands.
@@ -1912,10 +2094,11 @@ class RakuAST::Node {
         nqp::istype($expr, RakuAST::ApplyListInfix)
           && nqp::istype($expr.infix, RakuAST::Infix)
           && $expr.infix.operator eq ','
-          && nqp::elems(nqp::getattr($expr, RakuAST::ApplyListInfix, '$!adverbs')) == 0
+          && nqp::not_i(nqp::elems(
+               nqp::getattr($expr,RakuAST::ApplyListInfix,'$!adverbs')
+             ))
           && nqp::elems(self.IMPL-UNWRAP-LIST($expr.operands)) > 0
           && self.IMPL-OPERATOR-IS-CORE($resolver, $expr.infix)
-            ?? 1 !! 0
     }
 
     # Whether a QAST subtree tolerates being compiled twice in one frame.
@@ -1925,14 +2108,19 @@ class RakuAST::Node {
     # inlined metaop declares), while a block registers its frame per
     # compilation. Such operands keep the plain STORE call.
     method IMPL-QAST-SAFE-TO-RECOMPILE(Mu $qast) {
-        return 0 if nqp::istype($qast, QAST::Block);
-        return 0 if nqp::istype($qast, QAST::Var) && $qast.decl;
-        if nqp::istype($qast, QAST::Node) {
+        if nqp::istype($qast,QAST::Block)
+          || (nqp::istype($qast,QAST::Var) && $qast.decl) {
+            0
+        }
+        elsif nqp::istype($qast,QAST::Node) {
             for @($qast) {
                 return 0 unless self.IMPL-QAST-SAFE-TO-RECOMPILE($_);
             }
+            1
         }
-        1
+        else {
+            1
+        }
     }
 
     # The lowered initialization of a plain array from a comma list: fill a
@@ -1949,124 +2137,113 @@ class RakuAST::Node {
     # Array: the declared container can be replaced by a bind, so the
     # assignment form cannot rely on the declaration's shape.
     method IMPL-ARRAY-INIT-QAST(Mu $var-qast, Mu $comma-qast, Mu $fallback?) {
-        return nqp::null() if $*COMPILING_CORE_SETTING;
-        return nqp::null() unless nqp::istype($var-qast, QAST::Var)
-            && nqp::istype($comma-qast, QAST::Op)
-            && ($comma-qast.op eq 'call' || $comma-qast.op eq 'callstatic')
-            && $comma-qast.name eq '&infix:<,>';
+        return nqp::null if $*COMPILING_CORE_SETTING;
+        return nqp::null unless nqp::istype($var-qast,QAST::Var)
+          && nqp::istype($comma-qast,QAST::Op)
+          && ($comma-qast.op eq 'call' || $comma-qast.op eq 'callstatic')
+          && $comma-qast.name eq '&infix:<,>';
+
         for @($comma-qast) {
-            return nqp::null() if $_.named;
-            return nqp::null()
-                if nqp::isconcrete($fallback)
-                && !self.IMPL-QAST-SAFE-TO-RECOMPILE($_);
+            return nqp::null
+              if $_.named
+              || (nqp::isconcrete($fallback)
+                   && !self.IMPL-QAST-SAFE-TO-RECOMPILE($_));
         }
 
-        my $Reifier := nqp::atkey(nqp::who(List), 'Reifier');
-        my $future := QAST::Op.new( :op<list> );
+        my $Reifier := nqp::atkey(nqp::who(List),'Reifier');
+        my $future := QAST::Op.new(:op<list>);
         $future.set_children(@($comma-qast));
+
         my $buf    := QAST::Node.unique('array_init_buf');
         my $old    := QAST::Node.unique('array_init_old');
         my $target := QAST::Node.unique('array_init_target');
         my $todo   := QAST::Node.unique('array_init_todo');
         my $init := QAST::Stmts.new(
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($buf), :scope<local>, :decl<var>),
-                QAST::Op.new(:op<create>,
-                    QAST::WVal.new(:value(IterationBuffer))),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($buf), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<create>,
+              QAST::WVal.new(:value(IterationBuffer))
             ),
-            # The reification target wraps whatever buffer the variable
-            # holds, so the fresh buffer goes in just to mint it and the
-            # old one comes right back.
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($old), :scope<local>, :decl<var>),
-                QAST::Op.new(
-                    :op<getattr>,
-                    $var-qast,
-                    QAST::WVal.new(:value(List)),
-                    QAST::SVal.new(:value('$!reified')),
+          ),
+          # The reification target wraps whatever buffer the variable
+          # holds, so the fresh buffer goes in just to mint it and the
+          # old one comes right back.
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($old), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<getattr>,
+              $var-qast,
+              QAST::WVal.new(:value(List)),
+              QAST::SVal.new(:value('$!reified')),
+            ),
+          ),
+          QAST::Op.new(:op<bindattr>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!reified')),
+            QAST::Var.new(:name($buf), :scope<local>),
+          ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($target), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<callmethod>, :name<reification-target>,
+              $var-qast,
+            ),
+          ),
+          QAST::Op.new(:op<bindattr>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!reified')),
+            QAST::Var.new(:name($old), :scope<local>),
+          ),
+          # The operands evaluate here, inside the future list, and the
+          # eager part of the reification runs right after, both against
+          # the variable's old content.
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($todo), :scope<local>, :decl<var>),
+            QAST::Op.new(:op<p6bindattrinvres>,
+              QAST::Op.new(:op<p6bindattrinvres>,
+                QAST::Op.new(:op<p6bindattrinvres>,
+                  QAST::Op.new(:op<create>,
+                    QAST::WVal.new(:value($Reifier))
+                  ),
+                  QAST::WVal.new(:value($Reifier)),
+                  QAST::SVal.new(:value('$!reified')),
+                  QAST::Var.new(:name($buf), :scope<local>),
                 ),
+                QAST::WVal.new(:value($Reifier)),
+                QAST::SVal.new(:value('$!reification-target')),
+                QAST::Var.new(:name($target), :scope<local>),
+              ),
+              QAST::WVal.new(:value($Reifier)),
+              QAST::SVal.new(:value('$!future')),
+              $future,
             ),
-            QAST::Op.new(
-                :op<bindattr>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!reified')),
-                QAST::Var.new(:name($buf), :scope<local>),
-            ),
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($target), :scope<local>, :decl<var>),
-                QAST::Op.new(
-                    :op<callmethod>, :name('reification-target'),
-                    $var-qast,
-                ),
-            ),
-            QAST::Op.new(
-                :op<bindattr>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!reified')),
-                QAST::Var.new(:name($old), :scope<local>),
-            ),
-            # The operands evaluate here, inside the future list, and the
-            # eager part of the reification runs right after, both against
-            # the variable's old content.
-            QAST::Op.new(
-                :op<bind>,
-                QAST::Var.new(:name($todo), :scope<local>, :decl<var>),
-                QAST::Op.new(
-                    :op<p6bindattrinvres>,
-                    QAST::Op.new(
-                        :op<p6bindattrinvres>,
-                        QAST::Op.new(
-                            :op<p6bindattrinvres>,
-                            QAST::Op.new(:op<create>,
-                                QAST::WVal.new(:value($Reifier))),
-                            QAST::WVal.new(:value($Reifier)),
-                            QAST::SVal.new(:value('$!reified')),
-                            QAST::Var.new(:name($buf), :scope<local>),
-                        ),
-                        QAST::WVal.new(:value($Reifier)),
-                        QAST::SVal.new(:value('$!reification-target')),
-                        QAST::Var.new(:name($target), :scope<local>),
-                    ),
-                    QAST::WVal.new(:value($Reifier)),
-                    QAST::SVal.new(:value('$!future')),
-                    $future,
-                ),
-            ),
-            QAST::Op.new(
-                :op<callmethod>, :name('reify-until-lazy'),
-                QAST::Var.new(:name($todo), :scope<local>),
-            ),
-            QAST::Op.new(
-                :op<bindattr>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!todo')),
-                QAST::Var.new(:name($todo), :scope<local>),
-            ),
-            QAST::Op.new(
-                :op<p6bindattrinvres>,
-                $var-qast,
-                QAST::WVal.new(:value(List)),
-                QAST::SVal.new(:value('$!reified')),
-                QAST::Var.new(:name($buf), :scope<local>),
-            ),
+          ),
+          QAST::Op.new(:op<callmethod>, :name<reify-until-lazy>,
+            QAST::Var.new(:name($todo), :scope<local>),
+          ),
+          QAST::Op.new(:op<bindattr>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!todo')),
+            QAST::Var.new(:name($todo), :scope<local>),
+          ),
+          QAST::Op.new(:op<p6bindattrinvres>,
+            $var-qast,
+            QAST::WVal.new(:value(List)),
+            QAST::SVal.new(:value('$!reified')),
+            QAST::Var.new(:name($buf), :scope<local>),
+          ),
         );
         $init.nosink(1);
+
         if nqp::isconcrete($fallback) {
-            $init := QAST::Op.new(
-                :op<if>,
-                QAST::Op.new(
-                    :op<eqaddr>,
-                    QAST::Op.new( :op<what_nd>, $var-qast ),
-                    QAST::WVal.new(:value(Array)),
-                ),
-                $init,
-                $fallback,
+            $init := QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<eqaddr>,
+                QAST::Op.new(:op<what_nd>, $var-qast),
+                QAST::WVal.new(:value(Array)),
+              ),
+              $init,
+              $fallback
             );
             $init.nosink(1);
         }
@@ -2080,20 +2257,21 @@ class RakuAST::Node {
     # optimize pass running. A with or when part tests something other
     # than truth, so code generation only rewrites plain if parts.
     method IMPL-MARK-NATIVE-CONDITION(RakuAST::Resolver $resolver, Mu $expr) {
-        if nqp::istype($expr, RakuAST::Statement::Loop)
-            || nqp::istype($expr, RakuAST::Statement::IfWith)
-            || nqp::istype($expr, RakuAST::Statement::Unless) {
-            $expr.IMPL-SET-NATIVE-CONDITION();
+        if nqp::istype($expr,RakuAST::Statement::Loop)
+          || nqp::istype($expr,RakuAST::Statement::IfWith)
+          || nqp::istype($expr,RakuAST::Statement::Unless) {
+            $expr.IMPL-SET-NATIVE-CONDITION;
         }
-        elsif nqp::istype($expr, RakuAST::Statement::Expression) {
+        elsif nqp::istype($expr,RakuAST::Statement::Expression) {
             my $loop := $expr.loop-modifier;
-            $loop.IMPL-SET-NATIVE-CONDITION()
-                if nqp::isconcrete($loop)
-                && nqp::istype($loop, RakuAST::StatementModifier::WhileUntil);
+            $loop.IMPL-SET-NATIVE-CONDITION
+              if nqp::isconcrete($loop)
+              && nqp::istype($loop,RakuAST::StatementModifier::WhileUntil);
+
             my $cond := $expr.condition-modifier;
-            $cond.IMPL-SET-NATIVE-CONDITION()
-                if nqp::isconcrete($cond)
-                && nqp::istype($cond, RakuAST::StatementModifier::IfUnless);
+            $cond.IMPL-SET-NATIVE-CONDITION
+              if nqp::isconcrete($cond)
+              && nqp::istype($cond,RakuAST::StatementModifier::IfUnless);
         }
         Nil
     }
@@ -2104,15 +2282,20 @@ class RakuAST::Node {
     # bare native-int variable reference is read as a value and compared
     # against zero, which is what its boolification comes down to.
     method IMPL-NATIVE-CONDITION-QAST(Mu $cond, Mu $then, Mu $else?) {
+
         # The op passes the condition to a branch that is a block taking an
         # argument, so the condition stays as it is for one.
-        return $cond
-          if self.IMPL-BRANCH-TAKES-CONDITION($then)
-          || self.IMPL-BRANCH-TAKES-CONDITION($else);
-        my $stripped := self.IMPL-STRIP-BOOL-CONDITION($cond);
-        return $stripped unless nqp::isnull($stripped);
-        if nqp::istype($cond, QAST::Var)
-            && nqp::objprimspec($cond.returns) == 1 {
+        if self.IMPL-BRANCH-TAKES-CONDITION($then)
+          || self.IMPL-BRANCH-TAKES-CONDITION($else) {
+            # no action
+        }
+        elsif nqp::not_i(nqp::isnull(
+          my $stripped := self.IMPL-STRIP-BOOL-CONDITION($cond)
+        )) {
+            return $stripped;
+        }
+        elsif nqp::istype($cond,QAST::Var)
+          && nqp::objprimspec($cond.returns) == 1 {
             my str $scope := $cond.scope;
             if $scope eq 'lexicalref' {
                 $cond.scope('lexical');
@@ -2120,10 +2303,10 @@ class RakuAST::Node {
             elsif $scope eq 'attributeref' {
                 $cond.scope('attribute');
             }
-            else {
-                return $cond unless $scope eq 'lexical' || $scope eq 'local';
+            elsif !($scope eq 'lexical' || $scope eq 'local') {
+                return $cond;
             }
-            return QAST::Op.new( :op('isne_i'), $cond, QAST::IVal.new( :value(0) ) );
+            $cond := QAST::Op.new(:op<isne_i>, $cond, QAST::IVal.new);
         }
         $cond
     }
@@ -2131,9 +2314,10 @@ class RakuAST::Node {
     # Whether a conditional op passes its condition to this branch, the way
     # NQP decides it.
     method IMPL-BRANCH-TAKES-CONDITION(Mu $branch) {
-        nqp::istype($branch, QAST::Block)
+        nqp::istype($branch,QAST::Block)
           && ($branch.arity > 0 || $branch.ann('count'))
-          && ($branch.blocktype eq 'immediate' || $branch.blocktype eq 'immediate_static')
+          && ($branch.blocktype eq 'immediate'
+                || $branch.blocktype eq 'immediate_static')
     }
 
     # Descend a condition's value path through statement wrappers, and
@@ -2144,31 +2328,32 @@ class RakuAST::Node {
     # boolification coerces any other operand itself, and dropping it
     # would change what the branch tests.
     method IMPL-STRIP-BOOL-CONDITION(Mu $node) {
-        if nqp::istype($node, QAST::Op) {
+        if nqp::istype($node,QAST::Op) {
             my str $op := $node.op;
             if $op eq 'hllbool' {
                 my $child := nqp::atpos($node.list, 0);
                 return $child
-                    if nqp::istype($child, QAST::IVal)
-                    || nqp::istype($child, QAST::Op) && nqp::eqat($child.op, '_i', -2);
+                    if nqp::istype($child,QAST::IVal)
+                    || nqp::istype($child,QAST::Op)
+                         && nqp::eqat($child.op,'_i',-2);
             }
             elsif $op eq 'p6typecheckrv' {
-                return self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list, 0));
+                return self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list,0));
             }
         }
-        elsif nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
-            my int $n := nqp::elems($node.list);
-            if $n {
-                my $rc := $node.resultchild;
+        elsif nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
+            if (my int $n := $node.elems) {
+                my $rc      := $node.resultchild;
                 my int $idx := nqp::defined($rc) ?? $rc !! $n - 1;
-                my $inner := self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list, $idx));
+                my $inner :=
+                  self.IMPL-STRIP-BOOL-CONDITION(nqp::atpos($node.list,$idx));
                 unless nqp::isnull($inner) {
-                    nqp::bindpos($node.list, $idx, $inner);
+                    nqp::bindpos($node.list,$idx,$inner);
                     return $node;
                 }
             }
         }
-        nqp::null()
+        nqp::null
     }
 
     # Mark a call whose argument types decide the dispatch at compile time.
@@ -2183,27 +2368,32 @@ class RakuAST::Node {
     # alone: a link inside a longer chain takes part in the chain op
     # protocol, which an inlined body no longer would.
     method IMPL-MARK-CT-DISPATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil if $resolver.IMPL-STRUCTURAL-WALK;
-        return Nil if nqp::istrue(nqp::ifnull(nqp::getlexdyn('$*NO-CT-DISPATCH'), 0));
         my $target;
         my @args;
         my str $lexname;
-        if nqp::istype($expr, RakuAST::Call::Name) {
+
+        return Nil
+          if $resolver.IMPL-STRUCTURAL-WALK
+          || nqp::getlexdyn('$*NO-CT-DISPATCH');
+
+        if nqp::istype($expr,RakuAST::Call::Name) {
             return Nil unless $expr.name.is-identifier
-                && $expr.is-resolved
-                && !$expr.feed-stage;
+              && $expr.is-resolved
+              && !$expr.feed-stage;
             return Nil if nqp::isconcrete($expr.args.invocant);
+
             my $arg-list := $expr.args;
             for self.IMPL-UNWRAP-LIST($arg-list.args) {
-                return Nil if nqp::istype($_, RakuAST::NamedArg)
-                    || $arg-list.IMPL-IS-FLATTENING($_);
+                return Nil if nqp::istype($_,RakuAST::NamedArg)
+                  || $arg-list.IMPL-IS-FLATTENING($_);
                 nqp::push(@args, $_);
             }
             $target := $expr;
             $lexname := '&' ~ $expr.name.canonicalize;
             $target.IMPL-CLEAR-CT-INLINE-CANDIDATE();
         }
-        elsif nqp::istype($expr, RakuAST::ApplyInfix) {
+
+        elsif nqp::istype($expr,RakuAST::ApplyInfix) {
             my $infix := $expr.infix;
             # A native compound assignment compiles its base operator
             # itself, so the base is what takes the mark.
@@ -2211,9 +2401,12 @@ class RakuAST::Node {
                 && $infix.IMPL-COMPILES-BASE-OPERATOR($expr.left) {
                 $infix := $infix.infix;
             }
-            return Nil unless nqp::istype($infix, RakuAST::Infix) && $infix.is-resolved;
+            return Nil
+              unless nqp::istype($infix,RakuAST::Infix)
+              && $infix.is-resolved;
             return Nil if nqp::elems($expr.colonpairs);
-            my $left := $expr.left;
+
+            my $left  := $expr.left;
             my $right := $expr.right;
             if $infix.properties.chain {
                 # An operand that is itself a chain link makes this a longer
@@ -2222,26 +2415,22 @@ class RakuAST::Node {
                 # and possibly marked, before this node was offered, so the
                 # decision they took is withdrawn here.
                 my int $linked;
-                if nqp::istype($left, RakuAST::ApplyInfix)
-                    && nqp::istype($left.infix, RakuAST::Infixish)
-                    && $left.infix.properties.chain {
-                    $left.infix.IMPL-CLEAR-CT-INLINE-CANDIDATE()
-                        if nqp::istype($left.infix, RakuAST::Infix);
-                    $linked := 1;
-                }
-                if nqp::istype($right, RakuAST::ApplyInfix)
-                    && nqp::istype($right.infix, RakuAST::Infixish)
-                    && $right.infix.properties.chain {
-                    $right.infix.IMPL-CLEAR-CT-INLINE-CANDIDATE()
-                        if nqp::istype($right.infix, RakuAST::Infix);
-                    $linked := 1;
+                for $left, $right -> $node {
+                    if nqp::istype($node,RakuAST::ApplyInfix)
+                      && nqp::istype((my $ish := $node.infix),RakuAST::Infixish)
+                      && $ish.properties.chain {
+                        $ish.IMPL-CLEAR-CT-INLINE-CANDIDATE
+                          if nqp::istype($ish,RakuAST::Infix);
+                        $linked := 1;
+                    }
                 }
                 return Nil if $linked;
             }
-            nqp::push(@args, $left);
-            nqp::push(@args, $right);
+            nqp::push(@args,$left);
+            nqp::push(@args,$right);
             $target := $infix;
-            $lexname := '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator);
+            $lexname :=
+              '&infix' ~ $resolver.IMPL-CANONICALIZE-PAIR($infix.operator);
             $target.IMPL-CLEAR-CT-INLINE-CANDIDATE();
         }
         else {
@@ -2252,44 +2441,52 @@ class RakuAST::Node {
         # resolved to and dispatches every use in its scope, so the
         # dispatch is decided against the declaration the scope holds.
         my $resolution := $target.resolution;
-        if nqp::istype($resolution, RakuAST::Declaration::External::Setting) {
+        if nqp::istype($resolution,RakuAST::Declaration::External::Setting) {
             my $current := $resolver.resolve-lexical($lexname);
             $resolution := $current if nqp::isconcrete($current);
         }
-        return Nil unless self.IMPL-RESOLUTION-BOUND-ONCE($resolver, $resolution, $lexname);
+        return Nil unless self.IMPL-RESOLUTION-BOUND-ONCE(
+          $resolver, $resolution, $lexname
+        );
         my $routine := self.IMPL-DECLARATION-VALUE($resolution);
         return Nil unless nqp::isconcrete($routine)
-            && nqp::istype($routine, Routine)
-            && nqp::can($routine, 'signature');
+          && nqp::istype($routine,Routine)
+          && nqp::can($routine,'signature');
 
         my @info := self.IMPL-CT-ARG-TYPES($resolver, @args);
         return Nil unless nqp::elems(@info);
-        my @types := @info[0];
-        my @flags := @info[1];
+        my @types := nqp::atpos(@info,0);
+        my @flags := nqp::atpos(@info,1);
 
         my $chosen;
-        if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher {
-            return Nil unless nqp::can($routine, 'onlystar') && $routine.onlystar;
+        if nqp::can($routine,'is_dispatcher') && $routine.is_dispatcher {
+            return Nil
+              unless nqp::can($routine,'onlystar')
+              && $routine.onlystar;
+
             my int $proto-ok;
             my @multi-result;
             try {
-                $proto-ok := nqp::p6trialbind($routine.signature, @types, @flags);
+                $proto-ok := nqp::p6trialbind($routine.signature,@types,@flags);
                 @multi-result := $routine.analyze_dispatch(@types, @flags);
             }
             return Nil unless $proto-ok == 1
-                && nqp::elems(@multi-result)
-                && nqp::atpos(@multi-result, 0) == 1;
-            $chosen := nqp::atpos(@multi-result, 1);
+              && nqp::elems(@multi-result)
+              && nqp::atpos(@multi-result,0) == 1;
+            $chosen := nqp::atpos(@multi-result,1);
         }
         else {
             my int $ct-result;
-            try $ct-result := nqp::p6trialbind($routine.signature, @types, @flags);
-            return Nil unless $ct-result == 1;
-            $chosen := $routine;
+            try $ct-result :=
+              nqp::p6trialbind($routine.signature,@types,@flags);
+            $ct-result == 1
+              ?? ($chosen := $routine)
+              !! (return Nil)
         }
-        return Nil if nqp::can($chosen, 'soft') && $chosen.soft;
-        $target.IMPL-SET-CT-INLINE-CANDIDATE($chosen);
-        Nil
+
+        nqp::can($chosen,'soft') && $chosen.soft
+          ?? Nil
+          !! $target.IMPL-SET-CT-INLINE-CANDIDATE($chosen)
     }
 
     # The statically known type of this node in argument position: its
@@ -2301,20 +2498,23 @@ class RakuAST::Node {
     # argument rather than constraining it, so it stays whole.
     method IMPL-STATIC-ARG-TYPE() {
         my $type := self.return-type;
-        if $type =:= Mu
-            && nqp::istype(self, RakuAST::Var::Lexical)
-            && self.is-resolved
-            && nqp::istype(self.resolution, RakuAST::ParameterTarget::Var)
-            && nqp::isconcrete(self.resolution.declaration) {
-            try $type := self.resolution.declaration.return-type;
+        if nqp::eqaddr($type,Mu)
+         && nqp::istype(self,RakuAST::Var::Lexical)
+         && self.is-resolved
+         && nqp::istype(
+              (my $resolution := self.resolution),
+              RakuAST::ParameterTarget::Var
+            )
+         && nqp::isconcrete(my $declaration := $resolution.declaration) {
+            try $type := $declaration.return-type;
             my int $stripped := 1;
             while $stripped {
                 $stripped := 0;
-                if nqp::istype($type.HOW, Metamodel::DefiniteHOW) {
+                if nqp::istype($type.HOW,Metamodel::DefiniteHOW) {
                     $type := $type.HOW.base_type($type);
                     $stripped := 1;
                 }
-                elsif nqp::istype($type.HOW, Metamodel::SubsetHOW) {
+                elsif nqp::istype($type.HOW,Metamodel::SubsetHOW) {
                     $type := $type.HOW.refinee($type);
                     $stripped := 1;
                 }
@@ -2335,9 +2535,9 @@ class RakuAST::Node {
     # that adopts the other argument's native representation, or null.
     method IMPL-NATIVE-PAIRED-LITERAL-OF(Mu $a, Mu $b) {
         if nqp::isconcrete($a)
-             && nqp::istype($a,RakuAST::Node)
-             && nqp::isconcrete($b)
-             && nqp::istype($b,RakuAST::Node) {
+          && nqp::istype($a,RakuAST::Node)
+          && nqp::isconcrete($b)
+          && nqp::istype($b,RakuAST::Node) {
             my int $a-primspec := $a.IMPL-PRIMSPEC;
             my int $b-primspec := $b.IMPL-PRIMSPEC;
 
@@ -2369,9 +2569,9 @@ class RakuAST::Node {
     method IMPL-TO-QAST-ARG(RakuAST::IMPL::QASTContext $context) {
         my $qast := self.IMPL-TO-QAST($context);
         self.IMPL-PRIMSPEC
-          && nqp::istype($qast, QAST::Want)
-          && nqp::elems($qast.list) >= 3
-            ?? $qast.list[2]
+          && nqp::istype($qast,QAST::Want)
+          && $qast.elems >= 3
+            ?? nqp::atpos($qast.list,2)
             !! $qast
     }
 
@@ -2443,26 +2643,32 @@ class RakuAST::Node {
     # is entered many times and each entry may bind a fresh clone. Nor
     # does a Code value compiled under the soft pragma, so it stays
     # wrappable.
-    method IMPL-RESOLUTION-BOUND-ONCE(RakuAST::Resolver $resolver, Mu $decl, str $name) {
+    method IMPL-RESOLUTION-BOUND-ONCE(
+      RakuAST::Resolver $resolver,
+                     Mu $decl,
+                    str $name
+    ) {
         # A routine's name is visible throughout its scope, so a user
         # declaration parsed after the use shadows the setting's. Any
         # other name is visible from its declaration on, so the stored
         # resolution stands.
-        if nqp::istype($decl, RakuAST::Declaration::External::Setting) {
-            return 1 unless nqp::eqat($name, '&', 0);
-            return self.IMPL-DECLARATION-CURRENT($resolver, $name, $decl);
+        if nqp::istype($decl,RakuAST::Declaration::External::Setting) {
+            return nqp::eqat($name,'&',0)
+              ?? self.IMPL-DECLARATION-CURRENT($resolver, $name, $decl)
+              !! 1;
         }
 
         my $routine := self.IMPL-DECLARATION-VALUE($decl);
         return 0 unless nqp::isconcrete($routine);
+
         # The check fails open like the other soft guards. A Code that
         # cannot answer soft cannot be wrapped either, and the
         # published method cache of a mixin type in the setting under
         # compilation can miss the methods the setting itself adds.
         # A structural walk skips the probe, since the setting's own
         # routines are never soft.
-        if nqp::istype($routine, Code) && !$resolver.IMPL-STRUCTURAL-WALK {
-            return 0 if nqp::can($routine, 'soft') && $routine.soft;
+        if nqp::istype($routine,Code) && !$resolver.IMPL-STRUCTURAL-WALK {
+            return 0 if nqp::can($routine,'soft') && $routine.soft;
         }
 
         # The nearest scope declaring the name must be the outermost one, and
@@ -2497,9 +2703,7 @@ class RakuAST::Node {
     # infinite literal compares by identity instead, and a user ACCEPTS
     # candidate that could take a concrete matcher keeps the dispatch.
     method IMPL-LITMATCH-DATA(RakuAST::Resolver $resolver, Mu $matcher) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
         my int $string;
         if nqp::istype($matcher, RakuAST::StrLiteral) {
             $string := 1;
@@ -2535,11 +2739,9 @@ class RakuAST::Node {
     # known topic decides the match now through the literal's own ACCEPTS.
     # Otherwise the reduced comparison is marked for code generation.
     method IMPL-COLLAPSE-LITMATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return $expr;
-        }
+        CATCH { return $expr }
 
+        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
         my $infix := $expr.infix;
         return $expr unless nqp::istype($infix, RakuAST::Infix)
@@ -2598,39 +2800,54 @@ class RakuAST::Node {
     # An undefined topic answers without comparing, since the coercions
     # would warn on it, and a topic that turns out to be a concrete
     # Junction autothreads over the literal's ACCEPTS instead.
-    method IMPL-LITMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu @data, int $negated) {
-        my $value    := @data[0];
-        my $eq       := @data[1];
-        my $junction := @data[2];
-        $context.ensure-sc($value);
-        $context.ensure-sc($eq);
-        $context.ensure-sc($junction);
+    method IMPL-LITMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast,
+                              Mu @data,
+                             int $negated
+    ) {
+        $context.ensure-sc(my $value    := nqp::atpos(@data,0));
+        $context.ensure-sc(my $eq       := nqp::atpos(@data,1));
+        $context.ensure-sc(my $junction := nqp::atpos(@data,2));
+
         my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
         $context.ensure-sc($neg-bool);
-        my str $tmp := QAST::Node.unique('litmatch_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $cmp := QAST::Op.new( :op<call>,
-            QAST::WVal.new( :value($eq) ),
-            $topic,
-            QAST::WVal.new( :value($value) ));
-        $cmp := QAST::Op.new( :op<callmethod>, :name<not>, $cmp ) if $negated;
+
+        my str $name := QAST::Node.unique('litmatch_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+        my $cmp := QAST::Op.new(:op<call>,
+          QAST::WVal.new(:value($eq) ),
+          $topic,
+          QAST::WVal.new(:$value)
+        );
+        $cmp := QAST::Op.new(:op<callmethod>, :name<not>,$cmp)
+          if $negated;
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $qast
+          ),
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<istype>,
+                $topic,
+                QAST::WVal.new(:value($junction))
+              ),
+              QAST::Op.new(:op<isconcrete>, $topic)
+            ),
+            QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
+              $topic,
+              QAST::WVal.new(:$value),
+              QAST::WVal.new(:value($neg-bool))
+            ),
             QAST::Op.new( :op<if>,
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<istype>, $topic,
-                        QAST::WVal.new( :value($junction) ) ),
-                    QAST::Op.new( :op<isconcrete>, $topic )),
-                QAST::Op.new( :op<callmethod>, :name<BOOLIFY-ACCEPTS>,
-                    $topic,
-                    QAST::WVal.new( :value($value) ),
-                    QAST::WVal.new( :value($neg-bool) )),
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<isconcrete>, $topic ),
-                    $cmp,
-                    QAST::WVal.new( :value($neg-bool) ))))
+              QAST::Op.new(:op<isconcrete>, $topic),
+              $cmp,
+              QAST::WVal.new(:value($neg-bool))
+            )
+          )
+        )
     }
 
     # Mark a chaining comparison in boolean position whose operand is a
@@ -2641,55 +2858,62 @@ class RakuAST::Node {
     # takes Any or narrower, so no candidate could have bound the
     # junction itself in place of autothreading.
     method IMPL-MARK-JUNCTION-FOLD(RakuAST::Resolver $resolver, Mu $expr) {
+        CATCH { return Nil }
         return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
-        }
-        if nqp::istype($expr, RakuAST::Statement::Loop) {
+
+        if nqp::istype($expr,RakuAST::Statement::Loop) {
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
-                self.IMPL-BLOCK-TAKES-CONDITION($expr.body))
-                if nqp::isconcrete($expr.condition);
+              self.IMPL-BLOCK-TAKES-CONDITION($expr.body)
+            ) if nqp::isconcrete($expr.condition);
         }
-        elsif nqp::istype($expr, RakuAST::Statement::IfWith) {
+        elsif nqp::istype($expr,RakuAST::Statement::IfWith) {
             my int $value-used := self.IMPL-BLOCK-TAKES-CONDITION($expr.then)
-                || self.IMPL-BLOCK-TAKES-CONDITION($expr.else);
+              || self.IMPL-BLOCK-TAKES-CONDITION($expr.else);
+
             for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
                 $value-used := 1 if self.IMPL-BLOCK-TAKES-CONDITION($_.then);
             }
-            self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
-                $value-used)
-                if $expr.IMPL-QAST-TYPE eq 'if';
+
+            self.IMPL-TRY-BOOLEAN-CONDITION(
+              $resolver, $expr.condition, $value-used
+            ) if $expr.IMPL-QAST-TYPE eq 'if';
+
             for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
-                self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $_.condition,
-                    $value-used)
-                    if $_.IMPL-QAST-TYPE eq 'if';
+                self.IMPL-TRY-BOOLEAN-CONDITION(
+                  $resolver, $_.condition, $value-used
+                ) if $_.IMPL-QAST-TYPE eq 'if';
             }
         }
-        elsif nqp::istype($expr, RakuAST::Statement::Unless) {
-            self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
-                self.IMPL-BLOCK-TAKES-CONDITION($expr.body));
+
+        elsif nqp::istype($expr,RakuAST::Statement::Unless) {
+            self.IMPL-TRY-BOOLEAN-CONDITION(
+              $resolver,
+              $expr.condition,
+              self.IMPL-BLOCK-TAKES-CONDITION($expr.body)
+            );
         }
-        elsif nqp::istype($expr, RakuAST::Statement::Expression) {
+
+        elsif nqp::istype($expr,RakuAST::Statement::Expression) {
             my $loop := $expr.loop-modifier;
+
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $loop.expression, 0)
-                if nqp::isconcrete($loop)
-                && nqp::istype($loop, RakuAST::StatementModifier::WhileUntil);
+              if nqp::isconcrete($loop)
+              && nqp::istype($loop,RakuAST::StatementModifier::WhileUntil);
+
             my $cond := $expr.condition-modifier;
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $cond.expression, 0)
-                if nqp::isconcrete($cond)
-                && (nqp::istype($cond, RakuAST::StatementModifier::If)
-                    && !nqp::istype($cond, RakuAST::StatementModifier::When)
-                    || nqp::istype($cond, RakuAST::StatementModifier::Unless));
+              if nqp::isconcrete($cond)
+              && (nqp::istype($cond,RakuAST::StatementModifier::If)
+                   && !nqp::istype($cond,RakuAST::StatementModifier::When)
+                   || nqp::istype($cond,RakuAST::StatementModifier::Unless)
+                 );
         }
-        elsif nqp::istype($expr, RakuAST::ApplyPrefix) {
-            my $prefix := $expr.prefix;
-            if nqp::istype($prefix, RakuAST::Prefix) {
-                my str $op := $prefix.operator;
-                if ($op eq '?' || $op eq '!' || $op eq 'so' || $op eq 'not')
-                    && self.IMPL-OPERATOR-IS-CORE($resolver, $prefix) {
-                    self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.operand, 0);
-                }
-            }
+
+        elsif nqp::istype($expr,RakuAST::ApplyPrefix) {
+            self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.operand, 0)
+              if nqp::istype((my $prefix := $expr.prefix),RakuAST::Prefix)
+              && $prefix.IMPL-BOOLIFIES
+              && self.IMPL-OPERATOR-IS-CORE($resolver, $prefix);
         }
         Nil
     }
@@ -2697,7 +2921,11 @@ class RakuAST::Node {
     # A condition in boolean position may unfold a junction comparison,
     # unless a block takes its value and so expects the Junction, and may
     # reduce a smartmatch against a junction of types to type checks.
-    method IMPL-TRY-BOOLEAN-CONDITION(RakuAST::Resolver $resolver, Mu $cond, int $value-used) {
+    method IMPL-TRY-BOOLEAN-CONDITION(
+      RakuAST::Resolver $resolver,
+                     Mu $cond,
+                    int $value-used
+    ) {
         self.IMPL-TRY-JUNCTION-FOLD($resolver, $cond) unless $value-used;
         self.IMPL-TRY-JUNCTION-TYPEMATCH($resolver, $cond);
         Nil
@@ -2706,11 +2934,14 @@ class RakuAST::Node {
     # Whether a block takes the value of the condition that guards it,
     # which for a junction comparison is the Junction it produces.
     method IMPL-BLOCK-TAKES-CONDITION(Mu $block) {
-        return 0 unless nqp::isconcrete($block) && nqp::istype($block, RakuAST::Block);
-        my $signature := $block.signature || $block.placeholder-signature;
-        nqp::isconcrete($signature)
-            && nqp::elems($block.IMPL-UNWRAP-LIST($signature.parameters))
-            ?? 1 !! 0
+        if nqp::isconcrete($block) && nqp::istype($block, RakuAST::Block) {
+            my $signature := $block.signature || $block.placeholder-signature;
+            nqp::isconcrete($signature)
+              && nqp::elems($block.IMPL-UNWRAP-LIST($signature.parameters))
+        }
+        else {
+            0
+        }
     }
 
     # A smartmatch against a junction of type objects, in a position that
@@ -2719,27 +2950,36 @@ class RakuAST::Node {
     # Junction takes the full match instead, which threads the matcher's
     # eigenstates over it.
     method IMPL-TRY-JUNCTION-TYPEMATCH(RakuAST::Resolver $resolver, Mu $cond) {
-        CATCH {
-            return Nil;
+        CATCH { return Nil }
+
+        # Qualifiers
+        if nqp::istype($cond,RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $cond.infix),RakuAST::Infix)
+          && $infix.is-resolved
+          && $infix.IMPL-IS-SMARTMATCHER
+          && self.IMPL-OPERATOR-IS-CORE($resolver, $infix) {
+
+            # Disqualifiers
+            if (nqp::istype((my $left := $cond.left),RakuAST::ApplyInfix)
+                 && nqp::istype((my $linfix := $left.infix),RakuAST::Infixish)
+                 && $linfix.properties.chain
+               )
+              || self.IMPL-IN-SOFT-SCOPE($resolver)
+              || nqp::objprimspec($left.return-type) {
+                # no action
+            }
+
+            # Let's try
+            else {
+                my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $cond.right);
+                unless nqp::isnull($data) {
+                    my $Junction :=
+                      self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
+                    $infix.IMPL-SET-JUNCTION-TYPEMATCH($data, $Junction)
+                      unless nqp::isnull($Junction);
+                }
+            }
         }
-        return Nil unless nqp::istype($cond, RakuAST::ApplyInfix);
-        my $infix := $cond.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved;
-        my str $op := $infix.operator;
-        return Nil unless $op eq '~~' || $op eq '!~~';
-        my $left := $cond.left;
-        return Nil if nqp::istype($left, RakuAST::ApplyInfix)
-            && nqp::istype($left.infix, RakuAST::Infixish)
-            && $left.infix.properties.chain;
-        return Nil unless self.IMPL-OPERATOR-IS-CORE($resolver, $infix);
-        return Nil if self.IMPL-IN-SOFT-SCOPE($resolver);
-        return Nil if nqp::objprimspec($left.return-type);
-        my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $cond.right);
-        return Nil if nqp::isnull($data);
-        my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
-        return Nil if nqp::isnull($Junction);
-        $infix.IMPL-SET-JUNCTION-TYPEMATCH($data, $Junction);
         Nil
     }
 
@@ -2748,115 +2988,153 @@ class RakuAST::Node {
     # in a short-circuit chain, disjunctive for an any junction and
     # conjunctive for an all one. A topic that turns out to be a
     # concrete Junction matches the junction matcher in full instead.
-    method IMPL-JUNCTION-TYPEMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu @data, Mu $Junction, int $negated) {
-        my $matcher := @data[0];
-        my int $all := @data[1];
-        my @types := @data[2];
+    method IMPL-JUNCTION-TYPEMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $topic-qast,
+                              Mu @data,
+                              Mu $Junction,
+                             int $negated
+    ) {
+        my $matcher  := nqp::atpos(@data,0);
+        my str $op   := nqp::atpos(@data,1) ?? 'if' !! 'unless';
+        my @types    := nqp::atpos(@data,2);
+        my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
+
         $context.ensure-sc($matcher);
         $context.ensure-sc($Junction);
-        my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
         $context.ensure-sc($neg-bool);
-        my str $tmp := QAST::Node.unique('juncmatch_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $check := nqp::null();
+
+        my str $name := QAST::Node.unique('juncmatch_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+        my $check    := nqp::null;
+
         my int $i := nqp::elems(@types);
         while --$i >= 0 {
-            my $type := nqp::atpos(@types, $i);
-            $context.ensure-sc($type);
-            my $istype := QAST::Op.new( :op<istype>, $topic,
-                QAST::WVal.new( :value($type) ));
+            $context.ensure-sc(my $type := nqp::atpos(@types,$i));
+
+            my $istype := QAST::Op.new(:op<istype>,
+              $topic,
+              QAST::WVal.new(:value($type))
+            );
             $check := nqp::isnull($check)
-                ?? $istype
-                !! QAST::Op.new( :op($all ?? 'if' !! 'unless'), $istype, $check );
+              ?? $istype
+              !! QAST::Op.new(:$op, $istype, $check);
         }
-        $check := QAST::Op.new( :op<not_i>, $check ) if $negated;
+
+        $check := QAST::Op.new(:op<not_i>, $check) if $negated;
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
-            QAST::Op.new( :op<if>,
-                QAST::Op.new( :op<if>,
-                    QAST::Op.new( :op<istype>, $topic,
-                        QAST::WVal.new( :value($Junction) ) ),
-                    QAST::Op.new( :op<isconcrete>, $topic )),
-                QAST::Op.new( :op<callmethod>, :name<BOOLIFY-ACCEPTS>,
-                    $topic,
-                    QAST::WVal.new( :value($matcher) ),
-                    QAST::WVal.new( :value($neg-bool) )),
-                QAST::Op.new( :op<hllbool>, $check )))
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $topic-qast
+          ),
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<istype>,
+                $topic,
+                QAST::WVal.new(:value($Junction))
+              ),
+              QAST::Op.new(:op<isconcrete>, $topic)
+            ),
+            QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
+              $topic,
+              QAST::WVal.new(:value($matcher)),
+              QAST::WVal.new(:value($neg-bool))
+            ),
+            QAST::Op.new(:op<hllbool>, $check)
+          )
+        )
     }
 
     method IMPL-TRY-JUNCTION-FOLD(RakuAST::Resolver $resolver, Mu $cond) {
-        return Nil unless nqp::istype($cond, RakuAST::ApplyInfix);
+        return Nil unless nqp::istype($cond,RakuAST::ApplyInfix);
+
         my $infix := $cond.infix;
-        return Nil unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved
-            && $infix.properties.chain;
+        return Nil unless nqp::istype($infix,RakuAST::Infix)
+          && $infix.is-resolved
+          && $infix.properties.chain;
+
         my $left := $cond.left;
+        return Nil if nqp::istype($left,RakuAST::ApplyInfix)
+          && nqp::istype($left.infix,RakuAST::Infixish)
+          && $left.infix.properties.chain;
+
         my $right := $cond.right;
-        return Nil if nqp::istype($left, RakuAST::ApplyInfix)
-            && nqp::istype($left.infix, RakuAST::Infixish)
-            && $left.infix.properties.chain;
-        return Nil if nqp::istype($right, RakuAST::ApplyInfix)
-            && nqp::istype($right.infix, RakuAST::Infixish)
-            && $right.infix.properties.chain;
+        return Nil if nqp::istype($right,RakuAST::ApplyInfix)
+          && nqp::istype($right.infix,RakuAST::Infixish)
+          && $right.infix.properties.chain;
+
         return Nil unless self.IMPL-OPERATOR-IS-CORE($resolver, $infix);
         return Nil if self.IMPL-IN-SOFT-SCOPE($resolver);
-        my str $op := $infix.operator;
-        my int $negated := $op eq '!=' || $op eq '≠' || $op eq 'ne';
-        my int $numeric := $op eq '==' || $op eq '<' || $op eq '<='
-            || $op eq '>' || $op eq '>=' || $op eq '≤' || $op eq '≥'
-            || $op eq '!=' || $op eq '≠';
-        return Nil unless $numeric || $op eq 'eq' || $op eq 'lt'
-            || $op eq 'le' || $op eq 'gt' || $op eq 'ge' || $op eq 'ne';
+
+        my int $negated := $infix.IMPL-IS-NEGATOR;
+        my int $numeric := $infix.IMPL-IS-NUMERIC-COMPARATOR;
+        return Nil unless $numeric || $infix.IMPL-IS-STRING-COMPARATOR;
+
         my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
         return Nil if nqp::isnull($Junction);
+
         my @kinds := self.IMPL-JUNCTION-FOLD-KINDS($resolver);
         return Nil unless nqp::elems(@kinds) == 4;
+
         my int $side;
-        $side := 1 if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $left, $Junction);
-        $side := 2 if !$side && self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $right, $Junction);
+        $side := 1
+          if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $left, $Junction);
+        $side := 2
+          if nqp::not_i($side)
+          && self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $right, $Junction);
         return Nil unless $side;
+
         # The other operand must not be junction-ish itself: two junctions
         # thread into each other rather than short-circuiting.
         my $other := $side == 1 ?? $right !! $left;
-        return Nil if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $other, $Junction);
+        return Nil
+          if self.IMPL-JUNCTION-FOLD-OPERAND($resolver, $other, $Junction);
         return Nil if $other.has-compile-time-value
-            && nqp::istype(nqp::decont($other.maybe-compile-time-value), $Junction);
+          && nqp::istype(
+               nqp::decont($other.maybe-compile-time-value),
+               $Junction
+             );
+
         my $resolution := $infix.resolution;
-        my $routine;
-        if nqp::istype($resolution, RakuAST::CompileTimeValue) {
-            $routine := $resolution.compile-time-value;
-        }
-        elsif nqp::can($resolution, 'maybe-compile-time-value') {
-            $routine := $resolution.maybe-compile-time-value;
-        }
-        else {
-            return Nil;
-        }
+        my $routine := nqp::istype($resolution,RakuAST::CompileTimeValue)
+          ?? $resolution.compile-time-value
+          !! nqp::can($resolution,'maybe-compile-time-value')
+            ?? $resolution.maybe-compile-time-value
+            !! Nil;
         return Nil unless nqp::isconcrete($routine);
+
         # A negated comparison binds a junction to its Mu candidate and
         # negates the collapsed comparison, so its chain joins the other
         # way round rather than standing in for autothreading.
         return Nil unless $negated
-            || self.IMPL-JUNCTION-CHAIN-HANDLES-ANY($resolver, $routine);
+          || self.IMPL-JUNCTION-CHAIN-HANDLES-ANY($resolver, $routine);
+
         my @constants := self.IMPL-JUNCTION-FOLD-CONSTANTS(
-            $side == 1 ?? $left !! $right, $Junction);
-        my $type := self.IMPL-JUNCTION-FOLD-TYPE($resolver, @constants, $numeric);
-        my int $mask := self.IMPL-JUNCTION-FOLD-MASK(@kinds, @constants, $numeric);
+          $side == 1 ?? $left !! $right, $Junction
+        );
+        my $type := self.IMPL-JUNCTION-FOLD-TYPE(
+          $resolver, @constants, $numeric
+        );
+        my int $mask := self.IMPL-JUNCTION-FOLD-MASK(
+          @kinds, @constants, $numeric
+        );
         return Nil if nqp::isnull($type) && !$mask;
-        my int $guard := self.IMPL-JUNCTION-FOLD-GUARD(@kinds, $other, $type, $mask);
-        return Nil if $guard < 0;
-        if $guard == 2 {
-            $type := nqp::null();
-            $guard := 0;
+
+        my int $guard :=
+          self.IMPL-JUNCTION-FOLD-GUARD(@kinds, $other, $type, $mask);
+        if $guard >= 0 {
+            if $guard == 2 {
+                $type := nqp::null;
+                $guard := 0;
+            }
+            elsif $guard == 3 {
+                $mask := $guard := 0;
+            }
+            $infix.IMPL-SET-JUNCTION-FOLD(
+              $side, $Junction, $guard, $type, $mask, @kinds, $negated
+            );
         }
-        elsif $guard == 3 {
-            $mask := 0;
-            $guard := 0;
-        }
-        $infix.IMPL-SET-JUNCTION-FOLD($side, $Junction, $guard, $type, $mask,
-            @kinds, $negated);
         Nil
     }
 
@@ -2867,16 +3145,16 @@ class RakuAST::Node {
         my @constants;
         if $operand.has-compile-time-value {
             my $value := nqp::decont($operand.maybe-compile-time-value);
-            for nqp::getattr($value, $Junction, '$!eigenstates') {
-                nqp::push(@constants, $_);
+            for nqp::getattr($value,$Junction,'$!eigenstates') {
+                nqp::push(@constants,$_);
             }
         }
         else {
-            for nqp::istype($operand, RakuAST::ApplyListInfix)
+            for nqp::istype($operand,RakuAST::ApplyListInfix)
                 ?? $operand.IMPL-UNWRAP-LIST($operand.operands)
                 !! [$operand.left, $operand.right] {
-                nqp::push(@constants, nqp::decont($_.maybe-compile-time-value))
-                    if $_.has-compile-time-value;
+                nqp::push(@constants,nqp::decont($_.maybe-compile-time-value))
+                  if $_.has-compile-time-value;
             }
         }
         @constants
@@ -2885,18 +3163,24 @@ class RakuAST::Node {
     # The type every value an unfolded comparison compares must be for
     # the chain to stand in for autothreading, or null. Such values reach
     # a core candidate that compares natively, so skipping one goes unseen.
-    method IMPL-JUNCTION-FOLD-TYPE(RakuAST::Resolver $resolver, @constants, int $numeric) {
+    method IMPL-JUNCTION-FOLD-TYPE(
+      RakuAST::Resolver $resolver, @constants, int $numeric
+    ) {
         my $type := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver,
-            $numeric ?? 'Int' !! 'Str');
+          $numeric ?? 'Int' !! 'Str'
+        );
         if $numeric && nqp::elems(@constants) {
             my $Num := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Num');
-            $type := $Num if nqp::istype(@constants[0], $Num);
+            $type := $Num if nqp::istype(nqp::atpos(@constants,0),$Num);
         }
-        return nqp::null() if nqp::isnull($type);
-        for @constants {
-            return nqp::null() unless nqp::isconcrete($_)
-                && nqp::istype($_, $type);
+
+        unless nqp::isnull($type) {
+            for @constants {
+                return nqp::null
+                  unless nqp::isconcrete($_) && nqp::istype($_,$type);
+            }
         }
+
         $type
     }
 
@@ -2904,10 +3188,11 @@ class RakuAST::Node {
     # that name them as exact kinds, or fewer when one is not available.
     method IMPL-JUNCTION-FOLD-KINDS(RakuAST::Resolver $resolver) {
         my @kinds;
-        for ['Int', 'Num', 'Rat', 'Str'] {
+        for 'Int', 'Num', 'Rat', 'Str' {
             my $type := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, $_);
-            return @kinds if nqp::isnull($type);
-            nqp::push(@kinds, $type);
+            nqp::isnull($type)
+              ?? (last)
+              !! nqp::push(@kinds,$type);
         }
         @kinds
     }
@@ -2915,13 +3200,19 @@ class RakuAST::Node {
     # The bit for a value's exact type, 1 for Int, 2 for Num, 4 for Rat
     # and 8 for Str, or 0 for a type object or any other type.
     method IMPL-JUNCTION-FOLD-KIND(@kinds, Mu $value) {
-        return 0 unless nqp::isconcrete($value);
-        my $what := nqp::what($value);
-        my int $i := -1;
-        while ++$i < 4 {
-            return nqp::bitshiftl_i(1, $i) if nqp::eqaddr($what, nqp::atpos(@kinds, $i));
+        if nqp::isconcrete($value) {
+            my $what := nqp::what($value);
+            my int $i := -1;
+            nqp::until(
+              nqp::iseq_i(++$i,4)
+                || nqp::eqaddr($what,nqp::atpos(@kinds,$i)),
+              nqp::null
+            );
+            $i < 4 && nqp::bitshiftl_i(1,$i)
         }
-        0
+        else {
+            0
+        }
     }
 
     # The exact kinds, as bits, that the values of an unfolded comparison
@@ -2944,16 +3235,18 @@ class RakuAST::Node {
         if $operand.has-compile-time-value {
             my $value := nqp::decont($operand.maybe-compile-time-value);
             return -1 unless nqp::isconcrete($value);
-            $typed := !nqp::isnull($type) && nqp::istype($value, $type);
-            $kinded := ($mask +& self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value)) != 0;
+            $typed := !nqp::isnull($type) && nqp::istype($value,$type);
+            $kinded :=
+              ($mask +& self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value)) != 0;
         }
-        elsif nqp::istype($operand, RakuAST::Var::Lexical) && $operand.is-resolved {
-            my int $spec := nqp::objprimspec($operand.return-type);
-            return 1 unless $spec;
-            my int $index := $spec == 2 ?? 1 !! $spec == 3 ?? 3 !! 0;
-            $typed := !nqp::isnull($type)
-                && nqp::istype(nqp::atpos(@kinds, $index), $type);
-            $kinded := ($mask +& nqp::bitshiftl_i(1, $index)) != 0;
+        elsif nqp::istype($operand,RakuAST::Var::Lexical)
+          && $operand.is-resolved {
+            my int $primspec := nqp::objprimspec($operand.return-type);
+            return 1 unless $primspec;
+            my int $index := $primspec == 2 ?? 1 !! $primspec == 3 ?? 3 !! 0;
+            $typed := nqp::not_i(nqp::isnull($type))
+              && nqp::istype(nqp::atpos(@kinds,$index),$type);
+            $kinded := ($mask +& nqp::bitshiftl_i(1,$index)) != 0;
         }
         else {
             return 1;
@@ -2964,61 +3257,74 @@ class RakuAST::Node {
     # Whether a comparison operand is a junction the unfolding handles: a
     # compile-time concrete any or all Junction of two or more
     # eigenstates, or a call to the core | or & constructor.
-    method IMPL-JUNCTION-FOLD-OPERAND(RakuAST::Resolver $resolver, Mu $operand, Mu $Junction) {
+    method IMPL-JUNCTION-FOLD-OPERAND(
+      RakuAST::Resolver $resolver,
+                     Mu $operand,
+                     Mu $Junction
+    ) {
         if $operand.has-compile-time-value {
             my $value := nqp::decont($operand.maybe-compile-time-value);
-            return 1 if nqp::isconcrete($value)
-                && nqp::eqaddr($value.WHAT, $Junction)
-                && ((my str $type := nqp::getattr($value, $Junction, '$!type')) eq 'any'
-                    || $type eq 'all')
-                && nqp::elems(nqp::getattr($value, $Junction, '$!eigenstates')) >= 2;
-            return 0;
+            return nqp::isconcrete($value)
+              && nqp::eqaddr($value.WHAT,$Junction)
+              && (my str $type := nqp::getattr($value,$Junction,'$!type'))
+              && ($type eq 'any' || $type eq 'all')
+              && nqp::isge_i(
+                   nqp::elems(nqp::getattr($value,$Junction,'$!eigenstates')),
+                   2
+                 );
         }
+
         my $constructor;
         my $operands;
-        if nqp::istype($operand, RakuAST::ApplyListInfix) {
+        if nqp::istype($operand,RakuAST::ApplyListInfix) {
             $constructor := $operand.infix;
             $operands := $operand.IMPL-UNWRAP-LIST($operand.operands);
         }
-        elsif nqp::istype($operand, RakuAST::ApplyInfix) {
+        elsif nqp::istype($operand,RakuAST::ApplyInfix) {
             $constructor := $operand.infix;
             $operands := [$operand.left, $operand.right];
         }
         else {
             return 0;
         }
-        return 0 unless nqp::istype($constructor, RakuAST::Infix)
-            && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
-            && nqp::elems($operands) >= 2
-            && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
-        1
+
+        nqp::istype($constructor,RakuAST::Infix)
+          && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
+          && nqp::elems($operands) >= 2
+          && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
     }
 
     # Whether every candidate of the comparison takes Any or narrower for
     # every parameter, so a junction argument always autothreads rather
     # than binding to a candidate directly.
-    method IMPL-JUNCTION-CHAIN-HANDLES-ANY(RakuAST::Resolver $resolver, Mu $routine) {
-        CATCH {
-            return 0;
-        }
+    method IMPL-JUNCTION-CHAIN-HANDLES-ANY(
+      RakuAST::Resolver $resolver,
+                     Mu $routine
+    ) {
+        CATCH { return 0 }
+
         my $Any := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Any');
         return 0 if nqp::isnull($Any);
+
         my @candidates;
-        if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher {
-            return 0 unless nqp::can($routine, 'onlystar') && $routine.onlystar;
-            for nqp::getattr($routine, Routine, '@!dispatchees') {
-                nqp::push(@candidates, $_);
+        if nqp::can($routine,'is_dispatcher') && $routine.is_dispatcher {
+            return 0 unless nqp::can($routine,'onlystar') && $routine.onlystar;
+
+            for nqp::getattr($routine,Routine,'@!dispatchees') {
+                nqp::push(@candidates,$_);
             }
         }
         else {
-            nqp::push(@candidates, $routine);
+            nqp::push(@candidates,$routine);
         }
+
         for @candidates {
-            my $sig := nqp::getattr($_, Code, '$!signature');
+            my $sig := nqp::getattr($_,Code,'$!signature');
             return 0 unless nqp::isconcrete($sig);
-            for nqp::getattr($sig, Signature, '@!params') {
-                return 0 unless nqp::istype(
-                    nqp::getattr($_, Parameter, '$!type'), $Any);
+
+            for nqp::getattr($sig,Signature,'@!params') {
+                return 0
+                  unless nqp::istype(nqp::getattr($_,Parameter,'$!type'),$Any);
             }
         }
         1
@@ -3027,10 +3333,23 @@ class RakuAST::Node {
     # An unfolded junction comparison, or null when the junction operand
     # is not one of the shapes after all. Operands are bound in source
     # order, and any value outside the checks takes the plain comparison.
-    method IMPL-JUNCTION-FOLD-QAST(RakuAST::IMPL::QASTContext $context, str $chain-op, str $chain-name, Mu $left-qast, Mu $right-qast, int $side, Mu $Junction, int $guard, Mu $type, int $mask, @kinds, int $negated) {
+    method IMPL-JUNCTION-FOLD-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                             str $chain-op,
+                             str $chain-name,
+                              Mu $left-qast,
+                              Mu $right-qast,
+                             int $side,
+                              Mu $Junction,
+                             int $guard,
+                              Mu $type,
+                             int $mask,
+                             @kinds,
+                             int $negated
+    ) {
         my $junction-qast := $side == 1 ?? $left-qast !! $right-qast;
         my $other-qast    := $side == 1 ?? $right-qast !! $left-qast;
-        my int $typed := !nqp::isnull($type);
+        my int $typed := nqp::not_i(nqp::isnull($type));
         my @eigen;
         my @eigen-binds;
         my @containers;
@@ -3042,23 +3361,28 @@ class RakuAST::Node {
         # kinds it is not one of, and the chain needs one of the two left.
         my $constant := -> $value {
             if nqp::isconcrete($value) {
-                $typed := 0 unless $typed && nqp::istype($value, $type);
-                $mask := 0 unless $mask
-                    && (self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value) +& $mask);
+                $typed := 0 unless $typed
+                  && nqp::istype($value,$type);
+                $mask  := 0 unless $mask
+                  && (self.IMPL-JUNCTION-FOLD-KIND(@kinds, $value) +& $mask);
                 $typed || $mask
             }
             else {
                 0
             }
         };
+
         if nqp::istype($junction-qast, QAST::WVal) {
             my $value := $junction-qast.value;
             return nqp::null() unless nqp::isconcrete($value)
                 && nqp::eqaddr($value.WHAT, $Junction);
             my str $junction-type := nqp::getattr($value, $Junction, '$!type');
-            return nqp::null() unless $junction-type eq 'any' || $junction-type eq 'all';
+
+            return nqp::null
+              unless $junction-type eq 'any' || $junction-type eq 'all';
             $conjunctive := $junction-type eq 'all';
-            my $states := nqp::getattr($value, $Junction, '$!eigenstates');
+
+            my $states := nqp::getattr($value,$Junction,'$!eigenstates');
             my int $n := nqp::elems($states);
             return nqp::null() if $n < 2;
             my int $i := -1;
@@ -3074,11 +3398,13 @@ class RakuAST::Node {
             && ($junction-qast.name eq '&infix:<|>' || $junction-qast.name eq '&infix:<&>') {
             $conjunctive := $junction-qast.name eq '&infix:<&>';
             my int $n := nqp::elems($junction-qast.list);
-            return nqp::null() if $n < 2;
+            return nqp::null if $n < 2;
+
             my int $i := -1;
             while ++$i < $n {
                 my $child := nqp::atpos($junction-qast.list, $i);
-                return nqp::null() if $child.named || $child.flat;
+                return nqp::null if $child.named || $child.flat;
+
                 # Each eigenstate expression evaluates in source order into
                 # a local, and its value is read once they all have, as
                 # building the junction does. A constant stays inline.
@@ -3164,44 +3490,60 @@ class RakuAST::Node {
             my $plain := -> @args { $compare($junction(@args), $tmp) };
             my $read := -> str $local, int $level {
                 $level == 1
-                    ?? QAST::Op.new( :op<dispatch>,
-                        QAST::SVal.new( :value<raku-concrete-value-of> ),
-                        QAST::Var.new( :name($local), :scope<local> ),
-                        QAST::WVal.new( :value($type) ) )
-                    !! QAST::Op.new( :op<dispatch>,
-                        QAST::SVal.new( :value<raku-core-value-of> ),
-                        QAST::Var.new( :name($local), :scope<local> ),
-                        QAST::IVal.new( :value($mask) ) )
+                  ?? QAST::Op.new(:op<dispatch>,
+                       QAST::SVal.new(:value<raku-concrete-value-of>),
+                       QAST::Var.new(:name($local), :scope<local> ),
+                       QAST::WVal.new(:value($type))
+                     )
+                  !! QAST::Op.new(:op<dispatch>,
+                       QAST::SVal.new(:value<raku-core-value-of>),
+                       QAST::Var.new(:name($local), :scope<local>),
+                       QAST::IVal.new(:value($mask))
+                     )
             };
+
             # Whether the value read from a local at a level is missing,
             # binding what was read. The first level declares the value local.
             my $missing := -> str $from, str $to, int $level {
-                my $target := QAST::Var.new( :name($to), :scope<local> );
+                my $target := QAST::Var.new(:name($to), :scope<local>);
                 $target.decl('var') if $level == $first;
-                QAST::Op.new( :op<isnull>,
-                    QAST::Op.new( :op<bind>, $target, $read($from, $level) ))
+
+                QAST::Op.new(:op<isnull>,
+                  QAST::Op.new(:op<bind>, $target, $read($from, $level))
+                )
             };
+
             my $either := -> $a, $b {
-                nqp::isnull($a) ?? $b
-                    !! nqp::isnull($b) ?? $a
-                    !! QAST::Op.new( :op<unless>, $a, $b )
+                nqp::isnull($a)
+                  ?? $b
+                  !! nqp::isnull($b)
+                  ?? $a
+                    !! QAST::Op.new(:op<unless>, $a, $b)
             };
+
             my $eigen-missing := -> int $level, int $from-values {
-                my $cond := nqp::null();
+                my $cond := nqp::null;
                 for @checks {
-                    $cond := $either($cond,
-                        $missing($from-values ?? $_[1] !! $_[0], $_[1], $level));
+                    $cond := $either(
+                      $cond,
+                      $missing($from-values ?? $_[1] !! $_[0], $_[1], $level)
+                    );
                 }
                 $cond
             };
+
             my $other-missing := -> int $level, int $from-value {
                 $guard
-                    ?? $missing($from-value ?? $chained !! $tmp, $chained, $level)
-                    !! nqp::null()
+                  ?? $missing($from-value ?? $chained !! $tmp, $chained, $level)
+                  !! nqp::null
             };
-            my $local := -> str $name { QAST::Var.new( :name($name), :scope<local> ) };
+
+            my $local := -> str $name {
+                QAST::Var.new(:$name, :scope<local>)
+            };
+
             my $int-local := -> str $name {
-                QAST::Var.new( :name($name), :scope<local>, :decl<var>, :returns(int) )
+                QAST::Var.new(:$name, :scope<local>, :decl<var>, :returns(int))
             };
 
             if !$second {
@@ -3212,74 +3554,138 @@ class RakuAST::Node {
                     # evaluates. When an eigenstate rules out the chain, the
                     # junction is built there and compared after that operand.
                     my str $built := QAST::Node.unique('junction_built');
-                    $stmts.push(QAST::Op.new( :op<bind>,
-                        QAST::Var.new( :name($built), :scope<local>, :decl<var> ),
-                        QAST::Op.new( :op<if>, $eigen,
-                            $junction(@containers),
-                            QAST::Op.new( :op<null> ) )));
-                    $result := QAST::Op.new( :op<if>, $other, $plain(@values), $result)
-                        unless nqp::isnull($other);
-                    $result := QAST::Op.new( :op<if>,
-                        QAST::Op.new( :op<isnull>, $local($built) ),
-                        $result,
-                        $compare($local($built), $tmp));
+                    $stmts.push(
+                      QAST::Op.new(:op<bind>,
+                        QAST::Var.new(:name($built), :scope<local>, :decl<var>),
+                        QAST::Op.new(:op<if>,
+                          $eigen,
+                          $junction(@containers),
+                          QAST::Op.new(:op<null>)
+                        )
+                      )
+                    );
+                    $result := QAST::Op.new(:op<if>,
+                      $other,
+                      $plain(@values),
+                      $result
+                    ) unless nqp::isnull($other);
+
+                    $result := QAST::Op.new(:op<if>,
+                      QAST::Op.new(:op<isnull>, $local($built)),
+                      $result,
+                      $compare($local($built), $tmp)
+                    );
                 }
                 else {
-                    $result := QAST::Op.new( :op<if>, $either($eigen, $other),
-                        $plain(@containers), $result);
+                    $result := QAST::Op.new(:op<if>,
+                      $either($eigen, $other),
+                      $plain(@containers),
+                      $result
+                    );
                 }
             }
+
+            # Every operand has evaluated, so a value the type rules out
+            # is read again for the kinds.
             elsif $side == 2 || !nqp::elems(@checks) {
-                # Every operand has evaluated, so a value the type rules out
-                # is read again for the kinds.
-                my $first-missing := $either($eigen-missing(1, 0), $other-missing(1, 0));
-                my $second-missing := $either($eigen-missing(2, 0), $other-missing(2, 0));
-                my $chain-ok := QAST::Op.new( :op<if>, $first-missing,
-                    QAST::Op.new( :op<not_i>, $second-missing ),
-                    QAST::IVal.new( :value(1) ));
-                $result := QAST::Op.new( :op<if>, $chain-ok, $result, $plain(@containers));
+                my $first-missing := $either(
+                  $eigen-missing(1, 0), $other-missing(1, 0)
+                );
+                my $second-missing :=
+                  $either($eigen-missing(2, 0), $other-missing(2, 0)
+                );
+                my $chain-ok := QAST::Op.new(:op<if>,
+                  $first-missing,
+                  QAST::Op.new(:op<not_i>, $second-missing),
+                  QAST::IVal.new(:value(1))
+                );
+                $result := QAST::Op.new(:op<if>,
+                  $chain-ok,
+                  $result,
+                  $plain(@containers)
+                );
             }
+
+            # A junction on the left is built before the right operand
+            # evaluates, so its eigenstates are checked at both levels
+            # there, and a junction they rule out is built there too.
             else {
-                # A junction on the left is built before the right operand
-                # evaluates, so its eigenstates are checked at both levels
-                # there, and a junction they rule out is built there too.
-                my str $first-missed := QAST::Node.unique('junction_missing');
+                my str $first-missed  := QAST::Node.unique('junction_missing');
                 my str $second-missed := QAST::Node.unique('junction_missing');
-                my str $built := QAST::Node.unique('junction_built');
-                $stmts.push(QAST::Op.new( :op<bind>, $int-local($first-missed),
-                    $eigen-missing(1, 0)));
-                $stmts.push(QAST::Op.new( :op<bind>, $int-local($second-missed),
-                    QAST::Op.new( :op<if>, $local($first-missed),
-                        $eigen-missing(2, 0),
-                        QAST::IVal.new( :value(0) ))));
-                $stmts.push(QAST::Op.new( :op<bind>,
-                    QAST::Var.new( :name($built), :scope<local>, :decl<var> ),
-                    QAST::Op.new( :op<if>,
-                        QAST::Op.new( :op<bitand_i>, $local($first-missed), $local($second-missed) ),
-                        $junction(@containers),
-                        QAST::Op.new( :op<null> ) )));
+                my str $built         := QAST::Node.unique('junction_built');
+
+                $stmts.push(
+                  QAST::Op.new(:op<bind>,
+                    $int-local($first-missed),
+                    $eigen-missing(1, 0)
+                  )
+                );
+                $stmts.push(
+                  QAST::Op.new(:op<bind>,
+                    $int-local($second-missed),
+                    QAST::Op.new(:op<if>,
+                      $local($first-missed),
+                      $eigen-missing(2, 0),
+                      QAST::IVal.new
+                    )
+                  )
+                );
+                $stmts.push(
+                  QAST::Op.new(:op<bind>,
+                    QAST::Var.new(:name($built), :scope<local>, :decl<var>),
+                    QAST::Op.new(:op<if>,
+                      QAST::Op.new(:op<bitand_i>,
+                        $local($first-missed),
+                        $local($second-missed)
+                      ),
+                      $junction(@containers),
+                      QAST::Op.new(:op<null>)
+                    )
+                  )
+                );
+
                 my $first-missing := $local($first-missed);
-                my $eigen-second := QAST::Op.new( :op<if>, $local($first-missed),
-                    $local($second-missed),
-                    $eigen-missing(2, 1));
-                my $other-second := nqp::null();
+                my $eigen-second := QAST::Op.new(:op<if>,
+                  $local($first-missed),
+                  $local($second-missed),
+                  $eigen-missing(2, 1)
+                );
+                my $other-second := nqp::null;
+
                 if $guard {
-                    my str $other-missed := QAST::Node.unique('junction_missing');
-                    $first-missing := QAST::Op.new( :op<bitor_i>, $first-missing,
-                        QAST::Op.new( :op<bind>, $int-local($other-missed),
-                            $other-missing(1, 0) ));
-                    $other-second := QAST::Op.new( :op<if>, $local($other-missed),
-                        $other-missing(2, 0),
-                        $other-missing(2, 1));
+                    my str $other-missed :=
+                      QAST::Node.unique('junction_missing');
+                    $first-missing := QAST::Op.new(:op<bitor_i>,
+                      $first-missing,
+                      QAST::Op.new(:op<bind>,
+                        $int-local($other-missed),
+                        $other-missing(1, 0)
+                      )
+                    );
+                    $other-second := QAST::Op.new(:op<if>,
+                      $local($other-missed),
+                      $other-missing(2, 0),
+                      $other-missing(2, 1)
+                    );
                 }
-                my $chain-ok := QAST::Op.new( :op<if>, $first-missing,
-                    QAST::Op.new( :op<not_i>, $either($eigen-second, $other-second) ),
-                    QAST::IVal.new( :value(1) ));
-                $result := QAST::Op.new( :op<if>, $chain-ok, $result,
-                    QAST::Op.new( :op<if>,
-                        QAST::Op.new( :op<isnull>, $local($built) ),
-                        $plain(@values),
-                        $compare($local($built), $tmp)));
+
+                my $chain-ok := QAST::Op.new(:op<if>,
+                  $first-missing,
+                  QAST::Op.new(:op<not_i>,
+                    $either($eigen-second, $other-second)
+                  ),
+                  QAST::IVal.new(:value(1))
+                );
+
+                $result := QAST::Op.new(:op<if>,
+                  $chain-ok,
+                  $result,
+                  QAST::Op.new(:op<if>,
+                    QAST::Op.new(:op<isnull>, $local($built)),
+                    $plain(@values),
+                    $compare($local($built), $tmp)
+                  )
+                );
             }
         }
 
@@ -3294,72 +3700,83 @@ class RakuAST::Node {
     # types, evaluated to the junction it builds. Returns the junction
     # value, whether it is conjunctive, and the types.
     method IMPL-JUNCTION-OF-TYPES(RakuAST::Resolver $resolver, Mu $node) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
+
         my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
         return nqp::null() if nqp::isnull($Junction);
+
         my @types;
         my int $all;
         my $junction;
+
         if $node.has-compile-time-value {
             # The checks replace evaluating the node.
             $junction := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($node);
-            return nqp::null() if nqp::isnull($junction);
-            return nqp::null() unless nqp::isconcrete($junction)
-                && nqp::eqaddr($junction.WHAT, $Junction);
+            return nqp::null if nqp::isnull($junction);
+
+            return nqp::null unless nqp::isconcrete($junction)
+              && nqp::eqaddr($junction.WHAT,$Junction);
             my str $jtype := nqp::getattr($junction, $Junction, '$!type');
-            return nqp::null() unless $jtype eq 'any' || $jtype eq 'all';
+            return nqp::null unless $jtype eq 'any' || $jtype eq 'all';
             $all := $jtype eq 'all';
-            my $states := nqp::getattr($junction, $Junction, '$!eigenstates');
+
+            my $states := nqp::getattr($junction,$Junction,'$!eigenstates');
             my int $n := nqp::elems($states);
             return nqp::null() if $n < 2;
+
             my int $i := -1;
             while ++$i < $n {
                 my $state := nqp::atpos($states, $i);
-                return nqp::null() if nqp::isconcrete($state);
+                return nqp::null if nqp::isconcrete($state);
+
                 my $how := $state.HOW;
-                return nqp::null() unless nqp::can($how, 'archetypes')
-                    && !$how.archetypes($state).generic;
-                my $accepts := nqp::tryfindmethod($state, 'ACCEPTS');
-                return nqp::null() unless nqp::isconcrete($accepts)
-                    && nqp::can($accepts, 'IS-SETTING-ONLY')
-                    && nqp::istrue($accepts.IS-SETTING-ONLY(
-                        nqp::const::SIG_ELEM_DEFINED_ONLY));
-                nqp::push(@types, $state);
+                return nqp::null unless nqp::can($how,'archetypes')
+                  && !$how.archetypes($state).generic;
+
+                my $accepts := nqp::tryfindmethod($state,'ACCEPTS');
+                nqp::isconcrete($accepts)
+                  && nqp::can($accepts,'IS-SETTING-ONLY')
+                  && nqp::istrue($accepts.IS-SETTING-ONLY(
+                      nqp::const::SIG_ELEM_DEFINED_ONLY)
+                     )
+                  ?? nqp::push(@types,$state)
+                  !! (return nqp::null);
             }
         }
         else {
             my $constructor;
             my $operands;
-            if nqp::istype($node, RakuAST::ApplyListInfix) {
+            if nqp::istype($node,RakuAST::ApplyListInfix) {
                 $constructor := $node.infix;
                 $operands := $node.IMPL-UNWRAP-LIST($node.operands);
             }
-            elsif nqp::istype($node, RakuAST::ApplyInfix) {
+            elsif nqp::istype($node,RakuAST::ApplyInfix) {
                 $constructor := $node.infix;
                 $operands := [$node.left, $node.right];
             }
             else {
-                return nqp::null();
+                return nqp::null;
             }
-            return nqp::null() unless nqp::istype($constructor, RakuAST::Infix)
-                && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
-                && nqp::elems($operands) >= 2
-                && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
+
+            return nqp::null() unless nqp::istype($constructor,RakuAST::Infix)
+              && ((my str $op := $constructor.operator) eq '|' || $op eq '&')
+              && nqp::elems($operands) >= 2
+              && self.IMPL-OPERATOR-IS-CORE($resolver, $constructor);
+
             $all := $op eq '&';
             for $operands {
-                my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($_);
-                return nqp::null() if nqp::isnull($type);
-                nqp::push(@types, $type);
+                nqp::isnull(my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($_))
+                  ?? (return nqp::null)
+                  !! nqp::push(@types,$type);
             }
             # The junction a topic that turns out to be a concrete
             # Junction falls back to matching against.
             my $routine := $constructor.resolution.compile-time-value;
             return nqp::null() unless nqp::isconcrete($routine);
+
             my @args;
             for @types {
-                nqp::push(@args, $_);
+                nqp::push(@args,$_);
             }
             $junction := $routine(|@args);
         }
@@ -3372,19 +3789,23 @@ class RakuAST::Node {
     # or all, of the types. Only a parameter whose declared type keeps a
     # Junction argument autothreading qualifies, so the constraint never
     # sees a junction itself.
-    method IMPL-MARK-PARAM-WHERE-JUNCTION(RakuAST::Resolver $resolver, Mu $expr) {
+    method IMPL-MARK-PARAM-WHERE-JUNCTION(
+      RakuAST::Resolver $resolver,
+                     Mu $expr
+    ) {
+        CATCH { return Nil }
+
         return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
-        }
         return Nil unless nqp::istype($expr, RakuAST::Parameter);
+
         # Only a constraint that is smartmatched rather than called can be
         # a junction of types
         my $written := $expr.where;
         return Nil unless nqp::isconcrete($written)
-            && !nqp::istype($written, RakuAST::Code)
-            && !$written.IMPL-PRIMED;
+          && nqp::not_i(nqp::istype($written,RakuAST::Code))
+          && !$written.IMPL-PRIMED;
         return Nil if self.IMPL-IN-SOFT-SCOPE($resolver);
+
         my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
         return Nil if nqp::isnull($Junction);
 
@@ -3392,12 +3813,12 @@ class RakuAST::Node {
         # constraint itself can see a junction, and a block parameter's
         # implicit Mu is such a type, so the meta-object's word is the
         # one that counts.
-        my $nominal := nqp::getattr($expr.meta-object, Parameter, '$!type');
-        return Nil if nqp::istype($Junction, nqp::decont($nominal));
+        my $nominal := nqp::getattr($expr.meta-object,Parameter,'$!type');
+        return Nil if nqp::istype($Junction,nqp::decont($nominal));
 
         my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $written);
-        return Nil if nqp::isnull($data);
-        $expr.IMPL-SET-WHERE-JUNCTION($data[2], $data[1]);
+        $expr.IMPL-SET-WHERE-JUNCTION($data[2], $data[1])
+          unless nqp::isnull($data);
         Nil
     }
 
@@ -3407,68 +3828,74 @@ class RakuAST::Node {
     # ACCEPTS no user candidate can intercept qualifies, and whose key
     # and boolified value are decided at compile time.
     method IMPL-PAIRMATCH-DATA(RakuAST::Resolver $resolver, Mu $matcher) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
+
         # The reduction replaces evaluating the matcher.
         my $pair := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($matcher);
-        return nqp::null() if nqp::isnull($pair);
-        my $Pair := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Pair');
+        return nqp::null if nqp::isnull($pair);
+
+        my $Pair  := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Pair');
         my $Assoc := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Associative');
-        return nqp::null() if nqp::isnull($Pair) || nqp::isnull($Assoc);
+        return nqp::null if nqp::isnull($Pair) || nqp::isnull($Assoc);
+
         return nqp::null() unless nqp::isconcrete($pair)
-            && nqp::istype($pair, $Pair)
-            && nqp::eqaddr($pair.WHAT, $Pair);
+          && nqp::eqaddr($pair.WHAT,$Pair);
+
         # A thunk claims its code object rather than its result, and a
         # mutable key or value can change before the match runs. A core
         # type object and a block written as the value have a fixed truth.
         my $value := nqp::getattr($pair, $Pair, '$!value');
-        return nqp::null()
-            unless self.IMPL-IMMUTABLE-VALUE($resolver, nqp::getattr($pair, $Pair, '$!key'))
-            && (self.IMPL-IMMUTABLE-VALUE($resolver, $value)
+        return nqp::null
+          unless self.IMPL-IMMUTABLE-VALUE(
+                   $resolver, nqp::getattr($pair,$Pair,'$!key')
+        ) && (self.IMPL-IMMUTABLE-VALUE($resolver, $value)
                 || !nqp::iscont($value) && !nqp::isconcrete($value)
                     && self.IMPL-CORE-VALUE-TYPE($resolver, $value.WHAT)
-                || self.IMPL-BLOCK-VALUED-COLONPAIR($matcher));
-        my $accepts := nqp::tryfindmethod($Pair, 'ACCEPTS');
-        return nqp::null() unless nqp::isconcrete($accepts)
-            && nqp::can($accepts, 'IS-SETTING-ONLY')
-            && nqp::istrue($accepts.IS-SETTING-ONLY(
-                nqp::const::SIG_ELEM_UNDEFINED_ONLY));
-        my str $method := $pair.key.Str;
-        my $expected := $pair.value.Bool;
-        return nqp::null() unless nqp::isconcrete($expected);
-        [$pair, $method, $expected, $Pair, $Assoc]
+                || self.IMPL-BLOCK-VALUED-COLONPAIR($matcher)
+             );
+
+        my $accepts := nqp::tryfindmethod($Pair,'ACCEPTS');
+        return nqp::null unless nqp::isconcrete($accepts)
+          && nqp::can($accepts,'IS-SETTING-ONLY')  # XXX huh??
+          && nqp::istrue($accepts.IS-SETTING-ONLY(
+               nqp::const::SIG_ELEM_UNDEFINED_ONLY)
+             );
+
+        nqp::isconcrete(my $expected := $pair.value.Bool)
+          ?? [$pair, $pair.key.Str, $expected, $Pair, $Assoc]
+          !! nqp::null
     }
 
     # A smartmatch against a compile-time Pair asks the topic the method
     # the key names. Mark the reduced form for code generation.
     method IMPL-COLLAPSE-PAIRMATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return $expr;
-        }
+        CATCH { return $expr }
 
+        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
+
         my $infix := $expr.infix;
-        return $expr unless nqp::istype($infix, RakuAST::Infix)
-            && $infix.is-resolved;
-        my str $op := $infix.operator;
-        return $expr unless $op eq '~~' || $op eq '!~~';
+        return $expr unless nqp::istype($infix,RakuAST::Infix)
+          && $infix.is-resolved
+          && $infix.IMPL-IS-SMARTMATCHER;
+
         my $left := $expr.left;
-        return $expr if nqp::istype($left, RakuAST::ApplyInfix)
+        return $expr if nqp::istype($left,RakuAST::ApplyInfix)
             && nqp::istype($left.infix, RakuAST::Infixish)
             && $left.infix.properties.chain;
-        return $expr if nqp::istype(self, RakuAST::ApplyInfix)
+
+        return $expr if nqp::istype(self,RakuAST::ApplyInfix)
             && nqp::istype(self.infix, RakuAST::Infixish)
             && self.infix.properties.chain
             && nqp::eqaddr(self.left, $expr);
+
         return $expr unless self.IMPL-OPERATOR-IS-CORE($resolver, $infix);
         return $expr if self.IMPL-IN-SOFT-SCOPE($resolver);
         return $expr if nqp::objprimspec($left.return-type);
 
         my $data := self.IMPL-PAIRMATCH-DATA($resolver, $expr.right);
-        return $expr if nqp::isnull($data);
-        $infix.IMPL-SET-PAIRMATCH($data);
+        $infix.IMPL-SET-PAIRMATCH($data) unless nqp::isnull($data);
+
         $expr
     }
 
@@ -3480,46 +3907,74 @@ class RakuAST::Node {
     # does a topic without the method, whose failure explains itself
     # better than a dispatch error would. A Junction topic autothreads in
     # the method dispatch just as it would in the ACCEPTS one.
-    method IMPL-PAIRMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu @data, int $negated) {
-        my $pair     := @data[0];
-        my str $meth := @data[1];
-        my $expected := @data[2];
-        my $Pair     := @data[3];
-        my $Assoc    := @data[4];
-        $context.ensure-sc($pair);
-        $context.ensure-sc($expected);
-        $context.ensure-sc($Pair);
-        $context.ensure-sc($Assoc);
-        my str $tmp := QAST::Node.unique('pairmatch_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $eligible := QAST::Op.new(
-            :op<if>,
-            QAST::Op.new( :op<can>, $topic, QAST::SVal.new( :value($meth) ) ),
-            QAST::Op.new(
-                :op<if>,
-                QAST::Op.new( :op<istype>, $topic, QAST::WVal.new( :value($Assoc) ) ),
-                QAST::IVal.new( :value(0) ),
-                QAST::Op.new( :op<not_i>,
-                    QAST::Op.new( :op<istype>, $topic, QAST::WVal.new( :value($Pair) ) ))),
-            QAST::IVal.new( :value(0) ));
-        my $answer := QAST::Op.new( :op<eqaddr>,
-            QAST::Op.new( :op<decont>,
-                QAST::Op.new( :op<callmethod>, :name<Bool>,
-                    QAST::Op.new( :op<callmethod>, :name($meth), $topic ))),
-            QAST::WVal.new( :value($expected) ));
-        $answer := QAST::Op.new( :op<not_i>, $answer ) if $negated;
-        my $fallback := QAST::Op.new( :op<callmethod>, :name($negated ?? 'not' !! 'Bool'),
-            QAST::Op.new( :op<callmethod>, :name<ACCEPTS>,
-                QAST::WVal.new( :value($pair) ),
-                $topic ));
+    method IMPL-PAIRMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $topic-qast,
+                              Mu @data,
+                             int $negated
+    ) {
+        $context.ensure-sc(my $pair     := nqp::atpos(@data,0));
+        $context.ensure-sc(my $expected := nqp::atpos(@data,2));
+        $context.ensure-sc(my $Pair     := nqp::atpos(@data,3));
+        $context.ensure-sc(my $Assoc    := nqp::atpos(@data,4));
+
+        my str $meth := nqp::atpos(@data,1);
+        my str $name := QAST::Node.unique('pairmatch_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+
+        my $eligible := QAST::Op.new(:op<if>,
+          QAST::Op.new(:op<can>,
+            $topic,
+            QAST::SVal.new(:value($meth))
+          ),
+          QAST::Op.new(:op<if>,
+            QAST::Op.new(:op<istype>,
+              $topic,
+              QAST::WVal.new(:value($Assoc))
+            ),
+            QAST::IVal.new,
+            QAST::Op.new(:op<not_i>,
+              QAST::Op.new(:op<istype>,
+                $topic,
+                QAST::WVal.new(:value($Pair))
+              )
+            )
+          ),
+          QAST::IVal.new
+        );
+
+        my $answer := QAST::Op.new(:op<eqaddr>,
+          QAST::Op.new(:op<decont>,
+            QAST::Op.new(:op<callmethod>, :name<Bool>,
+              QAST::Op.new(:op<callmethod>, :name($meth),
+                $topic
+              )
+            )
+          ),
+          QAST::WVal.new(:value($expected))
+        );
+
+        $answer := QAST::Op.new(:op<not_i>, $answer) if $negated;
+
+        my $fallback := QAST::Op.new(:op<callmethod>,
+          :name($negated ?? 'not' !! 'Bool'),
+          QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+            QAST::WVal.new(:value($pair)),
+            $topic
+          )
+        );
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
-            QAST::Op.new( :op<if>,
-                $eligible,
-                QAST::Op.new( :op<hllbool>, $answer ),
-                $fallback))
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $topic-qast
+          ),
+          QAST::Op.new(:op<if>,
+            $eligible,
+            QAST::Op.new(:op<hllbool>, $answer),
+            $fallback
+          )
+        )
     }
 
     # A decided smartmatch replaces the node with its answer, except in an
@@ -3530,11 +3985,13 @@ class RakuAST::Node {
     # operator instead, code generation emits it as the constant, and an
     # enclosing chain can still withdraw it.
     method IMPL-SMARTMATCH-FOLD-RESULT(Mu $expr, Mu $value) {
-        if nqp::istype(self, RakuAST::ArgList) {
+        if nqp::istype(self,RakuAST::ArgList) {
             $expr.infix.IMPL-SET-SMARTMATCH-FOLD($value);
-            return $expr;
+            $expr
         }
-        RakuAST::Literal.from-value($value)
+        else {
+            RakuAST::Literal.from-value($value)
+        }
     }
 
     # Whether a statement unconditionally leaves the surrounding code, so
@@ -3545,16 +4002,19 @@ class RakuAST::Node {
     # and its relatives do not qualify, and neither do the loop controls,
     # whose control exceptions a CONTROL block can resume the same way.
     method IMPL-STATEMENT-TERMINATES(RakuAST::Resolver $resolver, Mu $stmt) {
-        return 0 unless nqp::istype($stmt, RakuAST::Statement::Expression);
-        return 0 if nqp::isconcrete($stmt.condition-modifier)
-            || nqp::isconcrete($stmt.loop-modifier);
-        my $expr := $stmt.expression;
-        return 0 unless nqp::istype($expr, RakuAST::Call::Name)
-            && $expr.is-resolved
-            && $expr.name.is-identifier
-            && nqp::istype($expr.resolution, RakuAST::Declaration::External::Setting);
-        my str $name := $expr.name.canonicalize;
-        $name eq 'return' || $name eq 'return-rw' || $name eq 'exit'
+        nqp::istype($stmt, RakuAST::Statement::Expression)
+          && !(nqp::isconcrete($stmt.condition-modifier)
+                || nqp::isconcrete($stmt.loop-modifier)
+              )
+          && nqp::istype((my $expr := $stmt.expression),RakuAST::Call::Name)
+          && $expr.is-resolved
+          && nqp::istype(
+               $expr.resolution,
+               RakuAST::Declaration::External::Setting
+             )
+          && $expr.name.is-identifier
+          && (my str $name := $expr.name.canonicalize)
+          && ($name eq 'return' || $name eq 'return-rw' || $name eq 'exit')
     }
 
     # Statements following one that unconditionally leaves never run, so
@@ -3563,53 +4023,60 @@ class RakuAST::Node {
     # phaser statement, whose begin-time registration outlives its
     # position but whose spot in the list is left alone all the same.
     method IMPL-DROP-UNREACHABLE(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
+        CATCH { return Nil }
+
+        if nqp::not_i($resolver.IMPL-AHEAD-OF-UNIT-WALK)
+          && nqp::istype(self,RakuAST::StatementList)
+          && self.IMPL-STATEMENT-TERMINATES($resolver, $expr) {
+            self.IMPL-DROP-UNREACHABLE-IN(
+              self.IMPL-UNWRAP-LIST(self.statements), $expr
+            );
+            self.IMPL-DROP-UNREACHABLE-IN(
+              self.code-statements, $expr
+            );
         }
-        return Nil unless nqp::istype(self, RakuAST::StatementList);
-        return Nil unless self.IMPL-STATEMENT-TERMINATES($resolver, $expr);
-        self.IMPL-DROP-UNREACHABLE-IN(self.IMPL-UNWRAP-LIST(self.statements), $expr);
-        self.IMPL-DROP-UNREACHABLE-IN(self.code-statements, $expr);
         Nil
     }
 
     method IMPL-DROP-UNREACHABLE-IN(Mu $statements, Mu $expr) {
         my int $n := nqp::elems($statements);
-        my int $found := -1;
         my int $i := -1;
-        while ++$i < $n {
-            if nqp::eqaddr(nqp::atpos($statements, $i), $expr) {
-                $found := $i;
-                last;
-            }
-        }
-        return Nil if $found < 0;
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || nqp::eqaddr(nqp::atpos($statements,$i),$expr),
+          nqp::null
+        );
+
+        return Nil if $i == $n;
+
         my @kept;
         my int $dropped;
-        $i := $found;
-        while ++$i < $n {
-            my $following := nqp::atpos($statements, $i);
+        my int $found := $i;
+        while nqp::islt_i(++$i,$n) {
+            my $following := nqp::atpos($statements,$i);
+
             # A phaser's registration, and a CATCH or CONTROL block's
             # installation as the scope's handler, hold wherever the
             # statement sits, so they stay.
-            my int $declarative := nqp::istype($following, RakuAST::Statement::Catch)
-                || nqp::istype($following, RakuAST::Statement::Control)
-                || nqp::istype($following, RakuAST::Statement::Expression)
-                && nqp::istype($following.expression, RakuAST::StatementPrefix::Phaser);
-            if !$declarative && self.IMPL-DROPPABLE($following) {
-                $dropped := 1;
-            }
-            else {
-                nqp::push(@kept, $following);
-            }
+            nqp::istype($following,RakuAST::Statement::Catch)
+              || nqp::istype($following,RakuAST::Statement::Control)
+              || nqp::istype($following,RakuAST::Statement::Expression)
+                   && nqp::istype(
+                        $following.expression,
+                        RakuAST::StatementPrefix::Phaser
+                      )
+              || nqp::not_i(self.IMPL-DROPPABLE($following))
+              ?? nqp::push(@kept,$following)
+              !! ($dropped := 1);
         }
+
         if $dropped {
-            nqp::setelems($statements, $found + 1);
-            for @kept {
-                nqp::push($statements, $_);
+            nqp::setelems($statements,$found + 1);
+            for @kept {  # XXX splice???
+                nqp::push($statements,$_);
             }
         }
+
         Nil
     }
 
@@ -3698,29 +4165,36 @@ class RakuAST::Node {
     # parameterless block runs the same on its own.
     method IMPL-BRANCH-COLLAPSIBLE(Mu $block) {
         nqp::eqaddr($block.WHAT, RakuAST::Block)
-            && !nqp::isconcrete($block.placeholder-signature)
-            && (!nqp::isconcrete($block.signature)
-                || nqp::elems($block.IMPL-UNWRAP-LIST(
-                    $block.signature.parameters)) == 0)
+          && !nqp::isconcrete($block.placeholder-signature)
+          && (!nqp::isconcrete($block.signature)
+               || nqp::elems($block.IMPL-UNWRAP-LIST(
+                    $block.signature.parameters)
+                  ) == 0)
     }
 
     # The taken branch as a statement of its own: a bare block statement
     # runs where it stands and yields its last statement's value, the
     # same way the branch would have.
     method IMPL-BRANCH-STATEMENT(Mu $block) {
-        my $statement := RakuAST::Statement::Expression.new(:expression($block));
-        $statement.mark-block-statement();
+        my $statement :=
+          RakuAST::Statement::Expression.new(:expression($block));
+        $statement.mark-block-statement;
         $statement
     }
 
     # A statement standing where dropped code stood, evaluating to the
     # Empty a branchless conditional evaluates to.
     method IMPL-EMPTY-STATEMENT(RakuAST::Resolver $resolver, Mu $expr) {
-        my $empty := $resolver.resolve-name-constant-in-setting(
-            RakuAST::Name.from-identifier('Empty'));
-        return $expr unless nqp::isconcrete($empty);
-        RakuAST::Statement::Expression.new(
-            :expression(RakuAST::Literal.from-value($empty.compile-time-value)))
+        nqp::isconcrete(
+          my $empty := $resolver.resolve-name-constant-in-setting(
+            RakuAST::Name.from-identifier('Empty')
+          )
+        ) ?? RakuAST::Statement::Expression.new(
+               :expression(
+                 RakuAST::Literal.from-value($empty.compile-time-value)
+               )
+             )
+          !! $expr
     }
 
     # The links of a longer chain take part in the chain op protocol, so
@@ -3735,23 +4209,31 @@ class RakuAST::Node {
     # marks sit outside the soft gate, since a lone link's call
     # dispatches the operator as the chain op does, and pins nothing.
     method IMPL-MARK-CHAIN-LINKS(RakuAST::Resolver $resolver, Mu $expr) {
-        return Nil unless nqp::istype($expr, RakuAST::ApplyInfix)
-            && nqp::istype($expr.infix, RakuAST::Infixish)
-            && $expr.infix.properties.chain;
-        my int $linked;
-        for [$expr.left, $expr.right] -> $operand {
-            if nqp::istype($operand, RakuAST::ApplyInfix)
-                && nqp::istype($operand.infix, RakuAST::Infixish)
-                && $operand.infix.properties.chain {
-                $linked := 1;
-                $operand.infix.IMPL-CLEAR-SMARTMATCH-MARKS()
-                    if nqp::istype($operand.infix, RakuAST::Infix);
+        if nqp::istype($expr,RakuAST::ApplyInfix)
+          && nqp::istype($expr.infix,RakuAST::Infixish)
+          && $expr.infix.properties.chain {
+            my int $lonelink := 1;
+            for $expr.left, $expr.right -> $operand {
+                if nqp::istype($operand,RakuAST::ApplyInfix)
+                  && nqp::istype(
+                       (my $infix := $operand.infix),
+                       RakuAST::Infixish
+                     )
+                  && $infix.properties.chain {
+                    $lonelink := 0;
+                    $infix.IMPL-CLEAR-SMARTMATCH-MARKS
+                      if nqp::istype($infix,RakuAST::Infix);
+                }
             }
+            my $base := $expr.infix;
+            nqp::while(
+              nqp::istype($base,RakuAST::MetaInfix),
+              $base := $base.infix
+            );
+
+            $base.IMPL-SET-LONE-LINK($lonelink)
+              if nqp::istype($base,RakuAST::Infix);
         }
-        my $base := $expr.infix;
-        $base := $base.infix while nqp::istype($base, RakuAST::MetaInfix);
-        $base.IMPL-SET-LONE-LINK($linked ?? 0 !! 1)
-            if nqp::istype($base, RakuAST::Infix);
         Nil
     }
 
@@ -3761,20 +4243,22 @@ class RakuAST::Node {
     # candidate can intercept. The check replaces evaluating the matcher,
     # so the value comes from IMPL-TRUSTED-COMPILE-TIME-VALUE.
     method IMPL-TYPEMATCH-MATCHER-TYPE(Mu $matcher) {
-        CATCH {
-            return nqp::null();
-        }
+        CATCH { return nqp::null }
+
         my $type := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($matcher);
-        return nqp::null() if nqp::isnull($type) || nqp::isconcrete($type);
+        return nqp::null if nqp::isnull($type) || nqp::isconcrete($type);
+
         my $how := $type.HOW;
-        return nqp::null() unless nqp::can($how, 'archetypes');
-        return nqp::null() if $how.archetypes($type).generic;
-        my $accepts := nqp::tryfindmethod($type, 'ACCEPTS');
-        return nqp::null() unless nqp::isconcrete($accepts)
-            && nqp::can($accepts, 'IS-SETTING-ONLY')
-            && nqp::istrue($accepts.IS-SETTING-ONLY(
-                nqp::const::SIG_ELEM_DEFINED_ONLY));
-        $type
+        return nqp::null unless nqp::can($how,'archetypes');
+        return nqp::null if $how.archetypes($type).generic;
+
+        nqp::isconcrete(my $accepts := nqp::tryfindmethod($type, 'ACCEPTS'))
+          && nqp::can($accepts,'IS-SETTING-ONLY')
+          && nqp::istrue($accepts.IS-SETTING-ONLY(
+               nqp::const::SIG_ELEM_DEFINED_ONLY)
+             )
+          ?? $type
+          !! nqp::null
     }
 
     # Mark a when statement, or when statement modifier, whose matcher is
@@ -3784,48 +4268,49 @@ class RakuAST::Node {
     # reduced smartmatch takes for a topic that turns out to be a
     # concrete Junction.
     method IMPL-MARK-WHEN-TYPEMATCH(RakuAST::Resolver $resolver, Mu $expr) {
+        CATCH { return Nil }
+
         return Nil if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return Nil;
-        }
-        my $when;
-        if nqp::istype($expr, RakuAST::Statement::When) {
-            $when := $expr;
-        }
-        elsif nqp::istype($expr, RakuAST::Statement::Expression) {
-            my $cond := $expr.condition-modifier;
-            $when := $cond
-                if nqp::isconcrete($cond)
-                && nqp::istype($cond, RakuAST::StatementModifier::When);
-        }
-        return Nil unless nqp::isconcrete($when);
-        my $matcher := nqp::istype($when, RakuAST::Statement::When)
-            ?? $when.condition
-            !! $when.expression;
-        my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($matcher);
-        if nqp::isnull($type) {
-            if nqp::istype($matcher, RakuAST::Literal) {
+
+        my $when := nqp::istype($expr,RakuAST::Statement::When)
+          ?? $expr
+          !! nqp::istype($expr,RakuAST::Statement::Expression)
+               && nqp::isconcrete(my $cond := $expr.condition-modifier)
+               && nqp::istype($cond,RakuAST::StatementModifier::When)
+            ?? $cond
+            !! (return Nil);
+
+        my $matcher := nqp::istype($when,RakuAST::Statement::When)
+          ?? $when.condition
+          !! $when.expression;
+
+        if nqp::isnull(my $type := self.IMPL-TYPEMATCH-MATCHER-TYPE($matcher)) {
+            if nqp::istype($matcher,RakuAST::Literal) {
                 my $data := self.IMPL-LITMATCH-DATA($resolver, $matcher);
                 $when.IMPL-SET-LITMATCH($data) unless nqp::isnull($data);
             }
-            elsif nqp::istype($matcher, RakuAST::ColonPair) {
+            elsif nqp::istype($matcher,RakuAST::ColonPair) {
                 my $data := self.IMPL-PAIRMATCH-DATA($resolver, $matcher);
                 $when.IMPL-SET-PAIRMATCH($data) unless nqp::isnull($data);
             }
             else {
                 my $data := self.IMPL-JUNCTION-OF-TYPES($resolver, $matcher);
                 unless nqp::isnull($data) {
-                    my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
+                    my $Junction :=
+                      self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
                     $when.IMPL-SET-JUNCTION-TYPEMATCH($data, $Junction)
-                        unless nqp::isnull($Junction);
+                      unless nqp::isnull($Junction);
                 }
             }
-            return Nil;
         }
-        my $Junction := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
-        return Nil if nqp::isnull($Junction);
-        $when.IMPL-SET-TYPEMATCH($type,
-            nqp::istype($type, $Junction) ?? nqp::null() !! $Junction);
+        else {
+            my $Junction :=
+              self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Junction');
+            $when.IMPL-SET-TYPEMATCH(
+              $type,
+              nqp::istype($type,$Junction) ?? nqp::null !! $Junction
+            ) unless nqp::isnull($Junction);
+        }
         Nil
     }
 
@@ -3834,44 +4319,57 @@ class RakuAST::Node {
     # the branch reads directly. A topic that turns out to be a concrete
     # Junction autothreads over the matcher's ACCEPTS instead, as the full
     # match would.
-    method IMPL-WHEN-TYPEMATCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $topic-qast, Mu $type, Mu $junction) {
+    method IMPL-WHEN-TYPEMATCH-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $topic-qast,
+                              Mu $type,
+                              Mu $junction
+    ) {
         $context.ensure-sc($type);
-        my str $tmp := QAST::Node.unique('when_topic');
-        my $topic := QAST::Var.new( :name($tmp), :scope<local> );
-        my $check := QAST::Op.new( :op<istype>, $topic,
-            QAST::WVal.new( :value($type) ) );
+
+        my str $name := QAST::Node.unique('when_topic');
+        my $topic    := QAST::Var.new(:$name, :scope<local>);
+        my $check    := QAST::Op.new(:op<istype>,
+          $topic,
+          QAST::WVal.new(:value($type))
+        );
+
         unless nqp::isnull($junction) {
             $context.ensure-sc($junction);
-            my $negate-value := nqp::hllboolfor(0, 'Raku');
-            $context.ensure-sc($negate-value);
-            $check := QAST::Op.new(
-                :op<if>,
-                QAST::Op.new(
-                    :op<if>,
-                    QAST::Op.new( :op<istype>, $topic,
-                        QAST::WVal.new( :value($junction) ) ),
-                    QAST::Op.new( :op<isconcrete>, $topic )),
-                QAST::Op.new(
-                    :op<callmethod>, :name<BOOLIFY-ACCEPTS>,
-                    $topic,
-                    QAST::WVal.new( :value($type) ),
-                    QAST::WVal.new( :value($negate-value) )),
-                $check);
+            $context.ensure-sc(my $negate-value := nqp::hllboolfor(0,'Raku'));
+
+            $check := QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<istype>,
+                  $topic,
+                  QAST::WVal.new(:value($junction))
+                ),
+                QAST::Op.new(:op<isconcrete>, $topic)
+              ),
+              QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
+                $topic,
+                QAST::WVal.new(:value($type)),
+                QAST::WVal.new(:value($negate-value))
+              ),
+              $check
+            );
         }
+
         QAST::Stmts.new(
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($tmp), :scope<local>, :decl<var> ),
-                $topic-qast),
-            $check)
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>),
+            $topic-qast
+          ),
+          $check
+        )
     }
 
     method IMPL-COLLAPSE-TYPEMATCH(RakuAST::Resolver $resolver, Mu $expr) {
-        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
         # The checks introspect meta-objects the walk has no say over, so a
         # surprise from an unusual one declines rather than breaks the build.
-        CATCH {
-            return $expr;
-        }
+        CATCH { return $expr }
+
+        return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
 
         # A lone application of the smartmatch operator.
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
@@ -3978,10 +4476,9 @@ class RakuAST::Node {
     # is the left operand of any parent keeps the call. The comma and the
     # postcircumfix operator must be the core ones in the node's scope.
     method IMPL-UNROLL-SLICE(RakuAST::Resolver $resolver, Mu $expr) {
+        CATCH { return $expr }
+
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
-        CATCH {
-            return $expr;
-        }
 
         return $expr unless nqp::istype($expr, RakuAST::ApplyPostfix);
         my $postfix := $expr.postfix;
@@ -4038,31 +4535,36 @@ class RakuAST::Node {
     # Inline a dot-assignment to an assignment of the method call's result,
     # dropping the dispatcher. The call arrives as a `dispatch:<.=>` callmethod
     # whose first child is the target and whose second is the method name. The
-    # method name is kept as that second child, so clearing the op name leaves a
-    # plain method call whose result is stored back. A target that is not a plain
-    # variable is bound to a temporary so it is evaluated once.
+    # method name is kept as that second child, so clearing the op name leaves
+    # a plain method call whose result is stored back. A target that is not a
+    # plain variable is bound to a temporary so it is evaluated once.
     method IMPL-INLINE-DOT-ASSIGN(Mu $call) {
-        my $target := $call[0];
+        my $target := nqp::atpos($call,0);
         $call.name('');
-        if nqp::istype($target, QAST::Var) {
+        if nqp::istype($target,QAST::Var) {
             QAST::Op.new(:op<p6store>, $target, $call)
         }
         else {
-            $target := $call.shift;
             my str $name := QAST::Node.unique('dot_assign');
-            $call.unshift(QAST::Var.new(:name($name), :scope<local>));
+            nqp::bindpos($call,0,QAST::Var.new(:$name, :scope<local>));
+
             QAST::Stmt.new(
-                QAST::Op.new(:op<bind>,
-                    QAST::Var.new(:name($name), :scope<local>, :decl<var>), $target),
-                QAST::Op.new(:op<p6store>,
-                    QAST::Var.new(:name($name), :scope<local>), $call))
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                $target
+              ),
+              QAST::Op.new(:op<p6store>,
+                QAST::Var.new(:$name, :scope<local>),
+                $call
+              )
+            )
         }
     }
 
     # True when the `soft` pragma is in effect in the enclosing scope. It keeps
     # routines wrappable, so the lowerings stand down.
     method IMPL-IN-SOFT-SCOPE(RakuAST::Resolver $resolver) {
-        nqp::istrue($resolver.find-scope-property(-> $scope { $scope.soft }))
+        $resolver.find-scope-property(-> $scope { $scope.soft })
     }
 
     # True when the operator resolves to the CORE routine itself, the one
@@ -4074,35 +4576,54 @@ class RakuAST::Node {
     # setting is itself being compiled there is no setting to compare
     # with, and any resolved operator the name still reaches is core.
     method IMPL-OPERATOR-IS-CORE(RakuAST::Resolver $resolver, Mu $operator) {
-        CATCH {
-            return False;
+        CATCH { return False }
+
+        if $operator.is-resolved
+          && nqp::isconcrete(
+               my $routine := self.IMPL-DECLARATION-VALUE($operator.resolution)
+             ) {
+            my str $name :=
+              self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator);
+            unless nqp::getlexdyn('$*COMPILING_CORE_SETTING') {
+                my $setting :=
+                  $resolver.resolve-lexical-constant-in-setting($name);
+                return False unless nqp::isconcrete($setting)
+                  && nqp::eqaddr(
+                       nqp::decont($routine),
+                       nqp::decont($setting.compile-time-value)
+                     );
+            }
+            self.IMPL-DECLARATION-CURRENT(
+              $resolver, $name, $operator.resolution
+            )
         }
-        return False unless $operator.is-resolved;
-        my $routine := self.IMPL-DECLARATION-VALUE($operator.resolution);
-        return False unless nqp::isconcrete($routine);
-        my str $name := self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator);
-        unless nqp::istrue(nqp::ifnull(nqp::getlexdyn('$*COMPILING_CORE_SETTING'), 0)) {
-            my $setting := $resolver.resolve-lexical-constant-in-setting($name);
-            return False unless nqp::isconcrete($setting)
-                && nqp::eqaddr(nqp::decont($routine), nqp::decont($setting.compile-time-value));
+        else {
+            False
         }
-        self.IMPL-DECLARATION-CURRENT($resolver, $name, $operator.resolution) ?? True !! False
     }
 
     # The lexical name an operator node spells from its category and symbol.
-    method IMPL-OPERATOR-LEXICAL-NAME(RakuAST::Resolver $resolver, Mu $operator) {
-        my str $category := nqp::istype($operator, RakuAST::Postfix) ?? '&postfix'
-                         !! nqp::istype($operator, RakuAST::Prefix)  ?? '&prefix'
-                         !! '&infix';
-        $category ~ $resolver.IMPL-CANONICALIZE-PAIR($operator.operator)
+    method IMPL-OPERATOR-LEXICAL-NAME(
+      RakuAST::Resolver $resolver,
+                     Mu $operator
+    ) {
+        '&'
+          ~ $operator.category
+          ~ $resolver.IMPL-CANONICALIZE-PAIR($operator.operator)
     }
 
     # Whether an operator's name still resolves to the routine the operator
     # resolved to at parse time.
-    method IMPL-OPERATOR-RESOLUTION-CURRENT(RakuAST::Resolver $resolver, Mu $operator) {
-        return 0 unless $operator.is-resolved;
-        self.IMPL-DECLARATION-CURRENT($resolver,
-            self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator), $operator.resolution)
+    method IMPL-OPERATOR-RESOLUTION-CURRENT(
+      RakuAST::Resolver $resolver,
+                     Mu $operator
+    ) {
+        $operator.is-resolved
+          && self.IMPL-DECLARATION-CURRENT(
+               $resolver,
+               self.IMPL-OPERATOR-LEXICAL-NAME($resolver, $operator),
+               $operator.resolution
+             )
     }
 
     # Whether a name still resolves, in the scope of the node being
@@ -4113,26 +4634,29 @@ class RakuAST::Node {
     # reaches no declaration for keeps the stored resolution. Asking a
     # declaration without a compile-time value throws, and declining
     # keeps the use at runtime.
-    method IMPL-DECLARATION-CURRENT(RakuAST::Resolver $resolver, str $name, Mu $decl) {
-        CATCH {
-            return 0;
-        }
-        my $value := self.IMPL-DECLARATION-VALUE($decl);
-        return 0 unless nqp::isconcrete($value);
-        my $current := $resolver.resolve-lexical($name);
-        return 1 unless nqp::isconcrete($current);
-        my $current-value := self.IMPL-DECLARATION-VALUE($current);
-        nqp::isconcrete($current-value)
-            && nqp::eqaddr(nqp::decont($value), nqp::decont($current-value)) ?? 1 !! 0
+    method IMPL-DECLARATION-CURRENT(
+      RakuAST::Resolver $resolver,
+                    str $name,
+                     Mu $decl
+    ) {
+        CATCH { return 0 }
+
+        nqp::isconcrete(my $value := self.IMPL-DECLARATION-VALUE($decl))
+          ?? nqp::isconcrete(my $now := $resolver.resolve-lexical($name))
+            ?? nqp::isconcrete(
+                 my $now-value := self.IMPL-DECLARATION-VALUE($now)
+               ) && nqp::eqaddr(nqp::decont($value),nqp::decont($now-value))
+            !! 1
+          !! 0
     }
 
     # The compile-time value a declaration offers, or Mu when it has none.
     method IMPL-DECLARATION-VALUE(Mu $decl) {
         nqp::istype($decl, RakuAST::CompileTimeValue)
-            ?? $decl.compile-time-value
-            !! nqp::can($decl, 'maybe-compile-time-value')
-                ?? $decl.maybe-compile-time-value
-                !! Mu
+          ?? $decl.compile-time-value
+          !! nqp::can($decl,'maybe-compile-time-value')
+            ?? $decl.maybe-compile-time-value
+            !! Mu
     }
 
     # A ternary with a constant condition becomes the branch the condition
@@ -4141,6 +4665,7 @@ class RakuAST::Node {
     # condition is removed as well, so it too must be droppable.
     method IMPL-COLLAPSE-TERNARY(RakuAST::Resolver $resolver, Mu $expr) {
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
+
         return $expr unless nqp::istype($expr, RakuAST::Ternary);
         my int $truth := self.IMPL-CONSTANT-TRUTH($resolver, $expr.condition);
         return $expr if $truth < 0;
@@ -4158,6 +4683,7 @@ class RakuAST::Node {
     # stands in for the runtime test only when the left is droppable.
     method IMPL-COLLAPSE-SHORT-CIRCUIT(RakuAST::Resolver $resolver, Mu $expr) {
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
+
         return $expr unless nqp::istype($expr, RakuAST::ApplyInfix);
         my $infix := $expr.infix;
         return $expr
@@ -4191,16 +4717,14 @@ class RakuAST::Node {
     # program would test. Resolving the value types also declines during
     # early bootstrap, before they are available.
     method IMPL-CONSTANT-TRUTH(RakuAST::Resolver $resolver, Mu $expr) {
-        my $value := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($expr);
-        return -1 if nqp::isnull($value)
-            || !self.IMPL-IMMUTABLE-VALUE($resolver, $value);
-
         # A constant whose .Bool itself throws keeps that throw at runtime,
         # where the program put it, so the collapse declines.
-        CATCH {
-            return -1;
-        }
-        nqp::istrue($value.Bool) ?? 1 !! 0
+        CATCH { return -1 }
+
+        nqp::isnull(my $value := self.IMPL-TRUSTED-COMPILE-TIME-VALUE($expr))
+          || !self.IMPL-IMMUTABLE-VALUE($resolver, $value)
+          ?? -1
+          !! nqp::istrue($value.Bool)
     }
 
     # Whether an expression may serve as an operand for compile-time
@@ -4211,22 +4735,20 @@ class RakuAST::Node {
     # the resolved package as its value where evaluating it produces that
     # package's stash.
     method IMPL-FOLDABLE-OPERAND(Mu $operand) {
-        return 0 unless nqp::isconcrete($operand);
-        return 1 if nqp::istype($operand, RakuAST::Literal);
-        if nqp::istype($operand, RakuAST::QuotedString)
-            || nqp::istype($operand, RakuAST::Term::Enum) {
-            return $operand.has-compile-time-value ?? 1 !! 0;
-        }
-        if nqp::istype($operand, RakuAST::Term::Name) {
-            return $operand.is-resolved
-                && self.IMPL-CONSTANT-RESOLUTION($operand.resolution)
-                && !$operand.name.is-package-lookup ?? 1 !! 0;
-        }
-        if nqp::istype($operand, RakuAST::Var::Lexical) {
-            return $operand.is-resolved
-                && self.IMPL-CONSTANT-RESOLUTION($operand.resolution) ?? 1 !! 0;
-        }
-        0
+        nqp::isconcrete($operand)
+          ?? nqp::istype($operand, RakuAST::Literal)
+            ?? 1
+            !! nqp::istype($operand,RakuAST::QuotedString)
+                 || nqp::istype($operand,RakuAST::Term::Enum)
+              ?? $operand.has-compile-time-value
+              !! nqp::istype($operand,RakuAST::Term::Name)
+                ?? $operand.is-resolved
+                     && self.IMPL-CONSTANT-RESOLUTION($operand.resolution)
+                     && nqp::not_i($operand.name.is-package-lookup)
+                !! nqp::istype($operand,RakuAST::Var::Lexical)
+                     && $operand.is-resolved
+                     && self.IMPL-CONSTANT-RESOLUTION($operand.resolution)
+          !! 0
     }
 
     # Whether a resolution is a genuinely constant declaration, whose
@@ -4237,12 +4759,11 @@ class RakuAST::Node {
     # imports as its Scalar container, whose value a later assignment can
     # replace.
     method IMPL-CONSTANT-RESOLUTION(Mu $decl) {
-        (nqp::istype($decl, RakuAST::VarDeclaration::Constant)
-          || nqp::istype($decl, RakuAST::VarDeclaration::Implicit::EnumValue)
-          || nqp::istype($decl, RakuAST::Declaration::External::Constant)
-          || nqp::istype($decl, RakuAST::Declaration::ResolvedConstant))
-          && !nqp::iscont($decl.compile-time-value)
-            ?? 1 !! 0
+        (nqp::istype($decl,RakuAST::VarDeclaration::Constant)
+          || nqp::istype($decl,RakuAST::VarDeclaration::Implicit::EnumValue)
+          || nqp::istype($decl,RakuAST::Declaration::External::Constant)
+          || nqp::istype($decl,RakuAST::Declaration::ResolvedConstant))
+          && nqp::not_i(nqp::iscont($decl.compile-time-value))
     }
 
     # Whether a branch can be removed from the tree. The running program would
@@ -4258,43 +4779,76 @@ class RakuAST::Node {
     # has registered a code object for each block in it, and the unit must
     # still emit every one of them, so a branch holding such code is kept.
     method IMPL-DROPPABLE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::Declaration);
-        return 0 if nqp::istype($node, RakuAST::Code) && $node.IMPL-HAS-QAST-BLOCK;
-        return self.IMPL-NO-FORMED-CODE($node)
-            if nqp::istype($node, RakuAST::LexicalScope);
-        my int $droppable := 1;
-        $node.visit-children(-> $child {
-            $droppable := 0 unless self.IMPL-DROPPABLE($child);
-        });
-        $droppable
+        if nqp::isconcrete($node) {
+            if nqp::istype($node, RakuAST::Declaration)
+              || (nqp::istype($node,RakuAST::Code)
+                   && $node.IMPL-HAS-QAST-BLOCK
+                 ) {
+                0
+            }
+            elsif nqp::istype($node, RakuAST::LexicalScope) {
+                self.IMPL-NO-FORMED-CODE($node)
+            }
+            else {
+                my int $droppable := 1;
+                $node.visit-children(-> $child {
+                    $droppable := 0
+                      unless $droppable && self.IMPL-DROPPABLE($child);
+                });
+                $droppable
+            }
+        }
+        else {
+            1
+        }
     }
 
     # The compile time value of a node, which evaluating the node gives or
     # clones, or null when it has none or may give something else, as a
     # container declaration, an enum declaration and a statement prefix do.
     method IMPL-EVALUATED-VALUE(Mu $node) {
-        return nqp::null()
-          unless $node.has-compile-time-value && self.IMPL-GIVES-COMPILE-TIME-VALUE($node);
-        my $value := $node.maybe-compile-time-value;
-        nqp::iscont($value) ?? nqp::null() !! $value
+        $node.has-compile-time-value
+          && self.IMPL-GIVES-COMPILE-TIME-VALUE($node)
+          ?? nqp::iscont(my $value := $node.maybe-compile-time-value)
+            ?? nqp::null
+            !! $value
+          !! nqp::null
     }
 
     # Whether what the node holds outside its scopes is known to give its
     # compile time value. Of the declarations only a scope or a constant is,
     # and a statement prefix, which runs its code, is not.
     method IMPL-GIVES-COMPILE-TIME-VALUE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::StatementPrefix);
-        return 0 unless $node.IMPL-EVALUATES-TO-COMPILE-TIME-VALUE;
-        return 1 if nqp::istype($node, RakuAST::LexicalScope)
-          || nqp::istype($node, RakuAST::VarDeclaration::Constant);
-        return 0 if nqp::istype($node, RakuAST::Declaration);
-        my int $gives := 1;
-        $node.visit-children(-> $child {
-            $gives := 0 if $gives && !self.IMPL-GIVES-COMPILE-TIME-VALUE($child);
-        });
-        $gives
+        if nqp::isconcrete($node) {
+            if nqp::istype($node,RakuAST::StatementPrefix) {
+                0
+            }
+            elsif $node.IMPL-EVALUATES-TO-COMPILE-TIME-VALUE {
+                if nqp::istype($node,RakuAST::LexicalScope)
+                  || nqp::istype($node,RakuAST::VarDeclaration::Constant) {
+                    1
+                }
+                elsif nqp::istype($node,RakuAST::Declaration) {
+                    0
+                }
+                else {
+                    my int $gives := 1;
+                    $node.visit-children(-> $child {
+                        $gives := 0
+                          if $gives
+                          && !self.IMPL-GIVES-COMPILE-TIME-VALUE($child);
+                    });
+                    $gives
+                }
+            }
+            else {
+                0
+            }
+        }
+        else {
+            1
+        }
+
     }
 
     # Whether evaluating the node itself gives its compile time value, as a
@@ -4304,31 +4858,43 @@ class RakuAST::Node {
     # The compile time value of a node that gives it each time it is
     # evaluated and holds no code, or null.
     method IMPL-LITERAL-VALUE(Mu $node) {
-        my $value := self.IMPL-EVALUATED-VALUE($node);
-        nqp::isnull($value) || !self.IMPL-NO-CODE($node) ?? nqp::null() !! $value
+        nqp::isnull(my $value := self.IMPL-EVALUATED-VALUE($node))
+          || !self.IMPL-NO-CODE($node)
+          ?? nqp::null
+          !! $value
     }
 
     # Whether the node holds no code at all, formed or not.
     method IMPL-NO-CODE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::Code);
         my int $none := 1;
-        $node.visit-children(-> $child {
-            $none := 0 if $none && !self.IMPL-NO-CODE($child);
-        });
+        if nqp::isconcrete($node) {
+            if nqp::istype($node, RakuAST::Code) {
+                $none := 0;
+            }
+            else {
+                $node.visit-children(-> $child {
+                    $none := 0 if $none && !self.IMPL-NO-CODE($child);
+                });
+            }
+        }
         $none
     }
 
     # Whether no code in the node has formed its block yet. A package counts
     # as formed code, as BEGIN time made the code objects of its methods.
     method IMPL-NO-FORMED-CODE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::Code) && $node.IMPL-HAS-QAST-BLOCK;
-        return 0 if nqp::istype($node, RakuAST::Package);
         my int $none := 1;
-        $node.visit-children(-> $child {
-            $none := 0 if $none && !self.IMPL-NO-FORMED-CODE($child);
-        });
+        if nqp::isconcrete($node) {
+            if (nqp::istype($node,RakuAST::Code) && $node.IMPL-HAS-QAST-BLOCK)
+              || nqp::istype($node,RakuAST::Package) {
+                $none := 0;
+            }
+            else {
+                $node.visit-children(-> $child {
+                    $none := 0 if $none && !self.IMPL-NO-FORMED-CODE($child);
+                });
+            }
+        }
         $none
     }
 
@@ -4336,42 +4902,60 @@ class RakuAST::Node {
     # may not use it in place of evaluating the node, which must give it and
     # be safe to remove. A container's content can change, so it never counts.
     method IMPL-TRUSTED-COMPILE-TIME-VALUE(Mu $node) {
-        my $value := self.IMPL-EVALUATED-VALUE($node);
-        nqp::isnull($value) || !self.IMPL-DROPPABLE($node) ?? nqp::null() !! $value
+        nqp::isnull(my $value := self.IMPL-EVALUATED-VALUE($node))
+          || !self.IMPL-DROPPABLE($node)
+          ?? nqp::null
+          !! $value
     }
 
     # Whether a value is of a core value type, a core enum value, or a
     # reified List of such values, whose content never changes and whose
     # truth and string form no user code decides.
     method IMPL-IMMUTABLE-VALUE(RakuAST::Resolver $resolver, Mu $value is raw) {
-        return 0 if nqp::iscont($value) || !nqp::isconcrete($value);
-        my $what := $value.WHAT;
-        return 1 if self.IMPL-CORE-VALUE-TYPE($resolver, $what);
-        my $how := $what.HOW;
-        if nqp::istype($how, Metamodel::EnumHOW) {
-            my $core := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, $how.name($what));
-            return !nqp::isnull($core) && nqp::eqaddr($core, $what) ?? 1 !! 0;
+        if nqp::iscont($value) || !nqp::isconcrete($value) {
+            0
         }
-        my $List := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'List');
-        return 0 if nqp::isnull($List) || !nqp::eqaddr($what, $List)
-            || nqp::isconcrete(nqp::getattr($value, $List, '$!todo'));
-        my $reified := nqp::getattr($value, $List, '$!reified');
-        if nqp::isconcrete($reified) {
-            my int $i := -1;
-            my int $n := nqp::elems($reified);
-            while ++$i < $n {
-                return 0 unless self.IMPL-IMMUTABLE-VALUE($resolver,
-                    nqp::atpos($reified, $i));
+        elsif self.IMPL-CORE-VALUE-TYPE($resolver,my $what := $value.WHAT) {
+            1
+        }
+        elsif nqp::istype((my $how := $what.HOW),Metamodel::EnumHOW) {
+            my $core := self.IMPL-OPTIMIZE-SETTING-TYPE(
+              $resolver, $how.name($what)
+            );
+            nqp::not_i(nqp::isnull($core)) && nqp::eqaddr($core,$what)
+        }
+        else {
+            my $List := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'List');
+            if nqp::isnull($List)
+              || nqp::not_i(nqp::eqaddr($what,$List))
+              || nqp::isconcrete(nqp::getattr($value,$List,'$!todo')) {
+                0
+            }
+            elsif nqp::isconcrete(
+                 my $reified := nqp::getattr($value,$List,'$!reified')
+               ) {
+                my int $i := -1;
+                my int $n := nqp::elems($reified);
+                nqp::while(
+                  nqp::islt_i(++$i,$n)
+                    && self.IMPL-IMMUTABLE-VALUE(
+                         $resolver, nqp::atpos($reified,$i)
+                       ),
+                  nqp::null
+                );
+                nqp::iseq_i($i,$n)
+            }
+            else {
+                1
             }
         }
-        1
     }
 
     # Whether a type is exactly one of the core value types.
     method IMPL-CORE-VALUE-TYPE(RakuAST::Resolver $resolver, Mu $what) {
         for <Bool Int Str Num Rat Complex IntStr NumStr RatStr ComplexStr> {
             my $type := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, $_);
-            return 1 if !nqp::isnull($type) && nqp::eqaddr($what, $type);
+            return 1 if nqp::eqaddr($what,$type);
         }
         0
     }
@@ -4381,21 +4965,25 @@ class RakuAST::Node {
     method IMPL-BLOCK-VALUED-COLONPAIR(Mu $matcher) {
         my $pair := self.IMPL-UNWRAP-PARENS($matcher);
         nqp::istype($pair, RakuAST::ColonPair::Value)
-            && nqp::istype(self.IMPL-UNWRAP-PARENS($pair.value), RakuAST::Block)
-            ?? 1 !! 0
+          && nqp::istype(self.IMPL-UNWRAP-PARENS($pair.value),RakuAST::Block)
     }
 
     # The expression inside any grouping parentheses around a single
     # statement without a modifier, or the node itself.
     method IMPL-UNWRAP-PARENS(Mu $node) {
-        while nqp::istype($node, RakuAST::Circumfix::Parentheses) {
+        while nqp::istype($node,RakuAST::Circumfix::Parentheses) {
             my $semilist := $node.semilist;
-            return $node unless nqp::istype($semilist, RakuAST::SemiList)
-                && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-            my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
-            return $node if nqp::isconcrete($statement.condition-modifier)
-                || nqp::isconcrete($statement.loop-modifier);
-            $node := $statement.expression;
+            return $node
+              unless nqp::istype($semilist, RakuAST::SemiList)
+              && $semilist.IMPL-IS-SINGLE-EXPRESSION;
+
+            my $statement := nqp::atpos(
+              self.IMPL-UNWRAP-LIST($semilist.statements),0
+            );
+            nqp::isconcrete($statement.condition-modifier)
+              || nqp::isconcrete($statement.loop-modifier)
+              ?? (return $node)
+              !! ($node := $statement.expression);
         }
         $node
     }
@@ -4412,15 +5000,16 @@ class RakuAST::Node {
     # before the guard types are available (early bootstrap).
     method IMPL-FOLD-CONSTANT(RakuAST::Resolver $resolver, Mu $expr) {
         return $expr if $resolver.IMPL-AHEAD-OF-UNIT-WALK;
+
         return $expr unless nqp::isconcrete($expr);
 
         # Grouping parentheses around a single constant are transparent, so a
         # parenthesized literal folds into the expression that holds it.
         my $unparen := self.IMPL-FOLD-PARENS($expr);
-        return $unparen unless $unparen =:= $expr;
+        return $unparen unless nqp::eqaddr($unparen,$expr);
 
         my int $foldable;
-        if nqp::istype($expr, RakuAST::ApplyInfix) {
+        if nqp::istype($expr,RakuAST::ApplyInfix) {
             my $infix := $expr.infix;
             # A chaining comparison (a < b < c) means (a < b) && (b < c), so it
             # reuses the middle operand and is not the binary operation its
@@ -4433,13 +5022,13 @@ class RakuAST::Node {
             # argument-position delivery below leaves the node in place, so
             # the enclosing chain can withdraw the answer and keep its
             # middle-operand sharing.
-            $foldable := nqp::istype($infix, RakuAST::Infix)
-                && $infix.is-resolved
-                && self.IMPL-PURE-ROUTINE($infix)
-                && !nqp::isconcrete($expr.args.arg-at-pos(2))
-                && self.IMPL-FOLDABLE-OPERAND($expr.left)
-                && self.IMPL-FOLDABLE-OPERAND($expr.right)
-                && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix);
+            $foldable := nqp::istype($infix,RakuAST::Infix)
+              && $infix.is-resolved
+              && self.IMPL-PURE-ROUTINE($infix)
+              && !nqp::isconcrete($expr.args.arg-at-pos(2))
+              && self.IMPL-FOLDABLE-OPERAND($expr.left)
+              && self.IMPL-FOLDABLE-OPERAND($expr.right)
+              && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix)
         }
         elsif nqp::istype($expr, RakuAST::ApplyPrefix) {
             my $prefix := $expr.prefix;
@@ -4447,14 +5036,14 @@ class RakuAST::Node {
             # interpreter does not pass on, so an operator carrying one is left
             # for runtime. The infix case is covered by the arg-at-pos check
             # above, which sees the adverb as a further argument.
-            $foldable := nqp::istype($prefix, RakuAST::Prefix)
-                && $prefix.is-resolved
-                && self.IMPL-PURE-ROUTINE($prefix)
-                && nqp::elems($prefix.colonpairs) == 0
-                && self.IMPL-FOLDABLE-OPERAND($expr.operand)
-                && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $prefix);
+            $foldable := nqp::istype($prefix,RakuAST::Prefix)
+              && $prefix.is-resolved
+              && self.IMPL-PURE-ROUTINE($prefix)
+              && nqp::elems($prefix.colonpairs) == 0
+              && self.IMPL-FOLDABLE-OPERAND($expr.operand)
+              && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $prefix)
         }
-        elsif nqp::istype($expr, RakuAST::ApplyListInfix) {
+        elsif nqp::istype($expr,RakuAST::ApplyListInfix) {
             my $infix := $expr.infix;
             # The comma is skipped without evaluating: it is marked pure, but
             # its list result would only be declined by the Iterable guard
@@ -4465,7 +5054,9 @@ class RakuAST::Node {
               && $infix.is-resolved
               && self.IMPL-PURE-ROUTINE($infix)
               && !$infix.properties.chain
-              && nqp::elems(nqp::getattr($expr, RakuAST::ApplyListInfix, '$!adverbs')) == 0 {
+              && nqp::not_i(nqp::elems(
+                   nqp::getattr($expr,RakuAST::ApplyListInfix,'$!adverbs')
+                 )) {
                 my @operands := self.IMPL-UNWRAP-LIST($expr.operands);
                 if nqp::elems(@operands) {
                     $foldable := 1;
@@ -4473,7 +5064,10 @@ class RakuAST::Node {
                         $foldable := 0 unless self.IMPL-FOLDABLE-OPERAND($_);
                     }
                     $foldable := 0
-                        if $foldable && !self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix);
+                      if $foldable
+                      && nqp::not_i(self.IMPL-OPERATOR-RESOLUTION-CURRENT(
+                           $resolver, $infix
+                         ));
                 }
             }
         }
@@ -4482,22 +5076,23 @@ class RakuAST::Node {
         # Evaluation and the value checks rely on setting types, so during
         # early bootstrap, before Failure resolves, folding declines.
         return $expr
-            if nqp::isnull(self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Failure'));
+          if nqp::isnull(self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Failure'));
 
         my @result := self.IMPL-CONSTANT-FOLD-EVALUATE($expr);
-        return $expr unless @result[0];
-        my $value := @result[1];
+        return $expr unless nqp::atpos(@result,0);
+        my $value := nqp::atpos(@result,1);
         return $expr unless self.IMPL-FOLDABLE-VALUE($resolver, $value);
 
-        if nqp::istype($expr, RakuAST::ApplyInfix)
-            && nqp::istype($expr.infix, RakuAST::Infix)
-            && $expr.infix.properties.chain {
-            return self.IMPL-SMARTMATCH-FOLD-RESULT($expr, $value);
+        if nqp::istype($expr,RakuAST::ApplyInfix)
+          && nqp::istype($expr.infix,RakuAST::Infix)
+          && $expr.infix.properties.chain {
+            self.IMPL-SMARTMATCH-FOLD-RESULT($expr, $value);
         }
-
-        my $literal := RakuAST::Literal.from-value($value);
-        $literal.set-origin($expr.origin) if nqp::isconcrete($expr.origin);
-        $literal
+        else {
+            my $literal := RakuAST::Literal.from-value($value);
+            $literal.set-origin($expr.origin) if nqp::isconcrete($expr.origin);
+            $literal
+        }
     }
 
     # Interpret the expression at compile time, returning a (success, value)
@@ -4505,10 +5100,8 @@ class RakuAST::Node {
     # is kept. The handler is a block here rather than nqp::handle, which does
     # not lower cleanly in this source.
     method IMPL-CONSTANT-FOLD-EVALUATE(Mu $expr) {
-        CATCH {
-            return nqp::list(0, nqp::null);
-        }
-        nqp::list(1, $expr.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new))
+        CATCH { return nqp::list(0,nqp::null) }
+        nqp::list(1,$expr.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new))
     }
 
     # Whether a resolved operator's routine carries the `is pure` trait, the
@@ -4523,11 +5116,9 @@ class RakuAST::Node {
         # Asking a resolution without a compile-time value, the way an
         # operator bound to a lexical variable resolves, throws. Declining
         # keeps such operators at runtime.
-        CATCH {
-            return 0;
-        }
-        my $routine := $operator.resolution.compile-time-value;
-        nqp::can($routine, 'is-pure') ?? 1 !! 0
+        CATCH { return 0 }
+
+        nqp::can($operator.resolution.compile-time-value,'is-pure')
     }
 
     # Whether an operator is pure. A pure operator has no effect, so the
@@ -4537,9 +5128,10 @@ class RakuAST::Node {
     # is not flagged. A meta operator or one not yet resolved keeps the
     # operator node's own classification.
     method IMPL-SUNK-OPERATOR-PURE(Mu $operator) {
-        $operator := $operator.IMPL-UNBRACKETED if nqp::istype($operator, RakuAST::Infixish);
-        (nqp::istype($operator, RakuAST::Infix)
-          || nqp::istype($operator, RakuAST::Prefix))
+        $operator := $operator.IMPL-UNBRACKETED
+          if nqp::istype($operator,RakuAST::Infixish);
+        (nqp::istype($operator,RakuAST::Infix)
+          || nqp::istype($operator,RakuAST::Prefix))
           && $operator.is-resolved
             ?? self.IMPL-PURE-ROUTINE($operator)
             !! $operator.is-pure
@@ -4549,23 +5141,21 @@ class RakuAST::Node {
     # unit. Each restriction carries its own explanation, and a new one
     # belongs here with the same treatment.
     method IMPL-FOLDABLE-VALUE(RakuAST::Resolver $resolver, Mu $value) {
-        CATCH {
-            return 0;
-        }
+        CATCH { return 0 }
 
-        # A Failure stands for an error the runtime raises where the value
-        # is used, so it stays a runtime result. It is marked handled before
-        # declining, since an unused Failure warns when it is destroyed.
         my $Failure := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Failure');
         if !nqp::isnull($Failure) && nqp::istype($value, $Failure) {
-            $value.Bool;
-            return 0;
+            $value.Bool;  # disarm Failure
+            0
         }
 
         # An Iterable result is potentially lazy or one-shot, so consuming
         # it at compile time would not preserve the program.
-        my $Iterable := self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Iterable');
-        return 0 if !nqp::isnull($Iterable) && nqp::istype($value, $Iterable);
+        elsif nqp::istype(
+             $value,self.IMPL-OPTIMIZE-SETTING-TYPE($resolver, 'Iterable')
+           ) {
+            0
+        }
 
         # An oversized string stays a runtime computation: the runtime can
         # represent an enormous repetition cheaply, while a folded constant
@@ -4580,12 +5170,13 @@ class RakuAST::Node {
         # limit already passed. 1024 is the threshold the QAST optimizer's
         # own check uses, described there as just a heuristic rather than a
         # measured boundary, and a larger value may well be fine.
-        if nqp::istype($value, Str) {
+        elsif nqp::istype($value,Str) {
             my str $str := nqp::unbox_s($value);
-            return 0 if nqp::chars($str) > 1024 || nqp::codes($str) > 1024;
+            nqp::not_i(nqp::chars($str) > 1024 || nqp::codes($str) > 1024)
         }
-
-        1
+        else {
+            1
+        }
     }
 
     # Resolve a setting type by name for use as an optimization guard, or return
@@ -4594,9 +5185,9 @@ class RakuAST::Node {
     # exist, and declines rather than acting on incomplete information.
     method IMPL-OPTIMIZE-SETTING-TYPE(RakuAST::Resolver $resolver, str $name) {
         my $decl := $resolver.resolve-lexical($name);
-        nqp::isconcrete($decl) && nqp::can($decl, 'compile-time-value')
-            ?? $decl.compile-time-value
-            !! nqp::null
+        nqp::isconcrete($decl) && nqp::can($decl,'compile-time-value')
+          ?? $decl.compile-time-value
+          !! nqp::null
     }
 
     # If the expression is grouping parentheses around a single constant with
@@ -4606,19 +5197,27 @@ class RakuAST::Node {
     # parenthesized constant expression has already folded by the time this
     # runs.
     method IMPL-FOLD-PARENS(Mu $expr) {
-        return $expr unless nqp::istype($expr, RakuAST::Circumfix::Parentheses);
         # Some constructs build grouping parentheses around a bare expression
         # rather than a semilist, such as a regex assertion's argument, so the
         # payload's shape is checked rather than assumed.
-        my $semilist := $expr.semilist;
-        return $expr unless nqp::istype($semilist, RakuAST::SemiList)
-            && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-        my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
-        return $expr
-            if nqp::isconcrete($statement.condition-modifier)
-            || nqp::isconcrete($statement.loop-modifier);
-        my $inner := $statement.expression;
-        self.IMPL-FOLDABLE-OPERAND($inner) ?? $inner !! $expr
+        if nqp::istype($expr,RakuAST::Circumfix::Parentheses) {
+            my $semilist := $expr.semilist;
+
+            if nqp::istype($semilist, RakuAST::SemiList)
+              && $semilist.IMPL-IS-SINGLE-EXPRESSION {
+                my $statement := nqp::atpos(
+                  self.IMPL-UNWRAP-LIST($semilist.statements),0
+                );
+
+                unless nqp::isconcrete($statement.condition-modifier)
+                  || nqp::isconcrete($statement.loop-modifier) {
+                    my $inner := $statement.expression;
+                    $expr := $inner
+                      if self.IMPL-FOLDABLE-OPERAND($inner);
+                }
+            }
+        }
+        $expr
     }
 
     # What a pseudo-stash lookup asks once the context chain it walks runs
@@ -4634,8 +5233,8 @@ class RakuAST::Node {
       RakuAST::IMPL::QASTContext $context
     ) {
         nqp::isconcrete($context)
-          ?? nqp::list($resolver, $context.begin-time-marker)
-          !! nqp::null()
+          ?? nqp::list($resolver,$context.begin-time-marker)
+          !! nqp::null
     }
 
     # The declarations under this node a scope outside its frame can own,
@@ -4644,30 +5243,36 @@ class RakuAST::Node {
     method IMPL-HOISTABLE-DECLARATIONS() {
         my @hoistable;
         self.visit-dfs: -> $node {
-            if nqp::istype($node, RakuAST::StatementPrefix::Phaser::HoistsStatement)
-              && nqp::isconcrete($node.IMPL-HOISTED-STATEMENT) {
-                for $node.IMPL-HOISTED-STATEMENT.IMPL-HOISTABLE-DECLARATIONS {
-                    nqp::push(@hoistable, $_);
+            if nqp::istype(
+                 $node, RakuAST::StatementPrefix::Phaser::HoistsStatement
+              )
+              && nqp::isconcrete(my $stmt := $node.IMPL-HOISTED-STATEMENT) {
+                for $stmt.IMPL-HOISTABLE-DECLARATIONS {
+                    nqp::push(@hoistable,$_);  # XXX nqp::splice?
                 }
                 0
             }
-            elsif nqp::istype($node, RakuAST::VarDeclaration::Signature)
+            elsif nqp::istype($node,RakuAST::VarDeclaration::Signature)
               && nqp::isconcrete($node.initializer)
               && $node.initializer.is-binding {
                 0
             }
             else {
-                if nqp::istype($node, RakuAST::Declaration)
-                  && !nqp::istype($node, RakuAST::VarDeclaration::Implicit) {
+                if nqp::istype($node,RakuAST::Declaration)
+                  && nqp::not_i(
+                       nqp::istype($node,RakuAST::VarDeclaration::Implicit)
+                     ) {
                     if $node.is-simple-lexical-declaration {
-                        nqp::push(@hoistable, $node) if $node.lexical-name ne '$_';
+                        nqp::push(@hoistable,$node)
+                          if $node.lexical-name ne '$_';
                     }
-                    elsif nqp::istype($node, RakuAST::ImplicitDeclarations)
-                      && !nqp::istype($node, RakuAST::LexicalScope) {
-                        nqp::push(@hoistable, $node);
+                    elsif nqp::istype($node,RakuAST::ImplicitDeclarations)
+                      && nqp::not_i(nqp::istype($node,RakuAST::LexicalScope)) {
+                        nqp::push(@hoistable,$node);
                     }
                 }
-                nqp::eqaddr($node, self) || !nqp::istype($node, RakuAST::LexicalScope)
+                nqp::eqaddr($node, self)
+                  || nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
             }
         }
         @hoistable
@@ -4682,15 +5287,13 @@ class RakuAST::Node {
       RakuAST::IMPL::QASTContext $context,
                            Bool :$compile
     ) {
+        # Handle any execution error appropriately
+        CATCH { self.IMPL-BEGIN-TIME-FAILURE($_, $resolver, $code) }
+
         my $*IMPL-COMPILE-DYNAMICALLY := 1;
-        my $*IMPL-DYNAMIC-COMPILATION := nqp::list();
+        my $*IMPL-DYNAMIC-COMPILATION := nqp::list;
         my $*BEGIN-TIME-LOOKUP :=
           self.IMPL-BEGIN-TIME-LOOKUP-STATE($resolver, $context);
-
-        # Handle any execution error appropriately
-        CATCH {
-            self.IMPL-BEGIN-TIME-FAILURE($_, $resolver, $code);
-        }
 
         # Can interprete, so do that
         my $result;
@@ -4703,23 +5306,23 @@ class RakuAST::Node {
         # A deferred phaser like INIT has not run at BEGIN time, so its value
         # is whatever its cache holds, which is undefined until it runs. Hand
         # that back rather than the block itself.
-        elsif nqp::istype($code, RakuAST::StatementPrefix::Phaser::Init) {
-            $result := nqp::ifnull(nqp::decont($code.container), Mu)
+        elsif nqp::istype($code,RakuAST::StatementPrefix::Phaser::Init) {
+            $result := nqp::ifnull(nqp::decont($code.container),Mu)
         }
 
         # A code literal's begin-time value is its own code object,
-        elsif nqp::istype($code, RakuAST::Code)
+        elsif nqp::istype($code,RakuAST::Code)
           # unless it is a value-producing statement prefix (gather, start, and
           # friends), whose value is what running it produces, not the code,
-          && (!nqp::istype($code, RakuAST::StatementPrefix)
+          && (nqp::not_i(nqp::istype($code, RakuAST::StatementPrefix))
               # though a phaser is a statement prefix whose caller runs the
               # code object we hand back, so keep those.
-              || nqp::istype($code, RakuAST::StatementPrefix::Phaser)) {
+              || nqp::istype($code,RakuAST::StatementPrefix::Phaser)) {
             $result := $code.meta-object
         }
 
         # Wrap an expression in a thunk
-        elsif nqp::istype($code, RakuAST::Expression) {
+        elsif nqp::istype($code,RakuAST::Expression) {
             my $thunk := RakuAST::ExpressionThunk.new;
             $code.wrap-with-thunk($thunk);
             $thunk.IMPL-SET-COMPILED-ALONE;
@@ -4729,20 +5332,26 @@ class RakuAST::Node {
             $result := $thunk.meta-object()()
         }
         else {
-            nqp::die('BEGIN time evaluation only supported for simple constructs so far')
+            nqp::die(
+              'BEGIN time evaluation only supported for simple constructs'
+            )
         }
 
         self.IMPL-BOX-VM-VALUE($result)
     }
 
-    method IMPL-BEGIN-TIME-FAILURE(Mu $exception, RakuAST::Resolver $resolver, Mu $code?) {
+    method IMPL-BEGIN-TIME-FAILURE(
+                     Mu $exception,
+      RakuAST::Resolver $resolver,
+                     Mu $code?
+    ) {
         my $ex := $resolver.convert-exception($exception);
 
         # A node evaluating code before it has an origin, such as a package
         # applying its traits, locates the error at that code instead.
         $code.IMPL-LOCATE-UNLOCATED-EXCEPTION($ex)
           if nqp::isconcrete($code)
-          && !(nqp::isconcrete(self) && nqp::isconcrete(self.origin));
+          && nqp::not_i(nqp::isconcrete(self) && nqp::isconcrete(self.origin));
 
         # Can handle it properly
         if nqp::istype(self,RakuAST::CheckTime) {
@@ -4761,10 +5370,8 @@ class RakuAST::Node {
     # evaluates, which needs the QAST context of that call. The flag holds the
     # call's resolver, so a nested compilation, such as an EVAL, does not.
     method IMPL-IN-BEGIN-TIME-CALL(str $flag) {
-        my $resolver := nqp::getlexdyn($flag);
-        !nqp::isnull($resolver)
-          && nqp::isconcrete($resolver)
-          && nqp::eqaddr($resolver, nqp::getlexdyn('$*R')) ?? True !! False
+        nqp::isconcrete(my $resolver := nqp::getlexdyn($flag))
+          && nqp::eqaddr($resolver,nqp::getlexdyn('$*R'))
     }
 
     method IMPL-CAN-COMPILE-OPERANDS() {
@@ -4774,17 +5381,18 @@ class RakuAST::Node {
     # Whether an operand has a thunk other than a prime, which compiled code
     # passes in its place.
     method IMPL-THUNKED-OPERAND(Mu $operand) {
-        my $thunk := nqp::istype($operand, RakuAST::Expression)
+        my $thunk := nqp::istype($operand,RakuAST::Expression)
           ?? $operand.outer-most-thunk
           !! Mu;
-        $thunk && !nqp::istype($thunk, RakuAST::PrimeThunk) ?? 1 !! 0
+        $thunk && nqp::not_i(nqp::istype($thunk,RakuAST::PrimeThunk))
     }
 
     # The block or routine literal an operand is, parenthesized or not, whose
     # BEGIN time value is its own code object.
     method IMPL-CODE-LITERAL(Mu $operand) {
         my $code := self.IMPL-UNWRAP-PARENS($operand);
-        nqp::istype($code, RakuAST::Block) || nqp::istype($code, RakuAST::Routine)
+        nqp::istype($code,RakuAST::Block)
+          || nqp::istype($code,RakuAST::Routine)
           ?? $code
           !! Nil
     }
@@ -4795,31 +5403,41 @@ class RakuAST::Node {
     method IMPL-CAN-INTERPRET-OPERAND(Mu $operand, Bool :$compile) {
         $compile && self.IMPL-CAN-COMPILE-OPERANDS
           || !self.IMPL-THUNKED-OPERAND($operand)
-            && ($operand.IMPL-CAN-INTERPRET || $compile && self.IMPL-CODE-LITERAL($operand))
+            && ($operand.IMPL-CAN-INTERPRET
+                 || $compile && self.IMPL-CODE-LITERAL($operand)
+               )
     }
 
-    method IMPL-INTERPRET-OPERAND(RakuAST::IMPL::InterpContext $ctx, Mu $operand) {
-        my $code := self.IMPL-CODE-LITERAL($operand);
-        $code ?? $code.meta-object !! $operand.IMPL-INTERPRET($ctx)
+    method IMPL-INTERPRET-OPERAND(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $operand
+    ) {
+        (my $code := self.IMPL-CODE-LITERAL($operand))
+          ?? $code.meta-object
+          !! $operand.IMPL-INTERPRET($ctx)
     }
 
     # Runs an application at BEGIN time as compiled code runs it. Unless the
     # interpreter runs every operand, the application compiles whole, so its
     # operands share a frame as they do in compiled code.
-    method IMPL-INTERPRET-OR-COMPILE(RakuAST::IMPL::InterpContext $ctx, Mu $interpret) {
-        return $interpret() unless self.IMPL-CAN-COMPILE-OPERANDS;
-        self.IMPL-INTERPRETS-EACH-OPERAND
-          ?? self.IMPL-INTERPRET-WITHOUT-COMPILING($interpret)
-          !! self.IMPL-COMPILE-APPLICATION($ctx)
+    method IMPL-INTERPRET-OR-COMPILE(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $interpret
+    ) {
+        self.IMPL-CAN-COMPILE-OPERANDS
+          ?? self.IMPL-INTERPRETS-EACH-OPERAND
+            ?? self.IMPL-INTERPRET-WITHOUT-COMPILING($interpret)
+            !! self.IMPL-COMPILE-APPLICATION($ctx)
+          !! $interpret()
     }
 
     method IMPL-INTERPRETS-EACH-OPERAND() {
-        my $*IMPL-INTERPRET-COMPILES := nqp::null();
+        my $*IMPL-INTERPRET-COMPILES := nqp::null;
         self.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET-WITHOUT-COMPILING(Mu $interpret) {
-        my $*IMPL-INTERPRET-COMPILES := nqp::null();
+        my $*IMPL-INTERPRET-COMPILES := nqp::null;
         $interpret()
     }
 
@@ -4828,19 +5446,21 @@ class RakuAST::Node {
     # the same frame. None when a declared variable could reach one.
     method IMPL-STATIC-OPERANDS() {
         my @static;
-        return @static if self.IMPL-DECLARES-VARIABLE(self);
-        my @applications := [self];
-        while @applications {
-            for nqp::shift(@applications).IMPL-FRAME-OPERANDS {
-                next if self.IMPL-THUNKED-OPERAND($_);
-                my $operand := self.IMPL-UNWRAP-PARENS($_);
-                if self.IMPL-CODE-LITERAL($operand)
-                  || nqp::istype($operand, RakuAST::WhateverApplicable)
-                    && $operand.IMPL-PRIMED-CAN-INTERPRET {
-                    nqp::push(@static, $operand);
-                }
-                elsif nqp::elems($operand.IMPL-FRAME-OPERANDS) {
-                    nqp::push(@applications, $operand);
+        unless self.IMPL-DECLARES-VARIABLE(self) {
+            my @applications := [self];
+            while nqp::elems(@applications) {
+                for nqp::shift(@applications).IMPL-FRAME-OPERANDS {
+                    unless self.IMPL-THUNKED-OPERAND($_) {
+                        my $operand := self.IMPL-UNWRAP-PARENS($_);
+                        if self.IMPL-CODE-LITERAL($operand)
+                          || nqp::istype($operand,RakuAST::WhateverApplicable)
+                            && $operand.IMPL-PRIMED-CAN-INTERPRET {
+                            nqp::push(@static,$operand);
+                        }
+                        elsif nqp::elems($operand.IMPL-FRAME-OPERANDS) {
+                            nqp::push(@applications,$operand);
+                        }
+                    }
                 }
             }
         }
@@ -4856,42 +5476,69 @@ class RakuAST::Node {
     method IMPL-COMPILE-APPLICATION(RakuAST::IMPL::InterpContext $ctx) {
         my @static := self.IMPL-STATIC-OPERANDS;
         my @thunks;
-        CATCH {
+        my sub update-thunks() {
+            my int $n := nqp::elems(@thunks);
             my int $i := -1;
-            nqp::bindattr(@static[$i], RakuAST::Expression, '$!thunks', @thunks[$i])
-              while ++$i < nqp::elems(@thunks);
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::bindattr(
+                nqp::atpos(@static,$i),
+                RakuAST::Expression,
+                '$!thunks',
+                nqp::atpos(@thunks,$i)
+              )
+            );
+        }
+
+        CATCH {
+            update-thunks();
             nqp::rethrow($_);
         }
+
         for @static -> $operand {
             my $code := self.IMPL-CODE-LITERAL($operand);
-            my $value := $code ?? $code.meta-object !! $operand.IMPL-PRIMED-INTERPRET($ctx);
-            nqp::push(@thunks, nqp::getattr($operand, RakuAST::Expression, '$!thunks'));
-            nqp::bindattr($operand, RakuAST::Expression, '$!thunks',
-              RakuAST::IMPL::BeginTimeValue.new($value));
+            my $value := $code
+              ?? $code.meta-object
+              !! $operand.IMPL-PRIMED-INTERPRET($ctx);
+
+            nqp::push(
+              @thunks,
+              nqp::getattr($operand,RakuAST::Expression,'$!thunks')
+            );
+            nqp::bindattr(
+              $operand,
+              RakuAST::Expression,
+              '$!thunks',
+              RakuAST::IMPL::BeginTimeValue.new($value)
+            );
         }
+
         my $value := self.IMPL-COMPILE-OPERAND($ctx, self);
-        my int $i := -1;
-        nqp::bindattr(@static[$i], RakuAST::Expression, '$!thunks', @thunks[$i])
-          while ++$i < nqp::elems(@thunks);
+        update-thunks();
         $value
     }
 
     # IMPL-BEGIN-TIME-EVALUATE wraps the operand in a thunk of its own, so the
     # operand's own thunks are put back afterwards.
-    method IMPL-COMPILE-OPERAND(RakuAST::IMPL::InterpContext $ctx, Mu $operand) {
-        my $thunks := nqp::getattr($operand, RakuAST::Expression, '$!thunks');
+    method IMPL-COMPILE-OPERAND(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $operand
+    ) {
+        my $thunks := nqp::getattr($operand,RakuAST::Expression,'$!thunks');
         CATCH {
-            nqp::bindattr($operand, RakuAST::Expression, '$!thunks', $thunks);
+            nqp::bindattr($operand,RakuAST::Expression,'$!thunks',$thunks);
             nqp::rethrow($_);
         }
-        nqp::bindattr($operand, RakuAST::Expression, '$!thunks', nqp::null());
+
+        nqp::bindattr($operand,RakuAST::Expression,'$!thunks',nqp::null);
         my $value := RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(
           $operand,
           $ctx.resolver,
           $ctx.context,
           :compile
         );
-        nqp::bindattr($operand, RakuAST::Expression, '$!thunks', $thunks);
+
+        nqp::bindattr($operand,RakuAST::Expression,'$!thunks',$thunks);
         $value
     }
 
@@ -4905,10 +5552,20 @@ class RakuAST::Node {
                              Bool :$box
     ) {
         my @values;
-        for @operands {
-            my $value := self.IMPL-INTERPRET-OPERAND($ctx, $_);
-            nqp::push(@values, $box ?? self.IMPL-BOX-VM-VALUE($value) !! $value);
+        if $box {
+            for @operands {
+                nqp::push(
+                  @values,
+                  self.IMPL-BOX-VM-VALUE(self.IMPL-INTERPRET-OPERAND($ctx, $_))
+                );
+            }
         }
+        else {
+            for @operands {
+                nqp::push(@values,self.IMPL-INTERPRET-OPERAND($ctx, $_));
+            }
+        }
+
         $callee(|@values)
     }
 
@@ -4917,15 +5574,17 @@ class RakuAST::Node {
     # lexical rather than a local.
     method IMPL-MARK-PACKAGES-IN-HIDDEN-BLOCK() {
         self.visit-dfs(-> $node {
-            if nqp::istype($node, RakuAST::Package) {
+            if nqp::istype($node,RakuAST::Package) {
                 $node.IMPL-SET-IN-HIDDEN-BLOCK;
                 0
             }
             else {
-                !nqp::istype($node, RakuAST::LexicalScope)
-                  && !(nqp::istype($node, RakuAST::MayCreateBlock) && $node.creates-block)
+                nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
+                  && !(nqp::istype($node,RakuAST::MayCreateBlock)
+                        && $node.creates-block)
             }
         });
+
         Nil
     }
 
@@ -4934,7 +5593,8 @@ class RakuAST::Node {
         my int $declares;
         $code.visit-dfs(-> $node {
             $declares := 1 if nqp::istype($node, RakuAST::VarDeclaration);
-            !$declares && !nqp::istype($node, RakuAST::LexicalScope)
+            nqp::not_i($declares)
+              && nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
         });
         $declares
     }
@@ -4957,22 +5617,22 @@ class RakuAST::Node {
             # the referenced value, leaving a VM-level box for the
             # code below.
             if nqp::iscont_i($result) {
-                $result := nqp::box_i(nqp::decont_i($result), nqp::bootint());
+                $result := nqp::box_i(nqp::decont_i($result),nqp::bootint);
             }
             elsif nqp::iscont_u($result) {
-                $result := nqp::box_u(nqp::decont_u($result), nqp::bootint());
+                $result := nqp::box_u(nqp::decont_u($result),nqp::bootint);
             }
             elsif nqp::iscont_n($result) {
-                $result := nqp::box_n(nqp::decont_n($result), nqp::bootnum());
+                $result := nqp::box_n(nqp::decont_n($result),nqp::bootnum);
             }
             elsif nqp::iscont_s($result) {
-                $result := nqp::box_s(nqp::decont_s($result), nqp::bootstr());
+                $result := nqp::box_s(nqp::decont_s($result),nqp::bootstr);
             }
             my $type := nqp::what($result);
-            $result := nqp::hllizefor($result, 'Raku')
-              if nqp::eqaddr($type, nqp::bootint())
-              || nqp::eqaddr($type, nqp::bootnum())
-              || nqp::eqaddr($type, nqp::bootstr());
+            $result := nqp::hllizefor($result,'Raku')
+              if nqp::eqaddr($type,nqp::bootint)
+              || nqp::eqaddr($type,nqp::bootnum)
+              || nqp::eqaddr($type,nqp::bootstr);
         }
         $result
     }
@@ -5009,21 +5669,24 @@ class RakuAST::Node {
         # A primed argument (a WhateverCode) may be interpreted here, as
         # its static block compiles against a real QAST context, and so may
         # an application whose operands the interpreter cannot all run.
-        my $*IMPL-INTERPRET-PRIMED := $resolver;
-        my $*IMPL-INTERPRET-COMPILES := $resolver;
+        my $*IMPL-INTERPRET-PRIMED   :=
+          my $*IMPL-INTERPRET-COMPILES := $resolver;
 
         # Ready to call
         if $callee.is-resolved
-          && nqp::istype($callee.resolution, RakuAST::CompileTimeValue)
+          && nqp::istype($callee.resolution,RakuAST::CompileTimeValue)
           && $args.IMPL-CAN-INTERPRET {
             my $resolved := $callee.resolution.compile-time-value;
-            my $interpreted := self.IMPL-BEGIN-TIME-INTERPRET-ARGS($args, $resolver, $context);
-            return Nil if nqp::isnull($interpreted);
+            return Nil if nqp::isnull(
+              my $interpreted := self.IMPL-BEGIN-TIME-INTERPRET-ARGS(
+                $args, $resolver, $context
+              )
+            );
 
             # Separate out positional and named args first before flattening
             # them, as NQP is not as smart as is sometimes expected
-            my @pos   := $interpreted[0];
-            my %named := $interpreted[1];
+            my @pos   := nqp::atpos($interpreted,0);
+            my %named := nqp::atpos($interpreted,1);
             $resolved(|@pos, |%named)
         }
 
@@ -5036,7 +5699,8 @@ class RakuAST::Node {
             # The call has no origin of its own, so an error in it reports at
             # the locus.
             $call.set-origin($locus.origin)
-              if nqp::isconcrete($locus) && nqp::isconcrete($locus.origin);
+              if nqp::isconcrete($locus)
+              && nqp::isconcrete($locus.origin);
             $call.to-begin-time($resolver, $context);
             self.IMPL-BEGIN-TIME-EVALUATE($call, $resolver, $context)
         }
@@ -5053,9 +5717,11 @@ class RakuAST::Node {
         CATCH {
             nqp::rethrow($_) unless nqp::isconcrete(self.origin);
             self.IMPL-BEGIN-TIME-FAILURE($_, $resolver);
-            return nqp::null();
+            return nqp::null;
         }
-        $args.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new(:$resolver, :$context))
+        $args.IMPL-INTERPRET(
+          RakuAST::IMPL::InterpContext.new(:$resolver, :$context)
+        )
     }
 
     # This code runs where the NQP setting's IO subs are not reachable,
@@ -5064,11 +5730,16 @@ class RakuAST::Node {
     method note(*@parts) {
         my str $message := nqp::join("",@parts);
         my $u8 := nqp::newtype(nqp::knowhow(), 'P6int');
-        nqp::composetype($u8, nqp::hash('integer', nqp::hash('unsigned', 1, 'bits', 8)));
-        my $buf-type := nqp::newtype(nqp::knowhow(), 'VMArray');
-        nqp::composetype($buf-type, nqp::hash('array', nqp::hash('type', $u8)));
-        nqp::writefh(nqp::getstderr(),
-            nqp::encode($message ~ "\n", 'utf8', nqp::create($buf-type)));
+        nqp::composetype(
+          $u8,
+          nqp::hash('integer', nqp::hash('unsigned', 1, 'bits', 8))
+        );
+        my $buf-type := nqp::newtype(nqp::knowhow,'VMArray');
+        nqp::composetype($buf-type,nqp::hash('array',nqp::hash('type',$u8)));
+        nqp::writefh(
+          nqp::getstderr,
+          nqp::encode($message ~ "\n",'utf8',nqp::create($buf-type))
+        );
         Nil
     }
 }
@@ -5077,13 +5748,9 @@ class RakuAST::Node {
 role RakuAST::CompileTimeValue {
     method compile-time-value() { ... }
 
-    method has-compile-time-value() {
-        True
-    }
+    method has-compile-time-value() { True }
 
-    method maybe-compile-time-value() {
-        self.compile-time-value
-    }
+    method maybe-compile-time-value() { self.compile-time-value }
 }
 
 # Done by anything that may need a block of its own in the generated code.

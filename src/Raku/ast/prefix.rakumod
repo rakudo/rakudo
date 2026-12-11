@@ -19,6 +19,8 @@ class RakuAST::Prefixish
 
     method is-pure() { True }
 
+    method category() { 'prefix' }
+
     method IMPL-OPERATOR() {
         nqp::die('IMPL-OPERATOR not implemented on ' ~ self.HOW.name(self));
     }
@@ -127,6 +129,13 @@ class RakuAST::Prefix
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         self.resolution.compile-time-value
+    }
+
+    method IMPL-BOOLIFIES() {
+        my constant BOOLIFIERS := nqp::hash(
+          '?', 0, '!', 0, 'so', 0, 'not', 0
+        );
+        nqp::existskey(BOOLIFIERS,$!operator)
     }
 }
 

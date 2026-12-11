@@ -7,7 +7,7 @@
 # or BEGIN time.
 role RakuAST::AttachTarget {
     # Returns a (possibly empty) List of attach target names for this node.
-    method attach-target-names() { ... }
+    method IMPL-ATTACH-TARGET-NAMES() { ... }
 }
 
 # Fake up an attach target for an existing package object
@@ -15,10 +15,6 @@ class RakuAST::Declaration::External::Package
   is RakuAST::Declaration::External::Constant
   does RakuAST::AttachTarget
 {
-    method attach-target-names() {
-        ['package']
-    }
-
     method declarator() {
         my $how := self.compile-time-value.HOW;
         nqp::istype($how, Metamodel::PackageHOW)
@@ -33,26 +29,17 @@ class RakuAST::Declaration::External::Package
     }
 
     method parsed-declarator() { self.declarator }
+    method stubbed-meta-object() { self.compile-time-value }
+    method meta-object() { self.compile-time-value }
 
-    method stubbed-meta-object() {
-        self.compile-time-value
-    }
-
-    method meta-object() {
-        self.compile-time-value
-    }
+    method can-have-attributes() { False }
+    method attribute-type() { Attribute }
 
     method can-have-methods(--> Bool) {
         nqp::istype(self.compile-time-value.HOW, Metamodel::MethodContainer)
     }
 
-    method can-have-attributes() {
-        False
-    }
-
-    method attribute-type() {
-        Attribute
-    }
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := ['package'] }
 
     method ATTACH-METHOD(RakuAST::Methodish $method) {
         my $type := self.compile-time-value;

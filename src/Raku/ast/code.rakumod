@@ -2534,16 +2534,14 @@ class RakuAST::Block
         Nil
     }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['block'])
-    }
-
     method propagate-sink(Bool $is-sunk) {
         my $body-sunk := $is-sunk && !self.needs-result;
         self.set-nil-on-succeed() if $body-sunk;
         self.IMPL-VISIT-HEADER(-> $trait { $trait.apply-sink(False) });
         $!body.apply-sink($body-sunk);
     }
+
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := ['block'] }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
         my @implicit;
@@ -3123,16 +3121,10 @@ class RakuAST::Routine
     }
 
     method declaration-kind() { 'routine' }
-
     method needs-sink-call() { False }
+    method is-stub() { False }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['routine', 'block', 'also'])
-    }
-
-    method is-stub() {
-        False
-    }
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := <routine block also> }
 
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $package := $resolver.find-attach-target('package');
@@ -4260,30 +4252,10 @@ class RakuAST::RoleBody
 {
     has RakuAST::LexicalFixup $.fixup;
 
-    # the body of a role is a routine, an also statement in it targets
-    # the role
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['routine', 'block'])
-    }
-
-    # The role's lexical fixup declares the body.
-    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
-
     # The lexical fixup nodes IMPL-FINISH-ROLE-BODY appended to the
     # formed block. The throwaway block's outer annotation names the
     # block object the graft keeps.
     has Mu $!fixup-nodes;
-
-    # A re-formation reproduces the body's statements only, so the fixup
-    # nodes go back, and the accessor QAST the package splices in is
-    # spliced again once its marker, which the graft kept, is cleared.
-    method IMPL-ON-BLOCK-REBUILT(Mu $block) {
-        for $!fixup-nodes {
-            $block[1].push($_);
-        }
-        $block.annotate('accessor-qast-added', 0);
-        Nil
-    }
 
     method new(          str :$scope,
                          str :$multiness,
@@ -4316,6 +4288,24 @@ class RakuAST::RoleBody
     method replace-signature(RakuAST::Signature $new-signature) {
         $new-signature.set-is-on-role-body(True);
         nqp::bindattr(self, RakuAST::Routine, '$!signature', $new-signature);
+        Nil
+    }
+
+    # the body of a role is a routine, an also statement in it targets
+    # the role
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := <routine block> }
+
+    # The role's lexical fixup declares the body.
+    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
+
+    # A re-formation reproduces the body's statements only, so the fixup
+    # nodes go back, and the accessor QAST the package splices in is
+    # spliced again once its marker, which the graft kept, is cleared.
+    method IMPL-ON-BLOCK-REBUILT(Mu $block) {
+        for $!fixup-nodes {
+            $block[1].push($_);
+        }
+        $block.annotate('accessor-qast-added', 0);
         Nil
     }
 
@@ -4383,13 +4373,13 @@ class RakuAST::RoleBody
 class RakuAST::Methodish
   is RakuAST::Routine
 {
+    method default-scope() { self.name ?? 'has' !! 'anon' }
+
     # A %_ in the body is the implicit slurpy parameter rather than a
     # placeholder that builds a signature. The 'method' target says so.
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['method', 'routine', 'block', 'also'])
+    method IMPL-ATTACH-TARGET-NAMES() {
+        my constant NAMES := <method routine block also>
     }
-
-    method default-scope() { self.name ?? 'has' !! 'anon' }
 
     method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <has my anon our> }
 

@@ -270,7 +270,7 @@ class RakuAST::Package
 
     }
 
-    method attach-target-names() { ['package', 'also'] }
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := <package also> }
 
     method IMPL-GENERATE-LEXICAL-DECLARATION(str $name, Mu $type-object) {
         $type-object := self.stubbed-meta-object if nqp::eqaddr($type-object, Mu);
@@ -877,15 +877,6 @@ class RakuAST::Role
 
     method declarator()  { "role"                       }
     method default-how() { Metamodel::ParametricRoleHOW }
-    method attach-target-names() { self.IMPL-WRAP-LIST(['package', 'also', 'generics-pad']) }
-
-    # The lexical fixup declares the body in the scope the role is declared
-    # in, so evaluating the role gives just its type object.
-    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $type-object := self.meta-object;
-        $context.ensure-sc($type-object);
-        QAST::WVal.new( :value($type-object) )
-    }
 
     # Called twice: once from Package.new with no real body, then again
     # from package-def with the parsed body.
@@ -1002,17 +993,6 @@ class RakuAST::Role
         nqp::bindattr(self,RakuAST::Package::Attachable,'$!role-group',$group);
     }
 
-    # Whether $symbol is the symbol the name resolves to in the setting, i.e.
-    # nothing in this compilation unit shadows it. While the setting itself is
-    # being compiled there is no outer setting, so its own declarations are not
-    # shadowable.
-    method IMPL-SYMBOL-FROM-SETTING(RakuAST::Resolver $resolver, RakuAST::Name $full-name, Mu $symbol) {
-        $*COMPILING_CORE_SETTING
-          ?? False
-          !! (my $setting := $resolver.resolve-name-constant-in-setting($full-name))
-               && nqp::eqaddr($setting.compile-time-value, $symbol)
-    }
-
     method install-extra-declarations(RakuAST::Resolver $resolver) {
         # We might have declarations from our signature. Need to push them on
         # to the outer scope as the role itself won't generate code for its
@@ -1021,12 +1001,6 @@ class RakuAST::Role
             $resolver.current-scope.add-generated-lexical-declaration($_);
         }
         $resolver.current-scope.add-generated-lexical-declaration(self.body.fixup) if self.body.fixup;
-    }
-
-    # The lexical fixup of the role declares its body, which holds its header,
-    # so the block evaluating the role declares nothing for it.
-    method IMPL-QAST-DECLS-WHERE-EVALUATED(RakuAST::IMPL::QASTContext $context) {
-        QAST::Stmts.new
     }
 
     method additional-body-lexicals(:$resolver, :$context) {
@@ -1052,6 +1026,35 @@ class RakuAST::Role
             }
             nqp::bindattr(self, RakuAST::Role, '$!pending-ins-lexicals', Array);
         }
+    }
+
+    method IMPL-ATTACH-TARGET-NAMES() {
+        my constant NAMES := <package also generics-pad>
+    }
+
+    # The lexical fixup declares the body in the scope the role is declared
+    # in, so evaluating the role gives just its type object.
+    method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+        my $type-object := self.meta-object;
+        $context.ensure-sc($type-object);
+        QAST::WVal.new( :value($type-object) )
+    }
+
+    # Whether $symbol is the symbol the name resolves to in the setting, i.e.
+    # nothing in this compilation unit shadows it. While the setting itself is
+    # being compiled there is no outer setting, so its own declarations are not
+    # shadowable.
+    method IMPL-SYMBOL-FROM-SETTING(RakuAST::Resolver $resolver, RakuAST::Name $full-name, Mu $symbol) {
+        $*COMPILING_CORE_SETTING
+          ?? False
+          !! (my $setting := $resolver.resolve-name-constant-in-setting($full-name))
+               && nqp::eqaddr($setting.compile-time-value, $symbol)
+    }
+
+    # The lexical fixup of the role declares its body, which holds its header,
+    # so the block evaluating the role declares nothing for it.
+    method IMPL-QAST-DECLS-WHERE-EVALUATED(RakuAST::IMPL::QASTContext $context) {
+        QAST::Stmts.new
     }
 
     # Queue an instantiation-lexical declaration requested by a nested

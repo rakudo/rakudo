@@ -325,15 +325,6 @@ class RakuAST::CompUnit
     # does not declare its own GLOBAL and so forth.
     method is-eval(--> Bool) { $!is-eval }
 
-    # Put this unit's SC back on the compiling-SC stack before compiling it
-    # again. Creating the unit pushed the SC, but the backend pops it after
-    # every non-nested compile, so a reused unit (an .AST tree EVALed a
-    # second time) would otherwise compile with no compiling SC. A nested
-    # unit shares the enclosing compilation's SC, which is already current.
-    method IMPL-PUSH-COMPILING-SC() {
-        nqp::pushcompsc($!sc) unless $!is-eval == 2;
-    }
-
     # The resolver used to compile this CompUnit, exposed so a later pipeline
     # stage (the optimize stage) can run an AST pass that resolves names.
     method resolver() { $!resolver }
@@ -343,10 +334,6 @@ class RakuAST::CompUnit
         nqp::isconcrete($!resolver)
           ?? nqp::getattr($!resolver, RakuAST::Resolver, '$!setting')
           !! Mu
-    }
-
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['compunit'])
     }
 
     method set-explicit-ctxsave() {
@@ -448,6 +435,17 @@ class RakuAST::CompUnit
         nqp::bindattr_i(self, RakuAST::CompUnit,
           '$!suspend-recording-precompilation-dependencies', 0);
     }
+
+    # Put this unit's SC back on the compiling-SC stack before compiling it
+    # again. Creating the unit pushed the SC, but the backend pops it after
+    # every non-nested compile, so a reused unit (an .AST tree EVALed a
+    # second time) would otherwise compile with no compiling SC. A nested
+    # unit shares the enclosing compilation's SC, which is already current.
+    method IMPL-PUSH-COMPILING-SC() {
+        nqp::pushcompsc($!sc) unless $!is-eval == 2;
+    }
+
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := ['compunit'] }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         self.visit-children(-> $child {

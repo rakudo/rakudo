@@ -164,7 +164,7 @@ class RakuAST::Resolver {
 
     # Push an attachment target, so children can attach to it.
     method push-attach-target(RakuAST::AttachTarget $target) {
-        for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
+        for $target.IMPL-ATTACH-TARGET-NAMES -> str $name {
             my @stack := $!attach-targets{$name};
             unless nqp::isconcrete(@stack) {
                 @stack := [];
@@ -177,7 +177,7 @@ class RakuAST::Resolver {
 
     # Pop an attachment target, so it will no longer be found.
     method pop-attach-target(RakuAST::AttachTarget $target) {
-        for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
+        for $target.IMPL-ATTACH-TARGET-NAMES -> str $name {
             my @stack := $!attach-targets{$name};
             unless nqp::eqaddr(nqp::pop(@stack),$target) {
                 nqp::die('Inconsistent attachment target stack for '

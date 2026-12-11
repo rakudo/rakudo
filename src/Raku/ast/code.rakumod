@@ -4103,6 +4103,7 @@ class RakuAST::Sub
         $obj
     }
 
+    method default-scope() { self.name ?? 'my' !! 'anon' }
     method declarator() { 'sub' }
 
     method replace-body(RakuAST::Blockoid $new-body) {
@@ -4116,17 +4117,7 @@ class RakuAST::Sub
         Nil
     }
 
-    method default-scope() {
-        self.name ?? 'my' !! 'anon'
-    }
-
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'anon', 'our', 'unit'])
-    }
-
-    method get-boundary-sink-propagator() {
-        $!body.statement-list
-    }
+    method get-boundary-sink-propagator() { $!body.statement-list }
 
     method is-boundary-sunk() {
         return False if self.needs-result;
@@ -4140,6 +4131,8 @@ class RakuAST::Sub
             && nqp::istype(@code[0], RakuAST::Statement::Expression)
             && nqp::istype(@code[0].expression, RakuAST::Stub)
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <my anon our unit> }
 
     # Return operator type if Routine is really a Sub that looks like
     # an operator by name, or the empty string if it's not an operator
@@ -4396,13 +4389,9 @@ class RakuAST::Methodish
         self.IMPL-WRAP-LIST(['method', 'routine', 'block', 'also'])
     }
 
-    method default-scope() {
-        self.name ?? 'has' !! 'anon'
-    }
+    method default-scope() { self.name ?? 'has' !! 'anon' }
 
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['has', 'my', 'anon', 'our'])
-    }
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <has my anon our> }
 
     # A method the metamodel generates while composing is added by the
     # metamodel, so it must not also attach to its package.

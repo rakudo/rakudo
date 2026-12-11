@@ -228,12 +228,10 @@ class RakuAST::VarDeclaration::Simple
         $visitor(self.WHY) if self.WHY;
     }
 
-    method default-scope() {
-        'my'
-    }
+    method default-scope() { 'my' }
 
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'state', 'our', 'has', 'HAS'])
+    method IMPL-ALLOWED-SCOPES() {
+        my constant ALLOWED := <my state our has HAS>
     }
 
     method is-lexical(--> Bool) {

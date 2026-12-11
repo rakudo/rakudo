@@ -2524,12 +2524,12 @@ class RakuAST::ParameterTarget::Var
 
     method default-scope() { self.twigil eq '!' ?? 'has' !! 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my', 'our', 'has', 'HAS']) }
-
     method visit-children(Code $visitor) {
         $visitor($!attribute)   if nqp::isconcrete($!attribute);
         $visitor($!declaration) if nqp::isconcrete($!declaration);
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <my our has HAS> }
 }
 
 # A binding of a parameter into a lexical term.
@@ -2674,13 +2674,13 @@ class RakuAST::ParameterTarget::Term
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
-
     method visit-children(Code $visitor) {
         $visitor($!name);
         $visitor($!type)  if nqp::isconcrete($!type);
         $visitor($!where) if nqp::isconcrete($!where);
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 }
 
 # These nodes generate their own unique names by default but can be passed existing

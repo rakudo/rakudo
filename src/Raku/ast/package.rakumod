@@ -174,7 +174,6 @@ class RakuAST::Package
     method dba()         { "package"             }
     method default-how() { Metamodel::PackageHOW }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'augment', 'my', 'our', 'unit']) }
     method default-scope()       { 'our' }
     method can-have-methods()    { False }
     method can-have-attributes() { False }
@@ -207,6 +206,10 @@ class RakuAST::Package
 
     method defuse-stub() {
         nqp::bindattr(self, RakuAST::Package, '$!stub-defused', True);
+    }
+
+    method IMPL-ALLOWED-SCOPES() {
+        my constant ALLOWED := <anon augment my our unit>
     }
 
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {

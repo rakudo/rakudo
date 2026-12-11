@@ -79,9 +79,7 @@ class RakuAST::VarDeclaration::Signature
     }
 
     method default-scope() { 'my' }
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'state', 'our', 'has', 'HAS'])
-    }
+    method needs-sink-call() { False }
 
     # The ParameterTargets in our signature will take care of declarations
     method is-simple-lexical-declaration() { False }
@@ -92,7 +90,9 @@ class RakuAST::VarDeclaration::Signature
         nqp::existskey(SCOPES,self.scope)
     }
 
-    method needs-sink-call() { False }
+    method IMPL-ALLOWED-SCOPES() {
+        my constant ALLOWED := <my state our has HAS>
+    }
 
     # A list declaration such as `my (::T, $x) := ...` binds its type captures
     # into the enclosing scope. Surface them so they get a frame slot, matching

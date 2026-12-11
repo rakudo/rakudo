@@ -572,9 +572,7 @@ class RakuAST::Type::Capture
         $!smiley eq 'D' ?? True !! $!smiley eq 'U' ?? False !! Bool
     }
 
-    method lexical-name() {
-        $!name.canonicalize
-    }
+    method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
         my $lookup := RakuAST::Term::Name.new($!name);
@@ -584,7 +582,7 @@ class RakuAST::Type::Capture
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         Metamodel::GenericHOW.new_type(
@@ -959,11 +957,7 @@ class RakuAST::Type::Enum
     }
 
     method default-scope() { 'our' }
-
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'my', 'our']) }
-
     method dba() { 'enum' }
-
     method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
@@ -982,6 +976,8 @@ class RakuAST::Type::Enum
 
     method is-lexical() { True }
     method is-simple-lexical-declaration() { False }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <anon my our> }
 
     # An enum installs its enumerated values into the enclosing scope even
     # when the enum itself is `anon`-scoped.
@@ -1327,11 +1323,7 @@ class RakuAST::Type::Subset
     }
 
     method default-scope() { 'our' }
-
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'my', 'our']) }
-
     method dba() { 'subset' }
-
     method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
@@ -1361,6 +1353,8 @@ class RakuAST::Type::Subset
             ?? $!of.is-coercive
             !! False
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <anon my our> }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := self.meta-object;

@@ -43,7 +43,6 @@ class RakuAST::VarDeclaration::Term
 
     method lexical-name() { $!name.canonicalize }
     method default-scope() { 'my' }
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
     method needs-sink-call() { False }
 
     method generate-lookup() {
@@ -62,6 +61,8 @@ class RakuAST::VarDeclaration::Term
         $visitor($!initializer) if $!initializer;
         $visitor(self.WHY)      if self.WHY;
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 
     method PERFORM-CHECK(
                RakuAST::Resolver $resolver,

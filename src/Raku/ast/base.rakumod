@@ -5717,9 +5717,11 @@ class RakuAST::Node {
         CATCH {
             nqp::rethrow($_) unless nqp::isconcrete(self.origin);
             self.IMPL-BEGIN-TIME-FAILURE($_, $resolver);
-            return nqp::null();
+            return nqp::null;
         }
-        $args.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new(:$resolver, :$context))
+        $args.IMPL-INTERPRET(
+          RakuAST::IMPL::InterpContext.new(:$resolver, :$context)
+        )
     }
 
     # This code runs where the NQP setting's IO subs are not reachable,
@@ -5728,11 +5730,16 @@ class RakuAST::Node {
     method note(*@parts) {
         my str $message := nqp::join("",@parts);
         my $u8 := nqp::newtype(nqp::knowhow(), 'P6int');
-        nqp::composetype($u8, nqp::hash('integer', nqp::hash('unsigned', 1, 'bits', 8)));
-        my $buf-type := nqp::newtype(nqp::knowhow(), 'VMArray');
-        nqp::composetype($buf-type, nqp::hash('array', nqp::hash('type', $u8)));
-        nqp::writefh(nqp::getstderr(),
-            nqp::encode($message ~ "\n", 'utf8', nqp::create($buf-type)));
+        nqp::composetype(
+          $u8,
+          nqp::hash('integer', nqp::hash('unsigned', 1, 'bits', 8))
+        );
+        my $buf-type := nqp::newtype(nqp::knowhow,'VMArray');
+        nqp::composetype($buf-type,nqp::hash('array',nqp::hash('type',$u8)));
+        nqp::writefh(
+          nqp::getstderr,
+          nqp::encode($message ~ "\n",'utf8',nqp::create($buf-type))
+        );
         Nil
     }
 }
@@ -5741,13 +5748,9 @@ class RakuAST::Node {
 role RakuAST::CompileTimeValue {
     method compile-time-value() { ... }
 
-    method has-compile-time-value() {
-        True
-    }
+    method has-compile-time-value() { True }
 
-    method maybe-compile-time-value() {
-        self.compile-time-value
-    }
+    method maybe-compile-time-value() { self.compile-time-value }
 }
 
 # Done by anything that may need a block of its own in the generated code.

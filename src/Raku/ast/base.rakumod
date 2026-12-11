@@ -5243,30 +5243,36 @@ class RakuAST::Node {
     method IMPL-HOISTABLE-DECLARATIONS() {
         my @hoistable;
         self.visit-dfs: -> $node {
-            if nqp::istype($node, RakuAST::StatementPrefix::Phaser::HoistsStatement)
-              && nqp::isconcrete($node.IMPL-HOISTED-STATEMENT) {
-                for $node.IMPL-HOISTED-STATEMENT.IMPL-HOISTABLE-DECLARATIONS {
-                    nqp::push(@hoistable, $_);
+            if nqp::istype(
+                 $node, RakuAST::StatementPrefix::Phaser::HoistsStatement
+              )
+              && nqp::isconcrete(my $stmt := $node.IMPL-HOISTED-STATEMENT) {
+                for $stmt.IMPL-HOISTABLE-DECLARATIONS {
+                    nqp::push(@hoistable,$_);  # XXX nqp::splice?
                 }
                 0
             }
-            elsif nqp::istype($node, RakuAST::VarDeclaration::Signature)
+            elsif nqp::istype($node,RakuAST::VarDeclaration::Signature)
               && nqp::isconcrete($node.initializer)
               && $node.initializer.is-binding {
                 0
             }
             else {
-                if nqp::istype($node, RakuAST::Declaration)
-                  && !nqp::istype($node, RakuAST::VarDeclaration::Implicit) {
+                if nqp::istype($node,RakuAST::Declaration)
+                  && nqp::not_i(
+                       nqp::istype($node,RakuAST::VarDeclaration::Implicit)
+                     ) {
                     if $node.is-simple-lexical-declaration {
-                        nqp::push(@hoistable, $node) if $node.lexical-name ne '$_';
+                        nqp::push(@hoistable,$node)
+                          if $node.lexical-name ne '$_';
                     }
-                    elsif nqp::istype($node, RakuAST::ImplicitDeclarations)
-                      && !nqp::istype($node, RakuAST::LexicalScope) {
-                        nqp::push(@hoistable, $node);
+                    elsif nqp::istype($node,RakuAST::ImplicitDeclarations)
+                      && nqp::not_i(nqp::istype($node,RakuAST::LexicalScope)) {
+                        nqp::push(@hoistable,$node);
                     }
                 }
-                nqp::eqaddr($node, self) || !nqp::istype($node, RakuAST::LexicalScope)
+                nqp::eqaddr($node, self)
+                  || nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
             }
         }
         @hoistable
@@ -5281,15 +5287,13 @@ class RakuAST::Node {
       RakuAST::IMPL::QASTContext $context,
                            Bool :$compile
     ) {
+        # Handle any execution error appropriately
+        CATCH { self.IMPL-BEGIN-TIME-FAILURE($_, $resolver, $code) }
+
         my $*IMPL-COMPILE-DYNAMICALLY := 1;
-        my $*IMPL-DYNAMIC-COMPILATION := nqp::list();
+        my $*IMPL-DYNAMIC-COMPILATION := nqp::list;
         my $*BEGIN-TIME-LOOKUP :=
           self.IMPL-BEGIN-TIME-LOOKUP-STATE($resolver, $context);
-
-        # Handle any execution error appropriately
-        CATCH {
-            self.IMPL-BEGIN-TIME-FAILURE($_, $resolver, $code);
-        }
 
         # Can interprete, so do that
         my $result;
@@ -5302,23 +5306,23 @@ class RakuAST::Node {
         # A deferred phaser like INIT has not run at BEGIN time, so its value
         # is whatever its cache holds, which is undefined until it runs. Hand
         # that back rather than the block itself.
-        elsif nqp::istype($code, RakuAST::StatementPrefix::Phaser::Init) {
-            $result := nqp::ifnull(nqp::decont($code.container), Mu)
+        elsif nqp::istype($code,RakuAST::StatementPrefix::Phaser::Init) {
+            $result := nqp::ifnull(nqp::decont($code.container),Mu)
         }
 
         # A code literal's begin-time value is its own code object,
-        elsif nqp::istype($code, RakuAST::Code)
+        elsif nqp::istype($code,RakuAST::Code)
           # unless it is a value-producing statement prefix (gather, start, and
           # friends), whose value is what running it produces, not the code,
-          && (!nqp::istype($code, RakuAST::StatementPrefix)
+          && (nqp::not_i(nqp::istype($code, RakuAST::StatementPrefix))
               # though a phaser is a statement prefix whose caller runs the
               # code object we hand back, so keep those.
-              || nqp::istype($code, RakuAST::StatementPrefix::Phaser)) {
+              || nqp::istype($code,RakuAST::StatementPrefix::Phaser)) {
             $result := $code.meta-object
         }
 
         # Wrap an expression in a thunk
-        elsif nqp::istype($code, RakuAST::Expression) {
+        elsif nqp::istype($code,RakuAST::Expression) {
             my $thunk := RakuAST::ExpressionThunk.new;
             $code.wrap-with-thunk($thunk);
             $thunk.IMPL-SET-COMPILED-ALONE;
@@ -5328,20 +5332,26 @@ class RakuAST::Node {
             $result := $thunk.meta-object()()
         }
         else {
-            nqp::die('BEGIN time evaluation only supported for simple constructs so far')
+            nqp::die(
+              'BEGIN time evaluation only supported for simple constructs'
+            )
         }
 
         self.IMPL-BOX-VM-VALUE($result)
     }
 
-    method IMPL-BEGIN-TIME-FAILURE(Mu $exception, RakuAST::Resolver $resolver, Mu $code?) {
+    method IMPL-BEGIN-TIME-FAILURE(
+                     Mu $exception,
+      RakuAST::Resolver $resolver,
+                     Mu $code?
+    ) {
         my $ex := $resolver.convert-exception($exception);
 
         # A node evaluating code before it has an origin, such as a package
         # applying its traits, locates the error at that code instead.
         $code.IMPL-LOCATE-UNLOCATED-EXCEPTION($ex)
           if nqp::isconcrete($code)
-          && !(nqp::isconcrete(self) && nqp::isconcrete(self.origin));
+          && nqp::not_i(nqp::isconcrete(self) && nqp::isconcrete(self.origin));
 
         # Can handle it properly
         if nqp::istype(self,RakuAST::CheckTime) {
@@ -5360,10 +5370,8 @@ class RakuAST::Node {
     # evaluates, which needs the QAST context of that call. The flag holds the
     # call's resolver, so a nested compilation, such as an EVAL, does not.
     method IMPL-IN-BEGIN-TIME-CALL(str $flag) {
-        my $resolver := nqp::getlexdyn($flag);
-        !nqp::isnull($resolver)
-          && nqp::isconcrete($resolver)
-          && nqp::eqaddr($resolver, nqp::getlexdyn('$*R')) ?? True !! False
+        nqp::isconcrete(my $resolver := nqp::getlexdyn($flag))
+          && nqp::eqaddr($resolver,nqp::getlexdyn('$*R'))
     }
 
     method IMPL-CAN-COMPILE-OPERANDS() {

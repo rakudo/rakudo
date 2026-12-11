@@ -4735,22 +4735,20 @@ class RakuAST::Node {
     # the resolved package as its value where evaluating it produces that
     # package's stash.
     method IMPL-FOLDABLE-OPERAND(Mu $operand) {
-        return 0 unless nqp::isconcrete($operand);
-        return 1 if nqp::istype($operand, RakuAST::Literal);
-        if nqp::istype($operand, RakuAST::QuotedString)
-            || nqp::istype($operand, RakuAST::Term::Enum) {
-            return $operand.has-compile-time-value ?? 1 !! 0;
-        }
-        if nqp::istype($operand, RakuAST::Term::Name) {
-            return $operand.is-resolved
-                && self.IMPL-CONSTANT-RESOLUTION($operand.resolution)
-                && !$operand.name.is-package-lookup ?? 1 !! 0;
-        }
-        if nqp::istype($operand, RakuAST::Var::Lexical) {
-            return $operand.is-resolved
-                && self.IMPL-CONSTANT-RESOLUTION($operand.resolution) ?? 1 !! 0;
-        }
-        0
+        nqp::isconcrete($operand)
+          ?? nqp::istype($operand, RakuAST::Literal)
+            ?? 1
+            !! nqp::istype($operand,RakuAST::QuotedString)
+                 || nqp::istype($operand,RakuAST::Term::Enum)
+              ?? $operand.has-compile-time-value
+              !! nqp::istype($operand,RakuAST::Term::Name)
+                ?? $operand.is-resolved
+                     && self.IMPL-CONSTANT-RESOLUTION($operand.resolution)
+                     && nqp::not_i($operand.name.is-package-lookup)
+                !! nqp::istype($operand,RakuAST::Var::Lexical)
+                     && $operand.is-resolved
+                     && self.IMPL-CONSTANT-RESOLUTION($operand.resolution)
+          !! 0
     }
 
     # Whether a resolution is a genuinely constant declaration, whose
@@ -4761,12 +4759,11 @@ class RakuAST::Node {
     # imports as its Scalar container, whose value a later assignment can
     # replace.
     method IMPL-CONSTANT-RESOLUTION(Mu $decl) {
-        (nqp::istype($decl, RakuAST::VarDeclaration::Constant)
-          || nqp::istype($decl, RakuAST::VarDeclaration::Implicit::EnumValue)
-          || nqp::istype($decl, RakuAST::Declaration::External::Constant)
-          || nqp::istype($decl, RakuAST::Declaration::ResolvedConstant))
-          && !nqp::iscont($decl.compile-time-value)
-            ?? 1 !! 0
+        (nqp::istype($decl,RakuAST::VarDeclaration::Constant)
+          || nqp::istype($decl,RakuAST::VarDeclaration::Implicit::EnumValue)
+          || nqp::istype($decl,RakuAST::Declaration::External::Constant)
+          || nqp::istype($decl,RakuAST::Declaration::ResolvedConstant))
+          && nqp::not_i(nqp::iscont($decl.compile-time-value))
     }
 
     # Whether a branch can be removed from the tree. The running program would
@@ -4782,43 +4779,76 @@ class RakuAST::Node {
     # has registered a code object for each block in it, and the unit must
     # still emit every one of them, so a branch holding such code is kept.
     method IMPL-DROPPABLE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::Declaration);
-        return 0 if nqp::istype($node, RakuAST::Code) && $node.IMPL-HAS-QAST-BLOCK;
-        return self.IMPL-NO-FORMED-CODE($node)
-            if nqp::istype($node, RakuAST::LexicalScope);
-        my int $droppable := 1;
-        $node.visit-children(-> $child {
-            $droppable := 0 unless self.IMPL-DROPPABLE($child);
-        });
-        $droppable
+        if nqp::isconcrete($node) {
+            if nqp::istype($node, RakuAST::Declaration)
+              || (nqp::istype($node,RakuAST::Code)
+                   && $node.IMPL-HAS-QAST-BLOCK
+                 ) {
+                0
+            }
+            elsif nqp::istype($node, RakuAST::LexicalScope) {
+                self.IMPL-NO-FORMED-CODE($node)
+            }
+            else {
+                my int $droppable := 1;
+                $node.visit-children(-> $child {
+                    $droppable := 0
+                      unless $droppable && self.IMPL-DROPPABLE($child);
+                });
+                $droppable
+            }
+        }
+        else {
+            1
+        }
     }
 
     # The compile time value of a node, which evaluating the node gives or
     # clones, or null when it has none or may give something else, as a
     # container declaration, an enum declaration and a statement prefix do.
     method IMPL-EVALUATED-VALUE(Mu $node) {
-        return nqp::null()
-          unless $node.has-compile-time-value && self.IMPL-GIVES-COMPILE-TIME-VALUE($node);
-        my $value := $node.maybe-compile-time-value;
-        nqp::iscont($value) ?? nqp::null() !! $value
+        $node.has-compile-time-value
+          && self.IMPL-GIVES-COMPILE-TIME-VALUE($node)
+          ?? nqp::iscont(my $value := $node.maybe-compile-time-value)
+            ?? nqp::null
+            !! $value
+          !! nqp::null
     }
 
     # Whether what the node holds outside its scopes is known to give its
     # compile time value. Of the declarations only a scope or a constant is,
     # and a statement prefix, which runs its code, is not.
     method IMPL-GIVES-COMPILE-TIME-VALUE(Mu $node) {
-        return 1 unless nqp::isconcrete($node);
-        return 0 if nqp::istype($node, RakuAST::StatementPrefix);
-        return 0 unless $node.IMPL-EVALUATES-TO-COMPILE-TIME-VALUE;
-        return 1 if nqp::istype($node, RakuAST::LexicalScope)
-          || nqp::istype($node, RakuAST::VarDeclaration::Constant);
-        return 0 if nqp::istype($node, RakuAST::Declaration);
-        my int $gives := 1;
-        $node.visit-children(-> $child {
-            $gives := 0 if $gives && !self.IMPL-GIVES-COMPILE-TIME-VALUE($child);
-        });
-        $gives
+        if nqp::isconcrete($node) {
+            if nqp::istype($node,RakuAST::StatementPrefix) {
+                0
+            }
+            elsif $node.IMPL-EVALUATES-TO-COMPILE-TIME-VALUE {
+                if nqp::istype($node,RakuAST::LexicalScope)
+                  || nqp::istype($node,RakuAST::VarDeclaration::Constant) {
+                    1
+                }
+                elsif nqp::istype($node,RakuAST::Declaration) {
+                    0
+                }
+                else {
+                    my int $gives := 1;
+                    $node.visit-children(-> $child {
+                        $gives := 0
+                          if $gives
+                          && !self.IMPL-GIVES-COMPILE-TIME-VALUE($child);
+                    });
+                    $gives
+                }
+            }
+            else {
+                0
+            }
+        }
+        else {
+            1
+        }
+
     }
 
     # Whether evaluating the node itself gives its compile time value, as a

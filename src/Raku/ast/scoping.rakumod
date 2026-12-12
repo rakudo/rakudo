@@ -1443,8 +1443,9 @@ class RakuAST::Declaration::ResolvedConstant
 
     method new(Mu :$compile-time-value! is raw) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Declaration::ResolvedConstant,
-            '$!compile-time-value', $compile-time-value);
+        nqp::bindattr($obj,RakuAST::Declaration::ResolvedConstant,
+          '$!compile-time-value',$compile-time-value
+        );
         $obj
     }
 
@@ -1457,16 +1458,14 @@ class RakuAST::Declaration::ResolvedConstant
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $value := $!compile-time-value;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 
     method default-scope() { 'package' }
 
     method allowed-scopes() { self.IMPL-WRAP-LIST(['package']) }
 
-    method IMPL-CAN-INTERPRET() {
-        True
-    }
+    method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         $!compile-time-value
@@ -1484,21 +1483,11 @@ role RakuAST::Lookup {
     # the call at run time, and the reference stays without the mark.
     has int $!value-args;
 
-    method IMPL-SET-VALUE-ARGS(int $on) {
-        nqp::bindattr_i(self, RakuAST::Lookup, '$!value-args', $on)
-    }
-
     # Set by the optimize pass when the name is bound once, so a call
     # through this lookup finds its callee by a static lookup, which the
     # VM may resolve a single time. An operator or call lookup keeps its
     # own mark and answers the call op from that.
     has int $!static-lookup;
-
-    method IMPL-SET-STATIC-LOOKUP(int $on) {
-        nqp::bindattr_i(self, RakuAST::Lookup, '$!static-lookup', $on)
-    }
-
-    method IMPL-CALL-OP() { $!static-lookup ?? 'callstatic' !! 'call' }
 
     # Set when a heredoc body may not use a name the lookup resolves, to 1
     # when it is hidden where the body is written, 2 when it is ambiguous, 3
@@ -1506,45 +1495,7 @@ role RakuAST::Lookup {
     has int $!heredoc-refused;
     has str $!heredoc-refused-name;
 
-    # Notes why the heredoc body being parsed may not use the name. The
-    # lookup then takes no resolution, also not at check time.
-    method IMPL-HEREDOC-REFUSE(str $refusal, str $name) {
-        unless $!heredoc-refused {
-            nqp::bindattr_i(self, RakuAST::Lookup, '$!heredoc-refused',
-              $refusal eq 'hidden' ?? 1 !! $refusal eq 'ambiguous' ?? 2 !! 3);
-            nqp::bindattr_s(self, RakuAST::Lookup, '$!heredoc-refused-name', $name);
-        }
-        Nil
-    }
-
-    # Notes why the heredoc body being parsed may not use a name the lookup
-    # does not resolve itself, if so.
-    method IMPL-NOTE-HEREDOC-REFUSAL(RakuAST::Resolver $resolver, str $name) {
-        my str $refusal := $resolver.IMPL-HEREDOC-REFUSED($name);
-        self.IMPL-HEREDOC-REFUSE($refusal, $name) if $refusal;
-        Nil
-    }
-
-    method IMPL-HEREDOC-SYMBOL(str $name) { $name }
-
-    # Reports a name a heredoc body may not use. One that is not declared
-    # where the heredoc starts is left to be reported as undeclared.
-    method IMPL-HEREDOC-REPORT(RakuAST::Resolver $resolver) {
-        my int $refused := $!heredoc-refused;
-        if $refused == 1 || $refused == 2 {
-            my $ex := $resolver.build-exception($refused == 1
-                ?? 'X::Syntax::Heredoc::HiddenName'
-                !! 'X::Syntax::Heredoc::AmbiguousName',
-              :symbol(self.IMPL-HEREDOC-SYMBOL($!heredoc-refused-name)));
-            self.IMPL-LOCATE-EXCEPTION($ex);
-            $resolver.add-sorry($ex);
-            nqp::bindattr_i(self, RakuAST::Lookup, '$!heredoc-refused', 4);
-        }
-        $refused == 1 || $refused == 2 || $refused == 4
-    }
-
     method needs-resolution() { True }
-
     method is-resolved(--> Bool) { nqp::isconcrete($!resolution) }
 
     method resolution() {
@@ -1563,23 +1514,82 @@ role RakuAST::Lookup {
     }
 
     method set-resolution(RakuAST::Node $resolution) {
-        nqp::bindattr(self, RakuAST::Lookup, '$!resolution', $resolution)
+        nqp::bindattr(self, RakuAST::Lookup,'$!resolution',$resolution)
           unless $!heredoc-refused;
+    }
+
+    # Notes why the heredoc body being parsed may not use a name the lookup
+    # does not resolve itself, if so.
+    method IMPL-NOTE-HEREDOC-REFUSAL(RakuAST::Resolver $resolver, str $name) {
+        my str $refusal := $resolver.IMPL-HEREDOC-REFUSED($name);
+        self.IMPL-HEREDOC-REFUSE($refusal, $name) if $refusal;
+        Nil
+    }
+
+    method IMPL-SET-VALUE-ARGS(int $on) {
+        nqp::bindattr_i(self,RakuAST::Lookup,'$!value-args',$on)
+    }
+
+    method IMPL-SET-STATIC-LOOKUP(int $on) {
+        nqp::bindattr_i(self,RakuAST::Lookup,'$!static-lookup',$on)
+    }
+
+    method IMPL-CALL-OP() { $!static-lookup ?? 'callstatic' !! 'call' }
+
+    # Notes why the heredoc body being parsed may not use the name. The
+    # lookup then takes no resolution, also not at check time.
+    method IMPL-HEREDOC-REFUSE(str $refusal, str $name) {
+        unless $!heredoc-refused {
+            nqp::bindattr_i(self,RakuAST::Lookup,'$!heredoc-refused',
+              $refusal eq 'hidden' ?? 1 !! $refusal eq 'ambiguous' ?? 2 !! 3);
+            nqp::bindattr_s(self,RakuAST::Lookup,'$!heredoc-refused-name',
+              $name
+            );
+        }
+        Nil
+    }
+
+    method IMPL-HEREDOC-SYMBOL(str $name) { $name }
+
+    # Reports a name a heredoc body may not use. One that is not declared
+    # where the heredoc starts is left to be reported as undeclared.
+    method IMPL-HEREDOC-REPORT(RakuAST::Resolver $resolver) {
+        my int $refused := $!heredoc-refused;
+        if $refused == 1 || $refused == 2 {
+            my $ex := $resolver.build-exception($refused == 1
+                ?? 'X::Syntax::Heredoc::HiddenName'
+                !! 'X::Syntax::Heredoc::AmbiguousName',
+              :symbol(self.IMPL-HEREDOC-SYMBOL($!heredoc-refused-name))
+            );
+            self.IMPL-LOCATE-EXCEPTION($ex);
+            $resolver.add-sorry($ex);
+            nqp::bindattr_i(self,RakuAST::Lookup,'$!heredoc-refused',4);
+        }
+        $refused == 1 || $refused == 2 || $refused == 4
     }
 
     # Whether the lookup resolves to the value the name has in the setting.
     method IMPL-RESOLVES-TO-SETTING(str $name) {
-        return False unless nqp::isconcrete($!resolution)
-          && nqp::istype($!resolution, RakuAST::CompileTimeValue);
-        return True if nqp::istype($!resolution, RakuAST::Declaration::External::Setting)
-          && $!resolution.lexical-name eq $name;
+        my $resolution := $!resolution;
+        return False
+          unless nqp::isconcrete($resolution)
+          && nqp::istype($resolution,RakuAST::CompileTimeValue);
+
+        return True
+          if nqp::istype($resolution,RakuAST::Declaration::External::Setting)
+          && $resolution.lexical-name eq $name;
+
         my $resolver := nqp::getlexdyn('$*R');
-        return False if nqp::isnull($resolver) || !nqp::isconcrete($resolver);
+        return False if nqp::isnull($resolver)
+          || nqp::not_i(nqp::isconcrete($resolver));
+
         my $setting := $resolver.resolve-lexical-constant-in-setting($name);
-        nqp::isconcrete($setting) && nqp::istype($setting, RakuAST::CompileTimeValue)
-          && nqp::eqaddr($!resolution.compile-time-value, $setting.compile-time-value)
-          ?? True
-          !! False
+        nqp::isconcrete($setting)
+          && nqp::istype($setting,RakuAST::CompileTimeValue)
+          && nqp::eqaddr(
+               $resolution.compile-time-value,
+               $setting.compile-time-value
+             )
     }
 
     # Given a resolved routine and the compile-time argument types and native
@@ -1589,26 +1599,31 @@ role RakuAST::Lookup {
     # literal exactly as the call site passes it: native when paired with a
     # native argument, the boxed value otherwise.
     method IMPL-NATIVE-RETURN-TYPE($routine, @types, @flags) {
-        my $callee := NQPMu;
-        if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher {
+        my $callee;  # defaults to NQPMu
+
+        if nqp::can($routine,'is_dispatcher') && $routine.is_dispatcher {
             if $routine.onlystar {
                 my @result := $routine.analyze_dispatch(@types, @flags);
-                $callee := @result && @result[0] == 1 ?? @result[1] !! NQPMu;
+                $callee := nqp::atpos(@result,1)
+                  if nqp::iseq_i(nqp::atpos(@result,0),1);
             }
-        }
+        }   
+
         elsif nqp::can($routine, 'signature') {
-            $callee := nqp::p6trialbind($routine.signature, @types, @flags) == 1
-                ?? $routine
-                !! NQPMu;
+            $callee := $routine if nqp::iseq_i(
+              nqp::p6trialbind($routine.signature,@types,@flags),1
+            );
         }
-        if $callee && nqp::can($callee, 'returns') {
-            # An `is rw` routine yields an assignable container, not a value to
-            # unbox. Leave its result alone so lvalue use keeps working.
-            return NQPMu if nqp::can($callee, 'rw') && $callee.rw;
-            my $ret := $callee.returns;
-            return $ret if nqp::objprimspec($ret);
-        }
-        NQPMu
+
+        # An `is rw` routine yields an assignable container, not a value to
+        # unbox. Leave its result alone so lvalue use keeps working.
+        nqp::can($callee,'returns')  # fails for NQPMu
+          ?? nqp::can($callee,'rw') && $callee.rw
+            ?? NQPMu
+            !! nqp::objprimspec(my $ret := $callee.returns)
+              ?? $ret
+              !! NQPMu
+          !! NQPMu
     }
 
     # Attach a settled native return type to a call. The bare call stays the
@@ -1620,18 +1635,17 @@ role RakuAST::Lookup {
         my $native := $call.shallow_clone;
         $native.returns($type);
         QAST::Want.new(:named($call.named),
-            $call,
-            'Ii', $native,
-            'Nn', $native,
-            'Ss', $native)
+          $call,
+          'Ii', $native,
+          'Nn', $native,
+          'Ss', $native
+        )
     }
 
     # Returns information to report in an X::Undeclared::Symbols exception.
     # Returns Nil if it should not be reported there, otherwise should be
     # an instance of RakuAST::UndeclaredSymbolDescription.
-    method undeclared-symbol-details() {
-        Nil
-    }
+    method undeclared-symbol-details() { Nil }
 
     # Native variable arguments compile to lexicalref/attributeref scope so
     # a callee with an "is rw" parameter can write back through them. When
@@ -1651,15 +1665,20 @@ role RakuAST::Lookup {
     # link before it.
     method IMPL-SIMPLIFY-REF-ARGS(Mu $call) {
         return $call if $*COMPILING_CORE_SETTING || !$!value-args;
-        return $call unless self.is-resolved
-            && nqp::istype(self.resolution, RakuAST::CompileTimeValue);
+
+        return $call
+          unless self.is-resolved
+          && nqp::istype(self.resolution,RakuAST::CompileTimeValue);
+
         my $routine := self.resolution.compile-time-value;
-        return $call unless nqp::isconcrete($routine)
-            && nqp::istype($routine, Code);
+        return $call
+          unless nqp::isconcrete($routine)
+          && nqp::istype($routine,Code);
 
         # The callee is the first child when the call is not made by name.
         my int $start := $call.name ?? 0 !! 1;
-        my int $n := nqp::elems($call.list);
+        my int $n     := $call.elems;
+
         # The positional count decides which candidates the call can
         # reach. A flattened argument makes it, and the positions of the
         # arguments after it, unknowable at compile time.
@@ -1671,9 +1690,15 @@ role RakuAST::Lookup {
             my $arg := $call.list[$scan];
             $flat := 1 if $arg.flat;
             unless $arg.named {
-                nqp::push(@object-args, !$flat && (nqp::istype($arg, QAST::WVal)
-                    || nqp::istype($arg, QAST::Var) && !$arg.decl
-                        && !nqp::objprimspec($arg.returns)) ?? 1 !! 0);
+                nqp::push(
+                  @object-args,
+                  !$flat
+                    && (nqp::istype($arg, QAST::WVal)
+                         || nqp::istype($arg, QAST::Var)
+                         && !$arg.decl
+                         && nqp::not_i(nqp::objprimspec($arg.returns))
+                       )
+                );
                 ++$positionals;
             }
             ++$scan;

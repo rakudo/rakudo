@@ -567,7 +567,8 @@ class RakuAST::Node {
     method find-nodes(
         Mu  $type,       # type to select on
       Code :$condition,  # condition to perform (if concrete)
-        Mu :$stopper     # type/code to prevent going deeper
+        Mu :$stopper,    # type/code to prevent going deeper
+        Mu :$dontwrap
     ) {
 
         # Variables that need visibility from collectors
@@ -634,7 +635,9 @@ class RakuAST::Node {
         }
 
         # Return the result in HLL format
-        self.IMPL-WRAP-LIST(@result)
+        $dontwrap
+          ?? @result
+          !! self.IMPL-WRAP-LIST(@result)
     }
 
     # Visit the AST starting at the current node. Call the callback for each

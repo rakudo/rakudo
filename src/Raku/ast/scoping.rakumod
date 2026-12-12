@@ -551,66 +551,87 @@ role RakuAST::LexicalScope
 
     # Check the declarations of the scope, which a node with more to
     # check at CHECK time calls from its own PERFORM-CHECK.
-    method IMPL-CHECK-DECLARATIONS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-CHECK-DECLARATIONS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my %lookup;
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
             my $lexical-name := $_.lexical-name;
-            if $lexical-name && !($_ =:= self) {
+            if $lexical-name && nqp::not_i(nqp::eqaddr($_,self)) {
                 if nqp::existskey(%lookup, $lexical-name) {
-                    my $prev := %lookup{$lexical-name};
+                    my $prev := nqp::atkey(%lookup,$lexical-name);
+
                     # A routine that follows a stub of its name rebinds the
                     # stub's lexical rather than declaring a second one.
-                    if nqp::istype($prev, RakuAST::Routine) && $prev.is-stub {
+                    if nqp::istype($prev,RakuAST::Routine)
+                      && $prev.is-stub {
                         $_.set-replace-stub(True)
-                          if nqp::can($_, 'set-replace-stub') && $_.multiness ne 'multi';
-                        %lookup{$lexical-name} := $_;
+                          if nqp::can($_,'set-replace-stub')
+                          && $_.multiness ne 'multi';
+                        nqp::bindkey(%lookup,$lexical-name,$_);
                     }
+
                     # The lexicals a scope declares for itself are not in
                     # scope as its body is parsed, so the parser cannot
                     # report a redeclaration of one and this does.
-                    elsif nqp::istype($prev, RakuAST::VarDeclaration::Implicit)
+                    elsif nqp::istype($prev,RakuAST::VarDeclaration::Implicit)
                       && $_.report-redeclaration {
-                        my $exception := $resolver.build-exception:
-                          'X::Redeclaration', :symbol($lexical-name);
+                        my $exception := $resolver.build-exception(
+                          'X::Redeclaration', :symbol($lexical-name)
+                        );
+
                         # This scope is popped by the time its own check
                         # runs, so its pragmas are read from it and the
                         # resolver is asked only for the outer ones.
-                        my $fatal := nqp::isconcrete($!fatal)
-                          ?? $!fatal
-                          !! $resolver.find-scope-property(-> $scope { $scope.fatal });
+                        my $fatal := $!fatal
+                          // $resolver.find-scope-property(-> $scope {
+                                 $scope.fatal
+                             });
+
                         # A declaration that cannot name the lexical takes
                         # it, and the scope gives its own up. A block cannot
                         # give up a topic it takes as a parameter.
                         my int $refused := !$_.shares-implicit
-                          && nqp::istype($prev,
-                               RakuAST::VarDeclaration::Implicit::BlockTopic)
+                          && nqp::istype(
+                               $prev,
+                               RakuAST::VarDeclaration::Implicit::BlockTopic
+                             )
                           && ($prev.parameter || $prev.exception);
+
                         $prev.IMPL-SET-UNUSED
-                          if !$_.shares-implicit && !$refused;
+                          if !$_.shares-implicit && nqp::not_i($refused);
+
                         if $fatal || $refused {
                             $_.add-sorry($exception);
                         }
                         else {
-                            my $tell-worries := nqp::isconcrete($!tell-worries)
-                              ?? $!tell-worries
-                              !! $resolver.find-scope-property(-> $scope { $scope.tell-worries });
+                            my $tell-worries := $!tell-worries
+                              // $resolver.find-scope-property(-> $scope {
+                                      $scope.tell-worries
+                                 });
                             $_.add-worry($exception)
-                              if !nqp::isconcrete($tell-worries) || $tell-worries;
+                              if nqp::not_i(nqp::isconcrete($tell-worries))
+                              || $tell-worries;
                         }
+
                         $resolver.add-node-with-check-time-problems($_)
                           if $_.has-check-time-problems;
-                        %lookup{$lexical-name} := $_;
+                        nqp::bindkey(%lookup,$lexical-name,$_);
                     }
                     else {
-                        self.add-worry:
-                          $resolver.build-exception: 'X::Redeclaration',
-                            :symbol($_.declaration-name), :what($_.declaration-kind)
-                        # It will be two worries for var declaration, so skip one, not sure about others.
-                        unless nqp::istype($_, RakuAST::VarDeclaration);
+                        # It will be two worries for var declaration,
+                        # so skip one, not sure about others.
+                        self.add-worry(
+                          $resolver.build-exception('X::Redeclaration',
+                            :symbol($_.declaration-name),
+                            :what($_.declaration-kind)
+                          )
+                        ) unless nqp::istype($_,RakuAST::VarDeclaration);
                     }
                 }
                 else {
-                    %lookup{$lexical-name} := $_;
+                    nqp::bindkey(%lookup,$lexical-name,$_);
                 }
             }
         }
@@ -618,77 +639,98 @@ role RakuAST::LexicalScope
         for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
             my $lexical-name := $_.lexical-name;
             if $lexical-name {
-                if nqp::existskey(%lookup, $lexical-name) {
-                    my $shadower := %lookup{$lexical-name};
-                    unless $shadower =:= $_ {
-                        my $imported := nqp::istype($_, RakuAST::Declaration::Import)
-                          ?? $_.compile-time-value !! Nil;
-                        if $imported && nqp::can($imported, 'yada') && $imported.yada
-                          && nqp::can($shadower, 'set-replace-stub') {
-                            # A routine declaration that shadows an imported stub of
-                            # the same name reuses the imported lexical slot rather
-                            # than declaring its own.
+                if nqp::existskey(%lookup,$lexical-name) {
+                    my $shadower := nqp::atkey(%lookup,$lexical-name);
+                    unless nqp::eqaddr($shadower,$_) {
+                        my $imported := nqp::istype(
+                          $_,RakuAST::Declaration::Import
+                        ) ?? $_.compile-time-value
+                          !! Nil;
+
+                        if $imported
+                          && nqp::can($imported,'yada')
+                          && $imported.yada
+                          && nqp::can($shadower,'set-replace-stub') {
+                            # A routine declaration that shadows an imported
+                            # stub of the same name reuses the imported lexical
+                            # slot rather than declaring its own.
                             $shadower.set-replace-stub(True);
                         }
                         else {
                             # The parser reports a redeclaration it found
                             # already declared. What is left here is a
                             # placeholder that follows the declaration.
-                            if nqp::istype($_, RakuAST::VarDeclaration::Placeholder) {
+                            if nqp::istype(
+                              $_,RakuAST::VarDeclaration::Placeholder
+                            ) {
                                 # A method takes no placeholder parameter
                                 # other than the `%_` it always has.
                                 self.add-sorry(
-                                  $resolver.build-exception: 'X::Redeclaration',
+                                  $resolver.build-exception('X::Redeclaration',
                                     # A placeholder is named as it is
                                     # written, twigil and all.
                                     :symbol($_.declared-name),
                                     :what($_.declaration-kind),
                                     :postfix('as a placeholder parameter')
+                                  )
                                 ) if $shadower.report-redeclaration
-                                  || nqp::istype(self, RakuAST::Method)
-                                     && $_.lexical-name ne '%_';
+                                  || nqp::istype(self,RakuAST::Method)
+                                       && $_.lexical-name ne '%_';
                             }
                             else {
-                                self.add-sorry:
-                                  $resolver.build-exception: 'X::Redeclaration',
+                                self.add-sorry(
+                                  $resolver.build-exception('X::Redeclaration',
                                     :symbol($_.declaration-name),
                                     :what($_.declaration-kind),
-                                    :postfix('');
+                                    :postfix('')
+                                  )
+                                );
                             }
                         }
                     }
                 }
                 else {
-                    %lookup{$lexical-name} := $_;
+                    nqp::bindkey(%lookup,$lexical-name,$_);
                 }
             }
         }
-        # Check for variables that are declared after they have already been used.
-        # That's possible with dynamics and with variables also declared in outer scope.
+        # Check for variables that are declared after they have already
+        # been used.  That's possible with dynamics and with variables
+        # also declared in outer scope.
         my %declarations;
-        while $!variables-cache {
-            my $var := nqp::pop($!variables-cache);
-            if nqp::istype($var, RakuAST::Declaration) {
+        my $variables-cache := $!variables-cache;
+        while nqp::elems($variables-cache) {
+            my $var := nqp::pop($variables-cache);
+
+            if nqp::istype($var,RakuAST::Declaration) {
                 # A lexical the scope makes exists from its entry, so a use
                 # above a declaration that names it is not a use before it.
-                %declarations{$var.lexical-name} := $var
-                  if $var.report-redeclaration && !$var.shares-implicit;
+                nqp::bindkey(%declarations,$var.lexical-name,$var)
+                  if $var.report-redeclaration
+                  && !$var.shares-implicit;
             }
             else {
-                if $var.is-resolved && nqp::existskey(%declarations, $var.name) {
-                    my $decl := %declarations{$var.name};
-                    if nqp::istype($decl, RakuAST::VarDeclaration::Placeholder) {
-                        $decl.add-sorry:
-                            $resolver.build-exception: 'X::Placeholder::NonPlaceholder',
-                                :placeholder($decl.declared-name),
-                                :variable_name($var.name),
-                                :decl(self.declarator // ''),
+                if $var.is-resolved
+                  && nqp::existskey(%declarations,$var.name) {
+                    my $decl := nqp::atkey(%declarations,$var.name);
+
+                    if nqp::istype($decl,RakuAST::VarDeclaration::Placeholder) {
+                        $decl.add-sorry(
+                          $resolver.build-exception(
+                            'X::Placeholder::NonPlaceholder',
+                            :placeholder($decl.declared-name),
+                            :variable_name($var.name),
+                            :decl(self.declarator // '')
+                          )
+                        )
                     }
                     else {
-                        $decl.add-sorry:
-                            $resolver.build-exception:
-                                $var.postdeclaration-exception-name,
-                                :symbol($decl.lexical-name);
+                        $decl.add-sorry(
+                          $resolver.build-exception(
+                            $var.postdeclaration-exception-name,
+                            :symbol($decl.lexical-name)
+                          )
+                        );
                     }
                     $resolver.add-node-with-check-time-problems($decl);
                 }
@@ -713,14 +755,21 @@ role RakuAST::LexicalScope
         for $!catch-handlers // [] {
             $scope.attach-catch-handler($_);
         }
-        nqp::bindattr(self, RakuAST::LexicalScope, '$!catch-handlers', nqp::null());
+        nqp::bindattr(self,RakuAST::LexicalScope,
+          '$!catch-handlers',nqp::null
+        );
         for $!control-handlers // [] {
             $scope.attach-control-handler($_);
         }
-        nqp::bindattr(self, RakuAST::LexicalScope, '$!control-handlers', nqp::null());
+        nqp::bindattr(self,RakuAST::LexicalScope,
+          '$!control-handlers',nqp::null
+        );
+
         if $!need-succeed-handler {
-            nqp::bindattr_i(self, RakuAST::LexicalScope, '$!need-succeed-handler', 0);
-            $scope.require-succeed-handler();
+            nqp::bindattr_i(self,RakuAST::LexicalScope,
+              '$!need-succeed-handler',0
+            );
+            $scope.require-succeed-handler;
             True
         }
         else {
@@ -728,58 +777,66 @@ role RakuAST::LexicalScope
         }
     }
 
-    method IMPL-WRAP-SCOPE-HANDLER-QAST(RakuAST::IMPL::QASTContext $context, Mu $statements,
-                                        Bool :$is-handler) {
+    method IMPL-WRAP-SCOPE-HANDLER-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $statements,
+                            Bool :$is-handler
+    ) {
         if $!topic-on-fallthrough {
             $statements := QAST::Stmts.new(
-                $statements,
-                QAST::Var.new( :name('$_'), :scope('lexical') )
+              $statements,
+              QAST::Var.new(:name('$_'), :scope<lexical>)
             );
         }
 
         # If it's an exception handler, add rethrow logic.
         if $is-handler {
             $statements := QAST::Stmts.new(
-                # Set up a generic exception rethrow, so that exception handlers
-                # from unwanted frames will get skipped if the code in our handler
-                # throws an exception.
-                QAST::Op.new(
-                    :op('handle'),
-                    $statements,
-                    'CATCH',
-                    QAST::Op.new(
-                        :op('rethrow'),
-                        QAST::Op.new( :op('exception') )
-                    )
+                # Set up a generic exception rethrow, so that exception
+                # handlers from unwanted frames will get skipped if the
+                # code in our handler throws an exception.
+                QAST::Op.new(:op<handle>,
+                  $statements,
+                  'CATCH',
+                  QAST::Op.new(:op<rethrow>,
+                    QAST::Op.new(:op<exception>)
+                  )
                 ),
-                # Otherwise, rethrow the exception if we reach the end of the handler
-                # without `succeed`ing (that handler is wrapped outside of this one,
-                # just below)
-                QAST::Op.new(
-                    :op('rethrow'),
-                    QAST::Var.new( :name('EXCEPTION'), :scope('local') )
+                # Otherwise, rethrow the exception if we reach the end of
+                # the handler without `succeed`ing (that handler is
+                # wrapped outside of this one, just below)
+                QAST::Op.new(:op<rethrow>,
+                  QAST::Var.new(:name<EXCEPTION>, :scope<local>)
                 )
             );
         }
 
         # Now wrap our own handlers.
         if $!need-succeed-handler || $!catch-handlers || $!control-handlers {
-            my $handle := QAST::Op.new( :op('handle'), $statements );
+            my $handle := QAST::Op.new(:op<handle>, $statements);
+
             if $!need-succeed-handler {
                 $handle.push('SUCCEED');
-                my $payload := QAST::Op.new( :op('getpayload'), QAST::Op.new( :op('exception') ) );
-                $handle.push(QAST::Op.new( :op('p6return'), $!nil-on-succeed
+                my $payload := QAST::Op.new(:op<getpayload>,
+                  QAST::Op.new(:op<exception>)
+                );
+
+                $handle.push(
+                  QAST::Op.new(:op<p6return>,
+                  $!nil-on-succeed
                     ?? QAST::Stmts.new(
-                           QAST::Op.new( :op('p6sink'), $payload ),
-                           QAST::WVal.new( :value(Nil) ))
-                    !! $payload ));
+                         QAST::Op.new(:op<p6sink>, $payload),
+                         QAST::WVal.new(:value(Nil))
+                       )
+                    !! $payload
+                  )
+                );
             }
-            if $!catch-handlers {
-                self.IMPL-ADD-HANDLER($handle, 'CATCH');
-            }
-            if $!control-handlers {
-                self.IMPL-ADD-HANDLER($handle, 'CONTROL');
-            }
+            self.IMPL-ADD-HANDLER($handle, 'CATCH')
+              if $!catch-handlers;
+            self.IMPL-ADD-HANDLER($handle, 'CONTROL')
+              if $!control-handlers;
+
             $handle
         }
         else {

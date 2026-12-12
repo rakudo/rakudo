@@ -1141,26 +1141,38 @@ class RakuAST::Declaration::External
 {
     has str $.lexical-name;
     has Mu $!native-type;
-    has Mu $.maybe-compile-time-value; # Must not be assumed constant in this base-class.
 
-    method new(str :$lexical-name, Mu :$native-type, Mu :$maybe-compile-time-value is raw) {
+    # Must not be assumed constant in this base-class.
+    has Mu $.maybe-compile-time-value;
+
+    method new(
+      str :$lexical-name,
+       Mu :$native-type,
+       Mu :$maybe-compile-time-value is raw
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::External, '$!lexical-name', $lexical-name);
-        nqp::bindattr($obj, RakuAST::Declaration::External, '$!native-type', $native-type);
-        nqp::bindattr($obj, RakuAST::Declaration::External,
-            '$!maybe-compile-time-value', $maybe-compile-time-value);
+        nqp::bindattr_s($obj,RakuAST::Declaration::External,
+          '$!lexical-name',$lexical-name
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::External,
+          '$!native-type',$native-type
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::External,
+          '$!maybe-compile-time-value',$maybe-compile-time-value
+        );
         $obj
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        my str $scope := 'lexical';
-        unless $rvalue {
-            # Potentially l-value native lookups need a lexicalref.
-            if nqp::objprimspec($!native-type) {
-                $scope := 'lexicalref';
-            }
-        }
-        QAST::Var.new( :name($!lexical-name), :$scope, :returns($!native-type) )
+        my $returns := $!native-type;
+        QAST::Var.new(:name($!lexical-name),
+          # Potentially l-value native lookups need a lexicalref.
+          :scope(nqp::objprimspec($returns) && !$rvalue
+            ?? 'lexicalref'
+            !! 'lexical'
+          ),
+          :$returns
+        )
     }
 
     method default-scope() { 'my' }
@@ -1176,38 +1188,54 @@ class RakuAST::Declaration::External
 
 role RakuAST::Declaration::Mergeable {
     method is-stub() {
-        return True if nqp::istype(self, RakuAST::Declaration::LexicalPackage) && self.package-is-stub;
-        my $how  := self.return-type.HOW;
-        my $name := $how.HOW.name($how);
-        ($name eq 'Metamodel::PackageHOW' || $name eq 'KnowHOW') ?? True !! False
+        if nqp::istype(self,RakuAST::Declaration::LexicalPackage)
+          && self.package-is-stub {
+            True
+        }
+        else {
+            my $how  := self.return-type.HOW;
+            my $name := $how.HOW.name($how);
+            ($name eq 'Metamodel::PackageHOW' || $name eq 'KnowHOW')
+              ?? True
+              !! False
+        }
     }
 
     method merge(RakuAST::Declaration $other, RakuAST::Resolver :$resolver!) {
         my $target := self.compile-time-value;
         my $source := $other.compile-time-value;
 
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
+        my $loader := nqp::gethllsym('Raku','ModuleLoader');
+
         if $other.is-stub {
             # Source is a stub. We can safely merge the symbols
             # from source into the target that's importing them.
-            $other.defuse-stub if nqp::istype($other, RakuAST::Package);
+            $other.defuse-stub if nqp::istype($other,RakuAST::Package);
             $loader.merge_globals($target.WHO, $source.WHO);
         }
+
         elsif self.is-stub {
             # The tricky case: here the interesting package is the
             # one in the module. So we merge the other way around
             # and install that as the result.
-            $*COMPILING_CORE_SETTING == 1
-                ?? $loader.merge_globals(nqp::getattr($source.WHO, Map, '$!storage'), nqp::getattr($target.WHO, Map, '$!storage'))
-                !! $loader.merge_globals($source.WHO, $target.WHO);
+            $*COMPILING_CORE_SETTING
+              ?? $loader.merge_globals(
+                   nqp::getattr($source.WHO,Map,'$!storage'),
+                   nqp::getattr($target.WHO,Map,'$!storage')
+                 )
+              !! $loader.merge_globals($source.WHO, $target.WHO);
             self.set-value($source);
         }
-        elsif nqp::can(self, 'lexical-name') && nqp::eqat(self.lexical-name, '&', 0) {
+
+        elsif nqp::can(self,'lexical-name')
+          && nqp::eqat(self.lexical-name,'&',0) {
+
             # There's already a symbol. However, we may be able to merge
             # if both are multis and have onlystar dispatchers.
-            if nqp::can($target, 'is_dispatcher') && $target.is_dispatcher
-            && nqp::can($source, 'is_dispatcher') && $source.is_dispatcher
-            && $target.onlystar && $source.onlystar {
+            if nqp::can($target,'is_dispatcher') && $target.is_dispatcher
+              && nqp::can($source,'is_dispatcher') && $source.is_dispatcher
+              && $target.onlystar
+              && $source.onlystar {
                 # Replace installed one with a derived one, to avoid any
                 # weird action at a distance.
                 $target := $target.derive_dispatcher;
@@ -1217,12 +1245,11 @@ role RakuAST::Declaration::Mergeable {
                 # duplicates.
                 my %seen;
                 for $target.dispatchees {
-                    %seen{$_.static_id} := $_;
+                    nqp::bindkey(%seen,$_.static_id,$_);
                 }
                 for $source.dispatchees {
-                    unless nqp::existskey(%seen, $_.static_id) {
-                        $target.add_dispatchee($_);
-                    }
+                    $target.add_dispatchee($_)
+                      unless nqp::existskey(%seen,$_.static_id);
                 }
                 return;
             }
@@ -1230,25 +1257,27 @@ role RakuAST::Declaration::Mergeable {
             # "Latest wins" semantics for functions
             self.set-value($source);
         }
-        elsif nqp::can($other, 'lexical-name') && $other.lexical-name eq '%?REQUIRE-SYMBOLS' {
+        elsif nqp::can($other,'lexical-name')
+          && $other.lexical-name eq '%?REQUIRE-SYMBOLS' {
             # Nothing to do - the existing symbol suffices
         }
-        elsif nqp::istype($other, RakuAST::VarDeclaration::Implicit::EnumValue) {
+        elsif nqp::istype($other,RakuAST::VarDeclaration::Implicit::EnumValue) {
             self.set-value(
-                $resolver.build-exception(
-                    'X::PoisonedAlias',
-                    :alias(self.lexical-name),
-                    :package-type<enum>,
-                    :package-name($other.value.HOW.name($other.value)),
-                ).Failure
+              $resolver.build-exception('X::PoisonedAlias',
+                :alias(self.lexical-name),
+                :package-type<enum>,
+                :package-name($other.value.HOW.name($other.value)),
+              ).Failure
             );
         }
         else {
             $resolver.panic(
-                $resolver.build-exception(
-                    'X::Redeclaration',
-                    :symbol(nqp::can(self, 'lexical-name') ?? self.lexical-name !! '')
+              $resolver.build-exception('X::Redeclaration',
+                :symbol(nqp::can(self,'lexical-name')
+                  ?? self.lexical-name
+                  !! ''
                 )
+              )
             );
         }
     }

@@ -1303,7 +1303,7 @@ class RakuAST::Var::Slang
 
     method PERFORM-CHECK(
                RakuAST::Resolver $resolver,
-      RakuAST::IMPL::QASTContext $contexti
+      RakuAST::IMPL::QASTContext $context
     ) {
         True
     }

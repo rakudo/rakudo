@@ -1031,7 +1031,7 @@ class RakuAST::Type::Enum
         my $cur-val := nqp::box_i(-1, Int); # Boxed to support .succ
         if $*COMPILING_CORE_SETTING
             && $!term.semilist.IMPL-IS-SINGLE-EXPRESSION
-            && nqp::istype((my $expression := $!term.IMPL-UNWRAP-LIST($!term.semilist.statements)[0].expression), RakuAST::ApplyListInfix)
+            && nqp::istype((my $expression := $!term.semilist.first-statement.expression), RakuAST::ApplyListInfix)
             && $expression.infix.operator eq ','
         {
             # must handle bootstrapping enums here

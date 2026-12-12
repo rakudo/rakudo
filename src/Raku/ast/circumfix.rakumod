@@ -44,7 +44,7 @@ class RakuAST::Circumfix::Parentheses
     method IMPL-PLAIN-EXPRESSIONS() {
         return nqp::null() unless nqp::istype($!semilist, RakuAST::SemiList);
         my @expressions;
-        for self.IMPL-UNWRAP-LIST($!semilist.statements) {
+        for $!semilist.IMPL-STATEMENTS {
             return nqp::null()
               unless nqp::istype($_, RakuAST::Statement::Expression)
               && !nqp::isconcrete($_.condition-modifier)
@@ -95,7 +95,7 @@ class RakuAST::Circumfix::Parentheses
     method IMPL-FORWARDED-EXPRESSION() {
         if nqp::istype($!semilist, RakuAST::SemiList)
           && $!semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement := self.IMPL-UNWRAP-LIST($!semilist.statements)[0];
+            my $statement := $!semilist.first-statement;
             nqp::isconcrete($statement.condition-modifier)
               || nqp::isconcrete($statement.loop-modifier)
                 ?? Nil

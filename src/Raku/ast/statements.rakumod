@@ -197,7 +197,7 @@ role RakuAST::ForLoopImplementation {
     method IMPL-UNWRAP-RANGE-EXPRESSION(Mu $node) {
         my $expr := $node;
         while nqp::istype($expr, RakuAST::Circumfix::Parentheses) {
-            my @statements := self.IMPL-UNWRAP-LIST($expr.semilist.statements);
+            my @statements := $expr.semilist.IMPL-STATEMENTS;
             last unless nqp::elems(@statements) == 1
                 && nqp::istype(@statements[0], RakuAST::Statement::Expression);
             $expr := @statements[0].expression;
@@ -598,10 +598,10 @@ class RakuAST::StatementList
   does RakuAST::ImplicitLookups
   does RakuAST::CheckTime
 {
-    has List $!statements;
+    has Mu  $!statements;
     has int $!is-sunk;
-    has Mu   $.code-statements;  # internal only: actual code statements
-    has Mu   $!origin-comp-unit; # internal only: set by Cool.AST, see below
+    has Mu  $.code-statements;  # internal only: actual code statements
+    has Mu  $!origin-comp-unit; # internal only: set by Cool.AST, see below
 
     # A statement list handed out by Cool.AST was already begun as part of
     # its parse's compilation unit, so begin-time state that lives on that
@@ -660,9 +660,10 @@ class RakuAST::StatementList
         nqp::splice($!code-statements, nqp::list($statement), $code, 0)
           unless nqp::istype($statement, RakuAST::Doc::Block);
     }
-    method statements() {
-        self.IMPL-WRAP-LIST($!statements)
-    }
+    method statements() { self.IMPL-WRAP-LIST($!statements) }
+    method first-statement() { nqp::atpos($!statements,0) }
+
+    method IMPL-STATEMENTS() { $!statements }
 
     method IMPL-NON-EMPTY-CODE-STATEMENTS() {
         my @stmts;

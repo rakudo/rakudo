@@ -244,7 +244,7 @@ class RakuAST::ArgList
         while nqp::istype($expr, RakuAST::Circumfix::Parentheses)
           && nqp::istype($expr.semilist, RakuAST::SemiList)
           && $expr.semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement := self.IMPL-UNWRAP-LIST($expr.semilist.statements)[0];
+            my $statement := $expr.semilist.first-statement;
             last if nqp::isconcrete($statement.condition-modifier)
                  || nqp::isconcrete($statement.loop-modifier);
             $expr := $statement.expression;

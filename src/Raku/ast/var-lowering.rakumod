@@ -889,9 +889,8 @@ class RakuAST::IMPL::VarLowering {
             && self.IMPL-LOOP-FINISHED-IN-HOST();
         my $block := $frame.node;
         return 0 if $block.IMPL-HAS-CATCH-HANDLER || $block.IMPL-HAS-CONTROL-HANDLER;
-        return 0 if nqp::elems($block.IMPL-UNWRAP-LIST(
-            $block.generated-lexical-declarations()));
-        for $block.IMPL-UNWRAP-LIST($block.ast-lexical-declarations()) {
+        return 0 if nqp::elems($block.generated-lexical-declarations);
+        for $block.ast-lexical-declarations {
             # The emission's own predicate is the deciding one: the
             # analysis mark alone is not enough, since emission declines
             # some marked declarations, natives among them, and such a

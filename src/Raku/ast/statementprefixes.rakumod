@@ -732,7 +732,7 @@ class RakuAST::StatementPrefix::Phaser::Begin
             # The scope's own declarations go in as what they hold, so the code
             # of a proto among them stays with the scope declaring it.
             my @decls;
-            for self.IMPL-UNWRAP-LIST($resolver.current-scope.generated-lexical-declarations) {
+            for $resolver.current-scope.generated-lexical-declarations {
                 if nqp::istype($_, RakuAST::Code) && nqp::istype($_, RakuAST::CompileTimeValue) {
                     my $value := $_.compile-time-value;
                     $context.ensure-sc($value);

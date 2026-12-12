@@ -126,7 +126,7 @@ role RakuAST::LexicalScope
     # Register the original names of this scope's lowered declarations
     # on the block, so backtraces and debuggers can still name them.
     method IMPL-ADD-LOWERED-DEBUG-MAPPINGS(Mu $block) {
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
+        for self.ast-lexical-declarations {
             if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
                 || nqp::istype($_, RakuAST::VarDeclaration::Term)
                 || nqp::istype($_, RakuAST::ParameterTarget::Term)
@@ -136,7 +136,7 @@ role RakuAST::LexicalScope
                     $_.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name);
             }
         }
-        for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
+        for self.generated-lexical-declarations {
             if nqp::istype($_, RakuAST::VarDeclaration::Placeholder) {
                 my $declaration := $_.IMPL-LOWERING-DECLARATION;
                 $block.add_local_debug_mapping(
@@ -152,11 +152,11 @@ role RakuAST::LexicalScope
 
         # Visit declarations and produce declaration QAST.
         my %seen-decl;
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
+        for self.ast-lexical-declarations {
             $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self;
             %seen-decl{nqp::objectid($_)} := 1;
         }
-        for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
+        for self.generated-lexical-declarations {
             $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self || %seen-decl{nqp::objectid($_)};
             %seen-decl{nqp::objectid($_)} := 1;
         }
@@ -328,9 +328,7 @@ role RakuAST::LexicalScope
 
     # Get a list of generated lexical declarations. These are symbols that are
     # produced thanks to BEGIN-time side-effects.
-    method generated-lexical-declarations() {
-        self.IMPL-WRAP-LIST($!generated-lexical-declarations // [])
-    }
+    method generated-lexical-declarations() { $!generated-lexical-declarations // [] }
 
     # The code the scope declares wherever it sits below it, as the routines it
     # binds the lexicals of, the phasers it fires and the will traits' blocks.
@@ -349,7 +347,7 @@ role RakuAST::LexicalScope
             });
         };
         for [self.ast-lexical-declarations, self.generated-lexical-declarations] -> $decls {
-            for self.IMPL-UNWRAP-LIST($decls) -> $decl {
+            for $decls -> $decl {
                 unless $decl =:= self {
                     $add($decl)
                       if nqp::istype($decl, RakuAST::Routine) && $decl.IMPL-DECLARED-BY-ITS-SCOPE;
@@ -397,7 +395,7 @@ role RakuAST::LexicalScope
     }
 
     method lexical-declarations() {
-        my $declarations := nqp::clone(self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations));
+        my $declarations := nqp::clone(self.ast-lexical-declarations);
         for ($!generated-lexical-declarations // []) {
             nqp::push($declarations, $_);
         }
@@ -447,7 +445,7 @@ role RakuAST::LexicalScope
         my %lookup := $!lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
             %lookup := {};
-            for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
+            for self.ast-lexical-declarations {
                 %lookup{$_.lexical-name} := $_;
             }
             nqp::bindattr(self, RakuAST::LexicalScope, '$!lexical-lookup-hash', %lookup);
@@ -461,7 +459,7 @@ role RakuAST::LexicalScope
         my %lookup := $!generated-lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
             %lookup := {};
-            for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
+            for self.generated-lexical-declarations {
                 my $lexical-name := $_.lexical-name;
                 %lookup{$lexical-name} := $_ if $lexical-name;
             }
@@ -533,7 +531,7 @@ role RakuAST::LexicalScope
     # check at CHECK time calls from its own PERFORM-CHECK.
     method IMPL-CHECK-DECLARATIONS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my %lookup;
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
+        for self.ast-lexical-declarations {
             my $lexical-name := $_.lexical-name;
             if $lexical-name && !($_ =:= self) {
                 if nqp::existskey(%lookup, $lexical-name) {
@@ -595,7 +593,7 @@ role RakuAST::LexicalScope
             }
         }
 
-        for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
+        for self.generated-lexical-declarations {
             my $lexical-name := $_.lexical-name;
             if $lexical-name {
                 if nqp::existskey(%lookup, $lexical-name) {

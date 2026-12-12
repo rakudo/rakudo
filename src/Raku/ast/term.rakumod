@@ -609,7 +609,7 @@ class RakuAST::Term::Reduce
     }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+        my $args := $!args.IMPL-ARGS;
         if nqp::elems($args) == 1
             && nqp::istype((my $arg := $args[0]), RakuAST::Circumfix::Parentheses)
         {
@@ -667,7 +667,7 @@ class RakuAST::Term::Reduce
         # Invoke it with the arguments.
         if $!args.IMPL-IS-ONE-POS-ARG {
             # One-arg rule case, so just extract the argument
-            my $arg := self.IMPL-UNWRAP-LIST($!args.args)[0];
+            my $arg := nqp::atpos($!args.IMPL-ARGS,0);
             QAST::Op.new( :op<call>, $form-meta, $arg.IMPL-TO-QAST($context) )
         }
         else {

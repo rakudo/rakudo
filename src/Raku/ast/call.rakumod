@@ -82,9 +82,7 @@ class RakuAST::ArgList
     method has-args(--> Bool) { nqp::elems($!args) }
     method arity() { nqp::elems($!args) }
 
-    method args() {
-        self.IMPL-WRAP-LIST($!args)
-    }
+    method args() { self.IMPL-WRAP-LIST($!args) }
 
     method visit-children(Code $visitor) {
         my @args := $!args;
@@ -101,6 +99,8 @@ class RakuAST::ArgList
             $_.apply-sink($is-sunk);
         }
     }
+
+    method IMPL-ARGS() { $!args }
 
     # The literal of a native-paired pair of positional arguments, which the
     # emission passes in its native form and the candidate analysis counts
@@ -483,7 +483,7 @@ class RakuAST::Call::Name
                 my @types;
                 my @flags;
                 my $ok := 1;
-                my @args := self.IMPL-UNWRAP-LIST(self.args.args);
+                my @args := self.args.IMPL-ARGS;
                 for @args {
                     my $type := $_.IMPL-STATIC-ARG-TYPE;
                     # No istype relation holds between a definite type
@@ -622,7 +622,7 @@ class RakuAST::Call::Name
             my $info := nqp::getattr($!ct-inline-candidate, Routine, '$!inline_info');
             if nqp::isconcrete($info) && nqp::istype($info, QAST::Node) {
                 my @args-qast;
-                for self.IMPL-UNWRAP-LIST(self.args.args) {
+                for self.args.IMPL-ARGS {
                     nqp::push(@args-qast, $_.IMPL-TO-QAST($context));
                 }
                 my $inlined := self.IMPL-CT-INLINE-QAST($context, $!ct-inline-candidate, @args-qast);
@@ -1750,7 +1750,7 @@ class RakuAST::Stub
           self.get-implicit-lookups[0].IMPL-TO-QAST($context)
         );
         if $!args {
-            my @args := self.IMPL-UNWRAP-LIST($!args.args);
+            my @args := $!args.IMPL-ARGS;
             if nqp::elems(@args) {
                 my $value := @args[0].IMPL-TO-QAST($context);
                 $value.named("message");

@@ -206,8 +206,8 @@ class RakuAST::Trait
             my $args := self.IMPL-TRAIT-ARGS($resolver, $decl-target);
             for %named {
                 nqp::push(
-                    self.IMPL-UNWRAP-LIST($args.args),
-                    RakuAST::ColonPair::Value.new(:key(nqp::iterkey_s($_)), :value(nqp::iterval($_)))
+                  $args.IMPL-ARGS,
+                  RakuAST::ColonPair::Value.new(:key(nqp::iterkey_s($_)), :value(nqp::iterval($_)))
                 );
             }
             $args.IMPL-BEGIN($resolver, $context);

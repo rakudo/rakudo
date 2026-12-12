@@ -649,7 +649,7 @@ class RakuAST::Type::Parameterized
             $resolver.build-exception('X::NotParametric', type => $ptype).throw;
         }
 
-        my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+        my $args := $!args.IMPL-ARGS;
         my int $fail;
         for $args -> $arg {
             if nqp::istype($arg, RakuAST::Lookup) && !$arg.is-resolved && $arg.needs-resolution {
@@ -701,7 +701,7 @@ class RakuAST::Type::Parameterized
             my %named;
             my int $usable := 1;
             my int $sorries-before := nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries));
-            for $!args.IMPL-UNWRAP-LIST($!args.args) -> $arg {
+            for $!args.IMPL-ARGS -> $arg {
                 my $expr := nqp::istype($arg, RakuAST::NamedArg) ?? $arg.named-arg-value !! $arg;
                 my $value;
                 if $expr.has-compile-time-value {
@@ -750,7 +750,7 @@ class RakuAST::Type::Parameterized
             }
         }
         else {
-            my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+            my $args := $!args.IMPL-ARGS;
             if nqp::istype($args[0], RakuAST::QuotedString) {
                 my int $is-only-quoted-string;
                 my int $arg-count;
@@ -786,7 +786,7 @@ class RakuAST::Type::Parameterized
     method IMPL-ARG-VALUES-NOW() {
         my @pos;
         my %named;
-        for $!args.IMPL-UNWRAP-LIST($!args.args) -> $arg {
+        for $!args.IMPL-ARGS -> $arg {
             my $value := self.IMPL-ARG-VALUE-NOW(
               $!args.IMPL-ARG-COMPILE-TIME-SOURCE($arg));
             return nqp::null() if nqp::isnull($value);

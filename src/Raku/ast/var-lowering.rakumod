@@ -408,7 +408,7 @@ class RakuAST::IMPL::VarLowering {
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
             self.IMPL-WALK($node.condition);
             self.IMPL-WALK-FLATTEN-CANDIDATE($node.then);
-            for $node.IMPL-UNWRAP-LIST($node.elsifs) {
+            for $node.IMPL-ELSIFS {
                 self.IMPL-WALK($_.condition);
                 self.IMPL-WALK-FLATTEN-CANDIDATE($_.then);
             }

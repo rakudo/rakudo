@@ -2652,13 +2652,13 @@ class RakuAST::Node {
         elsif nqp::istype($expr, RakuAST::Statement::IfWith) {
             my int $value-used := self.IMPL-BLOCK-TAKES-CONDITION($expr.then)
                 || self.IMPL-BLOCK-TAKES-CONDITION($expr.else);
-            for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
+            for $expr.IMPL-ELSIFS {
                 $value-used := 1 if self.IMPL-BLOCK-TAKES-CONDITION($_.then);
             }
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
                 $value-used)
                 if $expr.IMPL-QAST-TYPE eq 'if';
-            for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
+            for $expr.IMPL-ELSIFS {
                 self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $_.condition,
                     $value-used)
                     if $_.IMPL-QAST-TYPE eq 'if';
@@ -3633,14 +3633,14 @@ class RakuAST::Node {
                 || !self.IMPL-DROPPABLE($expr.condition);
             if $truth {
                 return $expr unless self.IMPL-BRANCH-COLLAPSIBLE($expr.then);
-                for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
+                for $expr.IMPL-ELSIFS {
                     return $expr unless self.IMPL-DROPPABLE($_.condition)
                         && self.IMPL-NO-FORMED-CODE($_.then);
                 }
                 return $expr unless self.IMPL-NO-FORMED-CODE($expr.else);
                 return self.IMPL-BRANCH-STATEMENT($expr.then);
             }
-            return $expr if nqp::elems($expr.IMPL-UNWRAP-LIST($expr.elsifs))
+            return $expr if nqp::elems($expr.IMPL-ELSIFS)
                 || !self.IMPL-NO-FORMED-CODE($expr.then);
             my $else := $expr.else;
             if nqp::isconcrete($else) {

@@ -1423,6 +1423,8 @@ class RakuAST::Statement::IfWith
         }
     }
 
+    method IMPL-ELSIFS() { $!elsifs }
+
     method PRODUCE-IMPLICIT-LOOKUPS() {
         $!else
           ?? []

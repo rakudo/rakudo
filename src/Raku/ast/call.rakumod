@@ -10,10 +10,7 @@ class RakuAST::ArgList
 
     method new(*@args) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ArgList, '$!args', []);
-        for @args {
-            $obj.push: $_;
-        }
+        nqp::bindattr($obj,RakuAST::ArgList,'$!args',@args);
         $obj
     }
 
@@ -85,9 +82,7 @@ class RakuAST::ArgList
     method has-args(--> Bool) { nqp::elems($!args) }
     method arity() { nqp::elems($!args) }
 
-    method args() {
-        self.IMPL-WRAP-LIST($!args)
-    }
+    method args() { self.IMPL-WRAP-LIST($!args) }
 
     method visit-children(Code $visitor) {
         my @args := $!args;
@@ -104,6 +99,8 @@ class RakuAST::ArgList
             $_.apply-sink($is-sunk);
         }
     }
+
+    method IMPL-ARGS() { $!args }
 
     # The literal of a native-paired pair of positional arguments, which the
     # emission passes in its native form and the candidate analysis counts
@@ -244,7 +241,7 @@ class RakuAST::ArgList
         while nqp::istype($expr, RakuAST::Circumfix::Parentheses)
           && nqp::istype($expr.semilist, RakuAST::SemiList)
           && $expr.semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement := self.IMPL-UNWRAP-LIST($expr.semilist.statements)[0];
+            my $statement := $expr.semilist.first-statement;
             last if nqp::isconcrete($statement.condition-modifier)
                  || nqp::isconcrete($statement.loop-modifier);
             $expr := $statement.expression;
@@ -405,7 +402,7 @@ class RakuAST::Call::Name
             # known at runtime, e.g. `my \t := SomeType; t::foo()`); codegen
             # takes .WHO on its value, so resolve it without requiring a
             # compile-time value.
-            my $resolved := $resolver.resolve-lexical($!name.IMPL-UNWRAP-LIST($!name.parts)[0].name);
+            my $resolved := $resolver.resolve-lexical($!name.first-part.name);
             if $resolved {
                 nqp::bindattr(self, RakuAST::Call::Name, '$!lexical', $resolved);
             }
@@ -486,7 +483,7 @@ class RakuAST::Call::Name
                 my @types;
                 my @flags;
                 my $ok := 1;
-                my @args := self.IMPL-UNWRAP-LIST(self.args.args);
+                my @args := self.args.IMPL-ARGS;
                 for @args {
                     my $type := $_.IMPL-STATIC-ARG-TYPE;
                     # No istype relation holds between a definite type
@@ -625,7 +622,7 @@ class RakuAST::Call::Name
             my $info := nqp::getattr($!ct-inline-candidate, Routine, '$!inline_info');
             if nqp::isconcrete($info) && nqp::istype($info, QAST::Node) {
                 my @args-qast;
-                for self.IMPL-UNWRAP-LIST(self.args.args) {
+                for self.args.IMPL-ARGS {
                     nqp::push(@args-qast, $_.IMPL-TO-QAST($context));
                 }
                 my $inlined := self.IMPL-CT-INLINE-QAST($context, $!ct-inline-candidate, @args-qast);
@@ -915,7 +912,7 @@ class RakuAST::Call::Method
     method PRODUCE-IMPLICIT-LOOKUPS() {
         my @lookups := [];
         if $!name {
-            my @parts := nqp::clone($!name.IMPL-UNWRAP-LIST($!name.parts));
+            my @parts := nqp::clone($!name.IMPL-PARTS);
             @parts.pop;
             if @parts {
                 @lookups.push:
@@ -1316,7 +1313,7 @@ class RakuAST::Call::PrivateMethod
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         nqp::bindattr(self, RakuAST::Call::PrivateMethod, '$!package', $resolver.current-package);
         if $!name.is-multi-part {
-            my @parts := nqp::clone($!name.IMPL-UNWRAP-LIST($!name.parts));
+            my @parts := nqp::clone($!name.IMPL-PARTS);
             my $name := nqp::pop(@parts);
             my $package-name := RakuAST::Name.new(|@parts);
             my $resolution := $resolver.resolve-name-constant($package-name);
@@ -1356,7 +1353,7 @@ class RakuAST::Call::PrivateMethod
         }
 
         if $!name.is-identifier {
-            my $name := self.IMPL-UNWRAP-LIST($!name.parts)[0].name;
+            my $name := $!name.first-part.name;
             my $package := $!package;
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
@@ -1391,7 +1388,7 @@ class RakuAST::Call::PrivateMethod
     method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
         my $call;
         if $!name.is-identifier {
-            my $name := self.IMPL-UNWRAP-LIST($!name.parts)[0].name;
+            my $name := $!name.first-part.name;
             my $package := $!package;
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
@@ -1753,7 +1750,7 @@ class RakuAST::Stub
           self.get-implicit-lookups[0].IMPL-TO-QAST($context)
         );
         if $!args {
-            my @args := self.IMPL-UNWRAP-LIST($!args.args);
+            my @args := $!args.IMPL-ARGS;
             if nqp::elems(@args) {
                 my $value := @args[0].IMPL-TO-QAST($context);
                 $value.named("message");

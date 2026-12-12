@@ -26,10 +26,9 @@ class RakuAST::Label
     }
 
     method default-scope() { 'my' }
-
-    method allowed-scopes() { ['my'] }
-
     method lexical-name() { $!name }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [ RakuAST::Type::Setting.from-identifier('Label') ]
@@ -93,7 +92,7 @@ class RakuAST::Statement
         nqp::push($!labels, $label);
         Nil
     }
-    method labels() { self.IMPL-WRAP-LIST($!labels) }
+    method labels() { self.IMPL-WRAP-LIST(self.IMPL-LABELS) }
 
     # Attach any collected RakuDoc blocks that this statement owns: those
     # parsed after the enclosing statement list started and before this
@@ -156,9 +155,8 @@ class RakuAST::Statement
         Nil
     }
 
-    method IMPL-DISCARD-RESULT() {
-        False
-    }
+    method IMPL-LABELS() { $!labels // [] }
+    method IMPL-DISCARD-RESULT() { False }
 
     method IMPL-WRAP-WHEN-OR-DEFAULT(RakuAST::IMPL::QASTContext $context, Mu $qast) {
         my $succeed-qast := QAST::Op.new( :op('call'), :name('&succeed'), $qast );
@@ -199,7 +197,7 @@ role RakuAST::ForLoopImplementation {
     method IMPL-UNWRAP-RANGE-EXPRESSION(Mu $node) {
         my $expr := $node;
         while nqp::istype($expr, RakuAST::Circumfix::Parentheses) {
-            my @statements := self.IMPL-UNWRAP-LIST($expr.semilist.statements);
+            my @statements := $expr.semilist.IMPL-STATEMENTS;
             last unless nqp::elems(@statements) == 1
                 && nqp::istype(@statements[0], RakuAST::Statement::Expression);
             $expr := @statements[0].expression;
@@ -600,10 +598,10 @@ class RakuAST::StatementList
   does RakuAST::ImplicitLookups
   does RakuAST::CheckTime
 {
-    has List $!statements;
+    has Mu  $!statements;
     has int $!is-sunk;
-    has Mu   $.code-statements;  # internal only: actual code statements
-    has Mu   $!origin-comp-unit; # internal only: set by Cool.AST, see below
+    has Mu  $.code-statements;  # internal only: actual code statements
+    has Mu  $!origin-comp-unit; # internal only: set by Cool.AST, see below
 
     # A statement list handed out by Cool.AST was already begun as part of
     # its parse's compilation unit, so begin-time state that lives on that
@@ -662,9 +660,10 @@ class RakuAST::StatementList
         nqp::splice($!code-statements, nqp::list($statement), $code, 0)
           unless nqp::istype($statement, RakuAST::Doc::Block);
     }
-    method statements() {
-        self.IMPL-WRAP-LIST($!statements)
-    }
+    method statements() { self.IMPL-WRAP-LIST($!statements) }
+    method first-statement() { nqp::atpos($!statements,0) }
+
+    method IMPL-STATEMENTS() { $!statements }
 
     method IMPL-NON-EMPTY-CODE-STATEMENTS() {
         my @stmts;
@@ -1062,7 +1061,7 @@ class RakuAST::Statement::Also
         self.add-sorry:
           $resolver.build-exception: 'X::AdHoc',
             :payload("No valid trait found after 'also'")
-          unless nqp::elems(self.IMPL-UNWRAP-LIST(self.traits));
+          unless nqp::elems(self.IMPL-TRAITS);
         self.add-trait-sorries;
         True
     }
@@ -1423,6 +1422,8 @@ class RakuAST::Statement::IfWith
             $!else.set-immediate-block-user-body();
         }
     }
+
+    method IMPL-ELSIFS() { $!elsifs }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         $!else
@@ -1907,7 +1908,7 @@ class RakuAST::Statement::Loop
         my $phasers := nqp::getattr($!body.meta-object, Block, '$!phasers');
         my @next-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'NEXT') ?? $phasers<NEXT> !! [];
         my @last-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'LAST') ?? $phasers<LAST> !! [];
-        my @labels := self.IMPL-UNWRAP-LIST(self.labels);
+        my @labels := self.IMPL-LABELS;
         if self.IMPL-DISCARD-RESULT && !self.IMPL-SUNK-WITH-ITERATOR {
             # Select correct node type for the loop and produce it.
             my str $op := self.repeat
@@ -3038,7 +3039,7 @@ class RakuAST::Statement::Require
         }
 
         if $!module-name && !$!module-name.is-indirect-lookup() {
-            my $top := self.IMPL-UNWRAP-LIST($!module-name.parts)[0];
+            my $top := $!module-name.first-part;
             my $resolved := $resolver.resolve-name(RakuAST::Name.new($top));
             nqp::bindattr(self, RakuAST::Statement::Require, '$!existing-lookup', $resolved);
 
@@ -3059,7 +3060,7 @@ class RakuAST::Statement::Require
         if $!module-name.is-indirect-lookup {
             if $!module-name.is-multi-part {
                 my $qast := QAST::Op.new(:op<call>, :name('&infix:<,>'));
-                my @parts := nqp::clone($!module-name.IMPL-UNWRAP-LIST($!module-name.parts));
+                my @parts := nqp::clone($!module-name.IMPL-PARTS);
                 # The leading `::` of `::('Foo')::('Bar')` is an empty part.
                 nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
                 for @parts {
@@ -3146,7 +3147,7 @@ class RakuAST::Statement::Require
         my $lexical-stub;
         if $!module-name && !$!module-name.is-indirect-lookup() {
             my $current := nqp::null;
-            my @components := nqp::clone(self.IMPL-UNWRAP-LIST($!module-name.parts));
+            my @components := nqp::clone($!module-name.IMPL-PARTS);
             my $top := @components.shift.name;
             $existing-path := QAST::Op.new(:op<call>, :name('&infix:<,>'));
             my $existing-lookup := $!existing-lookup;
@@ -3181,7 +3182,7 @@ class RakuAST::Statement::Require
             $context.ensure-sc($scalar);
             $require-qast.push(QAST::WVal.new(:value($scalar)));
             my $name-parts := QAST::Op.new(:op<call>, :name('&infix:<,>'));
-            for self.IMPL-UNWRAP-LIST($!module-name.parts) {
+            for $!module-name.IMPL-PARTS {
                 $name-parts.push: QAST::SVal.new(:value($_.name));
             }
             $context.ensure-sc($name-parts);

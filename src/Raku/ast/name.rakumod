@@ -58,17 +58,9 @@ class RakuAST::Name
         $!colonpairs ?? self.IMPL-WRAP-LIST($!colonpairs) !! nqp::create(List)
     }
 
-    method parts() {
-        self.IMPL-WRAP-LIST($!parts)
-    }
-
-    method first-part() {
-        $!parts[0]
-    }
-
-    method last-part() {
-        $!parts[nqp::elems($!parts) - 1]
-    }
+    method parts() { self.IMPL-WRAP-LIST($!parts) }
+    method first-part() { nqp::atpos($!parts,0) }
+    method last-part() { nqp::atpos($!parts,-1) }
 
     method root-part() {
         my $parts := $!parts;
@@ -341,6 +333,8 @@ class RakuAST::Name
     method dump-markers() {
         '【' ~ self.canonicalize ~ '】'
     }
+
+    method IMPL-PARTS() { $!parts }
 
     method IMPL-IS-NQP-OP() {
         nqp::elems(my $parts := $!parts) == 2

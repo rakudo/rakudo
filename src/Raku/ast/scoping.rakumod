@@ -126,7 +126,7 @@ role RakuAST::LexicalScope
     # Register the original names of this scope's lowered declarations
     # on the block, so backtraces and debuggers can still name them.
     method IMPL-ADD-LOWERED-DEBUG-MAPPINGS(Mu $block) {
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
+        for self.ast-lexical-declarations {
             if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
                 || nqp::istype($_, RakuAST::VarDeclaration::Term)
                 || nqp::istype($_, RakuAST::ParameterTarget::Term)
@@ -136,7 +136,7 @@ role RakuAST::LexicalScope
                     $_.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name);
             }
         }
-        for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
+        for self.generated-lexical-declarations {
             if nqp::istype($_, RakuAST::VarDeclaration::Placeholder) {
                 my $declaration := $_.IMPL-LOWERING-DECLARATION;
                 $block.add_local_debug_mapping(
@@ -152,11 +152,11 @@ role RakuAST::LexicalScope
 
         # Visit declarations and produce declaration QAST.
         my %seen-decl;
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
+        for self.ast-lexical-declarations {
             $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self;
             %seen-decl{nqp::objectid($_)} := 1;
         }
-        for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
+        for self.generated-lexical-declarations {
             $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self || %seen-decl{nqp::objectid($_)};
             %seen-decl{nqp::objectid($_)} := 1;
         }
@@ -219,7 +219,7 @@ role RakuAST::LexicalScope
                             $declare($inner) if $inner.is-simple-lexical-declaration;
                             if nqp::istype($inner, RakuAST::ImplicitDeclarations)
                               && !nqp::istype($inner, RakuAST::LexicalScope) {
-                                for self.IMPL-UNWRAP-LIST($inner.get-implicit-declarations()) {
+                                for $inner.get-implicit-declarations {
                                     $declare($_) if $_.is-simple-lexical-declaration;
                                 }
                             }
@@ -255,7 +255,7 @@ role RakuAST::LexicalScope
                 elsif $node =:= self || !nqp::istype($node, RakuAST::LexicalScope) {
                     if nqp::istype($node, RakuAST::ImplicitDeclarations)
                       && !(nqp::istype($node, RakuAST::Declaration) && $node.is-hoisted-to-outer) {
-                        for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+                        for $node.get-implicit-declarations -> $decl {
                             if $decl.is-simple-lexical-declaration {
                                 if (nqp::istype($decl, RakuAST::VarDeclaration::Implicit::BlockTopic)
                                       && $decl.IMPL-NOT-IF-DUPLICATE)
@@ -328,9 +328,7 @@ role RakuAST::LexicalScope
 
     # Get a list of generated lexical declarations. These are symbols that are
     # produced thanks to BEGIN-time side-effects.
-    method generated-lexical-declarations() {
-        self.IMPL-WRAP-LIST($!generated-lexical-declarations // [])
-    }
+    method generated-lexical-declarations() { $!generated-lexical-declarations // [] }
 
     # The code the scope declares wherever it sits below it, as the routines it
     # binds the lexicals of, the phasers it fires and the will traits' blocks.
@@ -349,7 +347,7 @@ role RakuAST::LexicalScope
             });
         };
         for [self.ast-lexical-declarations, self.generated-lexical-declarations] -> $decls {
-            for self.IMPL-UNWRAP-LIST($decls) -> $decl {
+            for $decls -> $decl {
                 unless $decl =:= self {
                     $add($decl)
                       if nqp::istype($decl, RakuAST::Routine) && $decl.IMPL-DECLARED-BY-ITS-SCOPE;
@@ -397,7 +395,7 @@ role RakuAST::LexicalScope
     }
 
     method lexical-declarations() {
-        my $declarations := nqp::clone(self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations));
+        my $declarations := nqp::clone(self.ast-lexical-declarations);
         for ($!generated-lexical-declarations // []) {
             nqp::push($declarations, $_);
         }
@@ -447,7 +445,7 @@ role RakuAST::LexicalScope
         my %lookup := $!lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
             %lookup := {};
-            for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
+            for self.ast-lexical-declarations {
                 %lookup{$_.lexical-name} := $_;
             }
             nqp::bindattr(self, RakuAST::LexicalScope, '$!lexical-lookup-hash', %lookup);
@@ -461,7 +459,7 @@ role RakuAST::LexicalScope
         my %lookup := $!generated-lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
             %lookup := {};
-            for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
+            for self.generated-lexical-declarations {
                 my $lexical-name := $_.lexical-name;
                 %lookup{$lexical-name} := $_ if $lexical-name;
             }
@@ -533,7 +531,7 @@ role RakuAST::LexicalScope
     # check at CHECK time calls from its own PERFORM-CHECK.
     method IMPL-CHECK-DECLARATIONS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my %lookup;
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
+        for self.ast-lexical-declarations {
             my $lexical-name := $_.lexical-name;
             if $lexical-name && !($_ =:= self) {
                 if nqp::existskey(%lookup, $lexical-name) {
@@ -595,7 +593,7 @@ role RakuAST::LexicalScope
             }
         }
 
-        for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
+        for self.generated-lexical-declarations {
             my $lexical-name := $_.lexical-name;
             if $lexical-name {
                 if nqp::existskey(%lookup, $lexical-name) {
@@ -903,10 +901,6 @@ role RakuAST::Declaration {
 
     method hoisted-to() { $!hoisted-to }
 
-    # Whether a FIRST or POST phaser moved the declaration out of the block it
-    # makes of its statement.
-    method IMPL-HOISTED-BY-PHASER() { $!hoisted-by-phaser ?? True !! False }
-
     method is-hoisted-to-outer(--> Bool) { nqp::isconcrete($!hoisted-to) ?? True !! False }
 
     # Returns the default scope of this kind of declaration.
@@ -915,22 +909,15 @@ role RakuAST::Declaration {
     }
 
     # Returns the list of allowed scopes for this kind of declaration.
-    method allowed-scopes() {
-        nqp::die('allowed-scopes is not implemented on ' ~ self.HOW.name(self))
-    }
+    method allowed-scopes() { self.IMPL-WRAP-LIST(self.IMPL-ALLOWED-SCOPES) }
 
     method check-scope(RakuAST::Resolver $resolver, str $declaration) {
-        my $scope := self.scope;
-        my int $ok;
-        for self.IMPL-UNWRAP-LIST(self.allowed-scopes) {
-            if $_ eq $scope {
-                $ok := 1;
-                last;
-            }
-        }
-        self.add-sorry:
-            $resolver.build-exception: 'X::Declaration::Scope', :$scope, :$declaration
-            unless $ok;
+        my str $scope := self.scope;
+        self.add-sorry(
+          $resolver.build-exception('X::Declaration::Scope',
+            :$scope, :$declaration
+          )
+        ) unless self.IMPL-IS-SCOPE-OK($scope);
 
         if $scope eq 'our'
                 && nqp::istype($resolver.find-attach-target('package'), RakuAST::Role) {
@@ -979,22 +966,20 @@ role RakuAST::Declaration {
     # By default, anything that is lexically scoped will be, however some
     # things (such as packages) perform their own, more imperative, logic
     # for doing installation.
-    method is-simple-lexical-declaration() {
-        self.is-lexical
-    }
+    method is-simple-lexical-declaration() { self.is-lexical }
+
+    # Whether a FIRST or POST phaser moved the declaration out of the block it
+    # makes of its statement.
+    method IMPL-HOISTED-BY-PHASER() { $!hoisted-by-phaser ?? True !! False }
 
     # Whether this declaration installs a symbol into the enclosing scope.
     # Used by the block-or-hash disambiguation: a `{ }` with a leading pair is
     # a block if it declares a symbol. An `anon`-scoped declaration installs
     # none, so it does not, unless it installs more than its own name (an enum
     # installs its values) and overrides this.
-    method IMPL-INSTALLS-ENCLOSING-SYMBOL() {
-        self.scope ne 'anon'
-    }
+    method IMPL-INSTALLS-ENCLOSING-SYMBOL() { self.scope ne 'anon' }
 
-    method report-redeclaration() {
-        True
-    }
+    method report-redeclaration() { True }
 
     # Whether the declaration names a lexical that an implicit declaration of
     # its scope already makes, rather than declaring one of its own.
@@ -1003,13 +988,25 @@ role RakuAST::Declaration {
     # Offer the declaration that lexical. Most kinds of declaration have no
     # say, and one that needs a container of its own declines.
     method claim-implicit() { Nil }
+    method declaration-kind() { 'symbol' }
+    method declaration-name() { self.lexical-name }
 
-    method declaration-kind() {
-        'symbol'
+    method IMPL-ALLOWED-SCOPES() {
+        nqp::die('IMPL-ALLOWED-SCOPES is not implemented on ' ~ self.HOW.name(self))
     }
 
-    method declaration-name() {
-        self.lexical-name
+    # Return 1 if given scope is acceptable for class, 0 if not
+    method IMPL-IS-SCOPE-OK(str $scope) {
+        my @allowed := self.IMPL-ALLOWED-SCOPES;
+        my int $n := nqp::elems(@allowed);
+        my int $i := -1;
+
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || nqp::iseq_s(nqp::atpos(@allowed,$i),$scope),
+          nqp::null
+        );
+        nqp::islt_i($i,$n)
     }
 }
 
@@ -1077,13 +1074,13 @@ class RakuAST::Declaration::External
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
-
     method generate-lookup() {
         my $lookup := RakuAST::Var::Lexical.new($!lexical-name);
         $lookup.set-resolution(self);
         $lookup
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 }
 
 role RakuAST::Declaration::Mergeable {
@@ -1329,11 +1326,9 @@ class RakuAST::Declaration::ResolvedConstant
 
     method default-scope() { 'package' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['package']) }
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["package"] }
 
-    method IMPL-CAN-INTERPRET() {
-        True
-    }
+    method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         $!compile-time-value
@@ -2258,7 +2253,7 @@ role RakuAST::PackageInstaller {
             }
         }
         else {
-            my @parts := nqp::clone(self.IMPL-UNWRAP-LIST($name.parts));
+            my @parts := nqp::clone($name.IMPL-PARTS);
             $final := nqp::pop(@parts).name;
             nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
             my $first-read := @parts[0].name;

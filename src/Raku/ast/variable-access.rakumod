@@ -659,9 +659,7 @@ class RakuAST::Var::Attribute::Public
         $!expression.operand.postfix.replace-args($args);
     }
 
-    method args() {
-        $!expression.operand.postfix.args
-    }
+    method args() { $!expression.operand.postfix.args }
 
     method creates-block() {
         # Thunks wrap around this node itself, not the expression it

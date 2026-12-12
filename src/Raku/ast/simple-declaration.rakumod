@@ -228,12 +228,10 @@ class RakuAST::VarDeclaration::Simple
         $visitor(self.WHY) if self.WHY;
     }
 
-    method default-scope() {
-        'my'
-    }
+    method default-scope() { 'my' }
 
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'state', 'our', 'has', 'HAS'])
+    method IMPL-ALLOWED-SCOPES() {
+        my constant ALLOWED := <my state our has HAS>
     }
 
     method is-lexical(--> Bool) {
@@ -272,7 +270,7 @@ class RakuAST::VarDeclaration::Simple
         return False unless $scope eq 'my' || $scope eq 'our';
         return False if $!is-parameter || $!type || $!shape || $!where;
         return False if self.forced-dynamic;
-        return False if nqp::elems(self.IMPL-UNWRAP-LIST(self.traits));
+        return False if nqp::elems(self.IMPL-TRAITS);
         True
     }
 
@@ -399,11 +397,11 @@ class RakuAST::VarDeclaration::Simple
     method IMPL-SHAPE-KEY-TYPE(RakuAST::Statement $statement) {
         return NQPMu unless nqp::istype($statement, RakuAST::Statement::Expression)
           && !$statement.condition-modifier && !$statement.loop-modifier
-          && !nqp::elems(self.IMPL-UNWRAP-LIST($statement.labels));
+          && !nqp::elems($statement.IMPL-LABELS);
         # A hash shape is never compiled, so it may not declare a package or
         # variable outside a block, constant or subset of its own. An enum
         # declaration evaluates to a Map rather than its type.
-        return NQPMu if nqp::elems(self.IMPL-UNWRAP-LIST($statement.find-nodes(
+        return NQPMu if nqp::elems(self.find-nodes(
           RakuAST::Declaration,
           :condition(-> $node {
               nqp::istype($node, RakuAST::Package)
@@ -414,8 +412,9 @@ class RakuAST::VarDeclaration::Simple
               nqp::istype($node, RakuAST::Code)
                 || nqp::istype($node, RakuAST::VarDeclaration::Constant)
                 || nqp::istype($node, RakuAST::Type::Subset)
-          })
-        )));
+          }),
+          :dontHLLize
+        ));
 
         my $expression := $statement.expression;
         # A Term::Name whose name has a smiley never evaluates to a type
@@ -571,7 +570,7 @@ class RakuAST::VarDeclaration::Simple
         # Process traits for `is Type` and `of Type`, which get special
         # handling by the compiler. The ones handled here stay in the list,
         # marked applied, so the declaration still shows how it was written.
-        my @traits := self.IMPL-UNWRAP-LIST(self.traits);
+        my @traits := self.IMPL-TRAITS;
 
         my $of-type;
         for @traits {
@@ -880,7 +879,7 @@ class RakuAST::VarDeclaration::Simple
           && nqp::objprimspec($of);
 
         if nqp::isconcrete($initializer) {
-            my @found := self.IMPL-UNWRAP-LIST(self.find-nodes(
+            my @found := self.find-nodes(
               RakuAST::Var::Lexical,
               :condition(-> $node {
                   $node.is-resolved && $node.resolution =:= self
@@ -888,8 +887,9 @@ class RakuAST::VarDeclaration::Simple
               :stopper(-> $node {
                   nqp::istype($node, RakuAST::Block)
                     || nqp::istype($node, RakuAST::Routine)
-              })
-            ));
+              }),
+              :dontHLLize
+            );
             self.add-sorry(
               $resolver.build-exception('X::Syntax::Variable::Initializer',                     :$name
               )

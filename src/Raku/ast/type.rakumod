@@ -138,7 +138,7 @@ class RakuAST::Type::Simple
             if $!name.is-multi-part
               && (RakuAST::IMPL::Archetypes.generic($value)
                   || nqp::istype($value.HOW, Metamodel::PackageHOW)) {
-                my $first-part := $resolver.resolve-lexical-constant($!name.IMPL-UNWRAP-LIST($!name.parts)[0].name);
+                my $first-part := $resolver.resolve-lexical-constant($!name.first-part.name);
                 if $first-part {
                     nqp::bindattr(self, RakuAST::Type::Simple, '$!lexical', $first-part);
                 }
@@ -252,7 +252,7 @@ class RakuAST::Type::Simple
                 # No other choice than to do a runtime lookup in GLOBAL
                 RakuAST::Name.new(
                   RakuAST::Name::Part::Simple.new('GLOBAL'),
-                  |$name.IMPL-UNWRAP-LIST($name.parts)
+                  |$name.IMPL-PARTS
                 ).IMPL-QAST-PACKAGE-LOOKUP($context, Mu, :global-fallback)
             }
         }
@@ -572,9 +572,7 @@ class RakuAST::Type::Capture
         $!smiley eq 'D' ?? True !! $!smiley eq 'U' ?? False !! Bool
     }
 
-    method lexical-name() {
-        $!name.canonicalize
-    }
+    method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
         my $lookup := RakuAST::Term::Name.new($!name);
@@ -584,7 +582,7 @@ class RakuAST::Type::Capture
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         Metamodel::GenericHOW.new_type(
@@ -651,7 +649,7 @@ class RakuAST::Type::Parameterized
             $resolver.build-exception('X::NotParametric', type => $ptype).throw;
         }
 
-        my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+        my $args := $!args.IMPL-ARGS;
         my int $fail;
         for $args -> $arg {
             if nqp::istype($arg, RakuAST::Lookup) && !$arg.is-resolved && $arg.needs-resolution {
@@ -703,7 +701,7 @@ class RakuAST::Type::Parameterized
             my %named;
             my int $usable := 1;
             my int $sorries-before := nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries));
-            for $!args.IMPL-UNWRAP-LIST($!args.args) -> $arg {
+            for $!args.IMPL-ARGS -> $arg {
                 my $expr := nqp::istype($arg, RakuAST::NamedArg) ?? $arg.named-arg-value !! $arg;
                 my $value;
                 if $expr.has-compile-time-value {
@@ -752,7 +750,7 @@ class RakuAST::Type::Parameterized
             }
         }
         else {
-            my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+            my $args := $!args.IMPL-ARGS;
             if nqp::istype($args[0], RakuAST::QuotedString) {
                 my int $is-only-quoted-string;
                 my int $arg-count;
@@ -788,7 +786,7 @@ class RakuAST::Type::Parameterized
     method IMPL-ARG-VALUES-NOW() {
         my @pos;
         my %named;
-        for $!args.IMPL-UNWRAP-LIST($!args.args) -> $arg {
+        for $!args.IMPL-ARGS -> $arg {
             my $value := self.IMPL-ARG-VALUE-NOW(
               $!args.IMPL-ARG-COMPILE-TIME-SOURCE($arg));
             return nqp::null() if nqp::isnull($value);
@@ -959,11 +957,7 @@ class RakuAST::Type::Enum
     }
 
     method default-scope() { 'our' }
-
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'my', 'our']) }
-
     method dba() { 'enum' }
-
     method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
@@ -982,6 +976,8 @@ class RakuAST::Type::Enum
 
     method is-lexical() { True }
     method is-simple-lexical-declaration() { False }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <anon my our> }
 
     # An enum installs its enumerated values into the enclosing scope even
     # when the enum itself is `anon`-scoped.
@@ -1035,7 +1031,7 @@ class RakuAST::Type::Enum
         my $cur-val := nqp::box_i(-1, Int); # Boxed to support .succ
         if $*COMPILING_CORE_SETTING
             && $!term.semilist.IMPL-IS-SINGLE-EXPRESSION
-            && nqp::istype((my $expression := $!term.IMPL-UNWRAP-LIST($!term.semilist.statements)[0].expression), RakuAST::ApplyListInfix)
+            && nqp::istype((my $expression := $!term.semilist.first-statement.expression), RakuAST::ApplyListInfix)
             && $expression.infix.operator eq ','
         {
             # must handle bootstrapping enums here
@@ -1231,7 +1227,7 @@ class RakuAST::Type::Enum
         self.check-scope($resolver, 'enum');
 
         unless self.meta-object.HOW.enum_value_list(self.meta-object) {
-            for self.IMPL-UNWRAP-LIST($!term.find-nodes(RakuAST::Var::Lexical)) {
+            for $!term.find-nodes(RakuAST::Var::Lexical, :dontHLLize) {
                 my $var := $_.origin.Str;
                 self.add-worry:
                     $resolver.build-exception: 'X::AdHoc', :payload(
@@ -1327,11 +1323,7 @@ class RakuAST::Type::Subset
     }
 
     method default-scope() { 'our' }
-
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'my', 'our']) }
-
     method dba() { 'subset' }
-
     method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
@@ -1361,6 +1353,8 @@ class RakuAST::Type::Subset
             ?? $!of.is-coercive
             !! False
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <anon my our> }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := self.meta-object;

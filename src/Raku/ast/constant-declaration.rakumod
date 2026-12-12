@@ -41,7 +41,6 @@ class RakuAST::VarDeclaration::Constant
     method compile-time-value() { $!value }
 
     method default-scope()  { 'our'   }
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my', 'our']) }
     method is-simple-lexical-declaration() { True }
     method needs-sink-call() { False }
 
@@ -55,6 +54,8 @@ class RakuAST::VarDeclaration::Constant
         self.visit-traits($visitor);
         $visitor(self.WHY)      if self.WHY;
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <my our> }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         my str $sigil := self.sigil;

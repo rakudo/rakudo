@@ -1304,7 +1304,7 @@ class RakuAST::ExpressionThunk
             unless %seen{nqp::objectid($node)}++ {
                 if nqp::istype($node, RakuAST::ImplicitDeclarations)
                   && !self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
-                    for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+                    for $node.get-implicit-declarations -> $decl {
                         nqp::push(@decls, $decl)
                           if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State)
                           && $decl.is-simple-lexical-declaration;
@@ -1375,7 +1375,7 @@ class RakuAST::ExpressionThunk
         # From the block, compiling the signature.
         my $signature := self.IMPL-GET-OR-PRODUCE-SIGNATURE;
         my $stmts := QAST::Stmts.new();
-        for self.IMPL-UNWRAP-LIST($signature.parameters) {
+        for $signature.IMPL-PARAMETERS {
             $stmts.push($_.target.IMPL-QAST-DECL($context)) if $_.target.lexical-name ne '$_' || self.declare-topic;
         }
         $stmts.push($signature.IMPL-QAST-BINDINGS($context));
@@ -1385,7 +1385,7 @@ class RakuAST::ExpressionThunk
                     :blocktype('declaration_static'),
                     $stmts),
                 :key);
-        for self.IMPL-UNWRAP-LIST($signature.parameters) {
+        for $signature.IMPL-PARAMETERS {
             my $target := $_.target;
             $block.add_local_debug_mapping($target.IMPL-LOWERED-LOCAL-NAME, $target.lexical-name)
                 if nqp::istype($target, RakuAST::ParameterTarget::Term)
@@ -1395,14 +1395,14 @@ class RakuAST::ExpressionThunk
         my $evaluates-expression := self.IMPL-EVALUATES-EXPRESSION;
         my $alone := $evaluates-expression && $expression.IMPL-THUNK-COMPILED-ALONE;
         if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) -> $decl {
+            for self.get-implicit-declarations -> $decl {
                 if $decl.is-simple-lexical-declaration {
                     nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                 }
             }
         }
         if $evaluates-expression && self.IMPL-DECLARES-IMPLICIT-STATE($expression, :$alone) {
-            for self.IMPL-UNWRAP-LIST($expression.get-implicit-declarations()) -> $decl {
+            for $expression.get-implicit-declarations -> $decl {
                 if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
                     nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                 }
@@ -1431,7 +1431,7 @@ class RakuAST::ExpressionThunk
             my $visit := @code-todo.shift;
             $visit.visit-children: -> $node {
                 if self.IMPL-DECLARES-IMPLICIT-STATE($node, :$alone) {
-                    for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+                    for $node.get-implicit-declarations -> $decl {
                         if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
                             nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                         }
@@ -2427,7 +2427,7 @@ class RakuAST::Block
     method IMPL-QAST-FLATTENED-ENTRY(RakuAST::IMPL::QASTContext $context, Mu $value-qast) {
         my $arg-decl := self.IMPL-FLATTEN-ARG-DECLARATION;
         my $stmts := QAST::Stmts.new();
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
+        for self.ast-lexical-declarations {
             if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
                 || nqp::istype($_, RakuAST::VarDeclaration::Term))
                 && $_.IMPL-LOWERED-LOCAL-NAME {
@@ -2461,7 +2461,7 @@ class RakuAST::Block
     # the enclosing frame's symbols are not this block's to declare.
     method IMPL-QAST-FLATTENED(RakuAST::IMPL::QASTContext $context) {
         my $stmts := QAST::Stmts.new();
-        for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
+        for self.ast-lexical-declarations {
             if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
                 || nqp::istype($_, RakuAST::VarDeclaration::Term))
                 && $_.IMPL-LOWERED-LOCAL-NAME {
@@ -2534,16 +2534,14 @@ class RakuAST::Block
         Nil
     }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['block'])
-    }
-
     method propagate-sink(Bool $is-sunk) {
         my $body-sunk := $is-sunk && !self.needs-result;
         self.set-nil-on-succeed() if $body-sunk;
         self.IMPL-VISIT-HEADER(-> $trait { $trait.apply-sink(False) });
         $!body.apply-sink($body-sunk);
     }
+
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := ['block'] }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
         my @implicit;
@@ -2618,7 +2616,7 @@ class RakuAST::Block
         if $placeholder-signature {
             $placeholder-signature.IMPL-BEGIN($resolver, $context);
             if $!implicit-topic-mode > 0 {
-                my $topic := self.IMPL-UNWRAP-LIST(self.get-implicit-declarations)[0];
+                my $topic := nqp::atpos(self.get-implicit-declarations,0);
                 $topic.set-parameter(False);
             }
         }
@@ -2904,7 +2902,7 @@ class RakuAST::PointyBlock
     # the parameter's local matches what the call would have done: no
     # explicit type, no default, no where, no adverbs, no traits.
     method IMPL-FLATTEN-ARG-PARAMETER() {
-        my @params := self.IMPL-UNWRAP-LIST($!signature.parameters);
+        my @params := $!signature.IMPL-PARAMETERS;
         return nqp::null unless nqp::elems(@params) == 1;
         my $param := @params[0];
         return nqp::null if nqp::isconcrete($param.type)
@@ -2918,11 +2916,11 @@ class RakuAST::PointyBlock
             || $param.default-raw
             || !($param.slurpy =:= RakuAST::Parameter::Slurpy)
             || nqp::elems($param.IMPL-UNWRAP-LIST($param.names))
-            || nqp::elems($param.IMPL-UNWRAP-LIST($param.traits));
+            || nqp::elems($param.IMPL-TRAITS);
         my $target := $param.target;
         return nqp::null unless nqp::istype($target, RakuAST::ParameterTarget::Var)
             && nqp::isconcrete($target.declaration)
-            && !nqp::elems($target.declaration.IMPL-UNWRAP-LIST($target.declaration.traits));
+            && !nqp::elems($target.declaration.IMPL-TRAITS);
         $param
     }
 
@@ -3123,16 +3121,10 @@ class RakuAST::Routine
     }
 
     method declaration-kind() { 'routine' }
-
     method needs-sink-call() { False }
+    method is-stub() { False }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['routine', 'block', 'also'])
-    }
-
-    method is-stub() {
-        False
-    }
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := <routine block also> }
 
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $package := $resolver.find-attach-target('package');
@@ -3365,7 +3357,7 @@ class RakuAST::Routine
                     nqp::push(@declarations, $_);
                 }
             }
-            for self.IMPL-UNWRAP-LIST($!signature.parameters) {
+            for $!signature.IMPL-PARAMETERS {
                 if ($_.target) {
                     my $name := $_.target.lexical-name;
                     $slash := 0            if $name eq '$/';
@@ -3409,7 +3401,7 @@ class RakuAST::Routine
     # routine without one.
     method IMPL-SELF-DECLARATION() {
         if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) {
+            for self.get-implicit-declarations {
                 return $_ if nqp::istype($_, RakuAST::VarDeclaration::Implicit::Self);
             }
         }
@@ -4103,6 +4095,7 @@ class RakuAST::Sub
         $obj
     }
 
+    method default-scope() { self.name ?? 'my' !! 'anon' }
     method declarator() { 'sub' }
 
     method replace-body(RakuAST::Blockoid $new-body) {
@@ -4116,17 +4109,7 @@ class RakuAST::Sub
         Nil
     }
 
-    method default-scope() {
-        self.name ?? 'my' !! 'anon'
-    }
-
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'anon', 'our', 'unit'])
-    }
-
-    method get-boundary-sink-propagator() {
-        $!body.statement-list
-    }
+    method get-boundary-sink-propagator() { $!body.statement-list }
 
     method is-boundary-sunk() {
         return False if self.needs-result;
@@ -4140,6 +4123,8 @@ class RakuAST::Sub
             && nqp::istype(@code[0], RakuAST::Statement::Expression)
             && nqp::istype(@code[0].expression, RakuAST::Stub)
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <my anon our unit> }
 
     # Return operator type if Routine is really a Sub that looks like
     # an operator by name, or the empty string if it's not an operator
@@ -4267,30 +4252,10 @@ class RakuAST::RoleBody
 {
     has RakuAST::LexicalFixup $.fixup;
 
-    # the body of a role is a routine, an also statement in it targets
-    # the role
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['routine', 'block'])
-    }
-
-    # The role's lexical fixup declares the body.
-    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
-
     # The lexical fixup nodes IMPL-FINISH-ROLE-BODY appended to the
     # formed block. The throwaway block's outer annotation names the
     # block object the graft keeps.
     has Mu $!fixup-nodes;
-
-    # A re-formation reproduces the body's statements only, so the fixup
-    # nodes go back, and the accessor QAST the package splices in is
-    # spliced again once its marker, which the graft kept, is cleared.
-    method IMPL-ON-BLOCK-REBUILT(Mu $block) {
-        for $!fixup-nodes {
-            $block[1].push($_);
-        }
-        $block.annotate('accessor-qast-added', 0);
-        Nil
-    }
 
     method new(          str :$scope,
                          str :$multiness,
@@ -4323,6 +4288,24 @@ class RakuAST::RoleBody
     method replace-signature(RakuAST::Signature $new-signature) {
         $new-signature.set-is-on-role-body(True);
         nqp::bindattr(self, RakuAST::Routine, '$!signature', $new-signature);
+        Nil
+    }
+
+    # the body of a role is a routine, an also statement in it targets
+    # the role
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := <routine block> }
+
+    # The role's lexical fixup declares the body.
+    method IMPL-DECLARED-BY-ITS-SCOPE() { False }
+
+    # A re-formation reproduces the body's statements only, so the fixup
+    # nodes go back, and the accessor QAST the package splices in is
+    # spliced again once its marker, which the graft kept, is cleared.
+    method IMPL-ON-BLOCK-REBUILT(Mu $block) {
+        for $!fixup-nodes {
+            $block[1].push($_);
+        }
+        $block.annotate('accessor-qast-added', 0);
         Nil
     }
 
@@ -4390,19 +4373,15 @@ class RakuAST::RoleBody
 class RakuAST::Methodish
   is RakuAST::Routine
 {
+    method default-scope() { self.name ?? 'has' !! 'anon' }
+
     # A %_ in the body is the implicit slurpy parameter rather than a
     # placeholder that builds a signature. The 'method' target says so.
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['method', 'routine', 'block', 'also'])
+    method IMPL-ATTACH-TARGET-NAMES() {
+        my constant NAMES := <method routine block also>
     }
 
-    method default-scope() {
-        self.name ?? 'has' !! 'anon'
-    }
-
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['has', 'my', 'anon', 'our'])
-    }
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <has my anon our> }
 
     # A method the metamodel generates while composing is added by the
     # metamodel, so it must not also attach to its package.
@@ -5462,22 +5441,24 @@ role RakuAST::RegexThunk
 class RakuAST::QuotedMatchConstruct
   is RakuAST::Term
 {
-    has List $.adverbs;
+    has Mu $!adverbs;
+
+    method adverbs() { self.IMPL-WRAP-LIST(self.IMPL-ADVERBS) }
 
     method replace-adverbs(List $adverbs) {
-        my @checked-adverbs;
+        my @adverbs;
         if $adverbs {
             for self.IMPL-UNWRAP-LIST($adverbs) {
-                unless nqp::istype($_, RakuAST::QuotePair) {
-                    nqp::die('A regex adverb may only be a RakuAST::QuotePair');
-                }
-                nqp::push(@checked-adverbs, $_);
+                nqp::istype($_, RakuAST::QuotePair)
+                  ?? nqp::push(@adverbs,$_)
+                  !! nqp::die('A regex adverb may only be a RakuAST::QuotePair');
             }
         }
-        nqp::bindattr(self, RakuAST::QuotedMatchConstruct, '$!adverbs',
-            @checked-adverbs);
+        nqp::bindattr(self,RakuAST::QuotedMatchConstruct,'$!adverbs',@adverbs);
         Nil
     }
+
+    method IMPL-ADVERBS() { $!adverbs // [] }
 
     method IMPL-NORMALIZE-ADVERB(str $adverb) {
         my constant NORMS := nqp::hash(
@@ -5528,7 +5509,7 @@ class RakuAST::QuotedMatchConstruct
         # Obtain adverbs that affect compilation and install them into
         # the %mods hash.
         my %mods;
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $norm := self.IMPL-SUBST-TO-MATCH-ADVERB(self.IMPL-NORMALIZE-ADVERB($_.key));
             if self.IMPL-IS-COMPILATION-ADVERB($norm) {
                 %mods{$norm} := $_.simple-compile-time-quote-value() ?? 1 !! 0;
@@ -5590,7 +5571,7 @@ class RakuAST::QuotedRegex
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         # Check adverbs
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $key := $_.key;
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
             if self.IMPL-IS-COMPILATION-ADVERB($norm) {
@@ -5632,7 +5613,7 @@ class RakuAST::QuotedRegex
               :op('callmethod'), :name('match'), $topic, $closure
             );
             my int $is-multiple-match;
-            for self.IMPL-UNWRAP-LIST(self.adverbs) {
+            for self.IMPL-ADVERBS {
                 my str $norm := self.IMPL-NORMALIZE-ADVERB($_.key);
                 if nqp::istype($_,RakuAST::ColonPair::True)
                   && self.IMPL-IS-POSITION-ADVERB($norm) {
@@ -5737,7 +5718,7 @@ class RakuAST::Substitution
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         # Check adverbs
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $key := $_.key;
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
             if self.IMPL-IS-COMPILATION-ADVERB(self.IMPL-SUBST-TO-MATCH-ADVERB($norm)) {
@@ -5818,7 +5799,7 @@ class RakuAST::Substitution
             $arg.named('samespace');
             $match-qast.push($arg);
         }
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $norm := self.IMPL-NORMALIZE-ADVERB($_.key);
             if nqp::istype($_,RakuAST::ColonPair::True)
               && self.IMPL-IS-POSITION-ADVERB($norm) {
@@ -6002,7 +5983,7 @@ class RakuAST::Transliteration
                     QAST::WVal.new( :value($Pair) ),
                     $!left.IMPL-TO-QAST($context),  # key
                     $!right.IMPL-TO-QAST($context); # value
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my $arg := $_.value.IMPL-TO-QAST($context);
             $arg.named($_.key);
             $trans.push($arg);

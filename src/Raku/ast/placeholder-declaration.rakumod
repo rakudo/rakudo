@@ -19,17 +19,15 @@ class RakuAST::VarDeclaration::Placeholder
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { ['my'] }
-
     method generate-lookup() {
         my $lookup := RakuAST::Var::Lexical.new(self.lexical-name);
         $lookup.set-resolution(self);
         $lookup
     }
 
-    method is-simple-lexical-declaration() {
-        False
-    }
+    method is-simple-lexical-declaration() { False }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $owner := $resolver.find-attach-target('block');
@@ -119,7 +117,7 @@ class RakuAST::VarDeclaration::Placeholder
             '$!placeholder-signature');
         return nqp::null() unless nqp::isconcrete($signature);
         my str $name := self.lexical-name;
-        for self.IMPL-UNWRAP-LIST($signature.parameters) {
+        for $signature.IMPL-PARAMETERS {
             my $target := $_.target;
             if nqp::istype($target, RakuAST::ParameterTarget::Var)
                 && $target.name eq $name

@@ -197,7 +197,7 @@ role RakuAST::StatementPrefix::Thunky
     method IMPL-COLLECT-THUNK-STATE-DECLS($node, @decls) {
         return Nil if nqp::istype($node, RakuAST::Block);
         if nqp::istype($node, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
+            for $node.get-implicit-declarations -> $decl {
                 if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State)
                     && $decl.is-simple-lexical-declaration {
                     nqp::push(@decls, $decl);
@@ -226,14 +226,14 @@ role RakuAST::StatementPrefix::Thunky
             # prefix node itself carries no origin; the thunked code does.
             self.blorst.IMPL-SET-NODE($stmts, :key);
             if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) -> $decl {
+                for self.get-implicit-declarations -> $decl {
                     if $decl.is-simple-lexical-declaration {
                         nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                     }
                 }
             }
             if nqp::istype($expression, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST($expression.get-implicit-declarations()) -> $decl {
+                for $expression.get-implicit-declarations -> $decl {
                     if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
                         nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
                     }
@@ -565,9 +565,7 @@ class RakuAST::StatementPrefix::Wheneverable
         nqp::bindattr(self, RakuAST::StatementPrefix, '$!blorst', $blorst);
     }
 
-    method attach-target-names() {
-        ['wheneverable']
-    }
+    method IMPL-ATTACH-TARGET-NAMES() { my constant NAMES := ['wheneverable'] }
 
     method IMPL-WHENEVER-COUNT() {
         nqp::isconcrete($!whenevers) ?? nqp::elems($!whenevers) !! 0;
@@ -734,7 +732,7 @@ class RakuAST::StatementPrefix::Phaser::Begin
             # The scope's own declarations go in as what they hold, so the code
             # of a proto among them stays with the scope declaring it.
             my @decls;
-            for self.IMPL-UNWRAP-LIST($resolver.current-scope.generated-lexical-declarations) {
+            for $resolver.current-scope.generated-lexical-declarations {
                 if nqp::istype($_, RakuAST::Code) && nqp::istype($_, RakuAST::CompileTimeValue) {
                     my $value := $_.compile-time-value;
                     $context.ensure-sc($value);

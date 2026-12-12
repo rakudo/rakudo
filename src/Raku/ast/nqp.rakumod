@@ -117,7 +117,7 @@ class RakuAST::Nqp
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $context) {
-        my @args := nqp::getattr(self.args, RakuAST::ArgList, '$!args');
+        my @args := self.args.IMPL-ARGS;
         my $op := $!op;
         if $op eq 'hash' {
             my @args := self.args.IMPL-INTERPRET($context)[0];

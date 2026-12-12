@@ -82,7 +82,7 @@ class RakuAST::Term::Name
             }
         }
         elsif $!name.is-package-search {
-            my $parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my $parts := $!name.IMPL-PARTS;
             nqp::shift($parts); # Remove leading ::
             my $name := RakuAST::Name.new(|$parts);
             $resolved := $resolver.resolve-name($name);
@@ -609,12 +609,12 @@ class RakuAST::Term::Reduce
     }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+        my $args := $!args.IMPL-ARGS;
         if nqp::elems($args) == 1
             && nqp::istype((my $arg := $args[0]), RakuAST::Circumfix::Parentheses)
         {
             my $semilist := $arg.semilist;
-            my $statements := $semilist.IMPL-UNWRAP-LIST($semilist.statements);
+            my $statements := $semilist.IMPL-STATEMENTS;
             if nqp::elems($statements) == 0 {
                 return;
             }
@@ -667,7 +667,7 @@ class RakuAST::Term::Reduce
         # Invoke it with the arguments.
         if $!args.IMPL-IS-ONE-POS-ARG {
             # One-arg rule case, so just extract the argument
-            my $arg := self.IMPL-UNWRAP-LIST($!args.args)[0];
+            my $arg := nqp::atpos($!args.IMPL-ARGS,0);
             QAST::Op.new( :op<call>, $form-meta, $arg.IMPL-TO-QAST($context) )
         }
         else {

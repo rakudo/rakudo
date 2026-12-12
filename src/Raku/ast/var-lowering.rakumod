@@ -408,7 +408,7 @@ class RakuAST::IMPL::VarLowering {
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
             self.IMPL-WALK($node.condition);
             self.IMPL-WALK-FLATTEN-CANDIDATE($node.then);
-            for $node.IMPL-UNWRAP-LIST($node.elsifs) {
+            for $node.IMPL-ELSIFS {
                 self.IMPL-WALK($_.condition);
                 self.IMPL-WALK-FLATTEN-CANDIDATE($_.then);
             }
@@ -689,7 +689,7 @@ class RakuAST::IMPL::VarLowering {
         # Uses can resolve to a scope's implicit declarations, whose
         # identities decide whether the implicits go unused.
         if $is-scope && nqp::istype($node, RakuAST::ImplicitDeclarations) {
-            for $node.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
+            for $node.get-implicit-declarations {
                 if nqp::istype($_, RakuAST::VarDeclaration::Implicit) {
                     $frame.register-implicit(~nqp::objectid($_), $_);
                     # The invocant is bound once at frame entry and only
@@ -889,9 +889,8 @@ class RakuAST::IMPL::VarLowering {
             && self.IMPL-LOOP-FINISHED-IN-HOST();
         my $block := $frame.node;
         return 0 if $block.IMPL-HAS-CATCH-HANDLER || $block.IMPL-HAS-CONTROL-HANDLER;
-        return 0 if nqp::elems($block.IMPL-UNWRAP-LIST(
-            $block.generated-lexical-declarations()));
-        for $block.IMPL-UNWRAP-LIST($block.ast-lexical-declarations()) {
+        return 0 if nqp::elems($block.generated-lexical-declarations);
+        for $block.ast-lexical-declarations {
             # The emission's own predicate is the deciding one: the
             # analysis mark alone is not enough, since emission declines
             # some marked declarations, natives among them, and such a
@@ -1064,7 +1063,7 @@ class RakuAST::IMPL::VarLowering {
         elsif nqp::isconcrete($decl.shape) {
             $declined := 'shaped';
         }
-        elsif nqp::elems($decl.IMPL-UNWRAP-LIST($decl.traits)) {
+        elsif nqp::elems($decl.IMPL-TRAITS) {
             # A variable trait applies through a Variable meta-object
             # whose phaser helper looks the variable up by name in the
             # calling frame at run time (Variable.willdo), and a custom

@@ -728,7 +728,7 @@ class RakuAST::Regex::CapturingGroup
         # quantified.
         my $block := self.IMPL-QAST-FORM-BLOCK($context, :blocktype('declaration_static'));
         self.IMPL-LINK-META-OBJECT($context, $block);
-        my $decl := self.IMPL-UNWRAP-LIST(self.get-implicit-declarations())[0];
+        my $decl := nqp::atpos(self.get-implicit-declarations,0);
         QAST::Stmts.new(
             $block,
             self.IMPL-DECLS-PLACED-INLINE
@@ -748,7 +748,7 @@ class RakuAST::Regex::CapturingGroup
         nqp::bindattr(self, RakuAST::Regex::CapturingGroup, '$!body-qast', $body-qast);
         QAST::Regex.new(
             :rxtype('subrule'), :subtype('capture'),
-            QAST::NodeList.new(self.IMPL-UNWRAP-LIST(self.get-implicit-declarations())[0].IMPL-LOOKUP-QAST($context)),
+            QAST::NodeList.new(nqp::atpos(self.get-implicit-declarations,0).IMPL-LOOKUP-QAST($context)),
             $body-qast
         )
     }
@@ -1500,7 +1500,7 @@ class RakuAST::Regex::Assertion::Named
             []
         }
         else {
-            my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my @parts := $!name.IMPL-PARTS;
             [
               RakuAST::Type::Simple.new(RakuAST::Name.new(
                 |nqp::slice(@parts, 0, nqp::elems(@parts) - 2)
@@ -1551,7 +1551,7 @@ class RakuAST::Regex::Assertion::Named
                     $longname.indirect-lookup-part().IMPL-QAST-INDIRECT-LOOKUP-PART($context, Mu, 0)
         }
         else {
-            my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my @parts := $!name.IMPL-PARTS;
             my @pairs := $!name.IMPL-UNWRAP-LIST($!name.colonpairs);
             my $sub := @parts[nqp::elems(@parts) - 1];
             my $sub-name := RakuAST::Name.new($sub);

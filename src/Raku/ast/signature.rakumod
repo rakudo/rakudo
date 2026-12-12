@@ -32,8 +32,10 @@ class RakuAST::Signature
     }
 
     method parameters() {
-        self.IMPL-WRAP-LIST($!parameters // [])
+        self.IMPL-WRAP-LIST(self.IMPL-PARAMETERS)
     }
+
+    method IMPL-PARAMETERS() { $!parameters // [] }
     method parameters-initialized() {
         nqp::isconcrete($!parameters) || nqp::isconcrete($!returns)
           ?? True
@@ -1020,7 +1022,7 @@ class RakuAST::Parameter
     method IMPL-DEFAULT-RW() {
         return True if $!default-rw;
 
-        for self.IMPL-UNWRAP-LIST(self.traits) {
+        for self.IMPL-TRAITS {
             if nqp::istype($_, RakuAST::Trait::Is) && $_.name.canonicalize eq 'rw' {
                 return True;
             }
@@ -1050,7 +1052,7 @@ class RakuAST::Parameter
             $target.set-ro(True);
             my $name := $target.introspection-name;
             my str $trait-rw := '';
-            for self.IMPL-UNWRAP-LIST(self.traits) {
+            for self.IMPL-TRAITS {
                 if nqp::istype($_, RakuAST::Trait::Is) {
                     my str $name := $_.name.canonicalize;
                     if $name eq 'copy' || $name eq 'rw' {
@@ -1451,7 +1453,7 @@ class RakuAST::Parameter
             && !($!target && $!target.var-declaration) {
             my $name := $!owner.name;
             if $name && $name.is-identifier && $name.canonicalize eq 'MAIN' {
-                for self.IMPL-UNWRAP-LIST(self.traits) {
+                for self.IMPL-TRAITS {
                     if nqp::istype($_, RakuAST::Trait::Is) && $_.name.canonicalize eq 'rw' {
                         self.add-worry:
                           $resolver.build-exception: 'X::AdHoc',
@@ -2452,7 +2454,7 @@ class RakuAST::ParameterTarget::Var
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $var := $!declaration;
         if $var {
-            for self.IMPL-UNWRAP-LIST(self.traits) {
+            for self.IMPL-TRAITS {
                 $var.add-trait($_);
             }
             $var.to-begin-time($resolver, $context);
@@ -2522,12 +2524,12 @@ class RakuAST::ParameterTarget::Var
 
     method default-scope() { self.twigil eq '!' ?? 'has' !! 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my', 'our', 'has', 'HAS']) }
-
     method visit-children(Code $visitor) {
         $visitor($!attribute)   if nqp::isconcrete($!attribute);
         $visitor($!declaration) if nqp::isconcrete($!declaration);
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := <my our has HAS> }
 }
 
 # A binding of a parameter into a lexical term.
@@ -2672,13 +2674,13 @@ class RakuAST::ParameterTarget::Term
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
-
     method visit-children(Code $visitor) {
         $visitor($!name);
         $visitor($!type)  if nqp::isconcrete($!type);
         $visitor($!where) if nqp::isconcrete($!where);
     }
+
+    method IMPL-ALLOWED-SCOPES() { my constant ALLOWED := ["my"] }
 }
 
 # These nodes generate their own unique names by default but can be passed existing

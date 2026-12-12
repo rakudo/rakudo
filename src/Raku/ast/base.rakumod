@@ -392,7 +392,7 @@ class RakuAST::Node {
             nqp::push(@decls, $node)
               if nqp::istype($node, RakuAST::VarDeclaration::Anonymous) && $node.scope eq 'state';
             if nqp::istype($node, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
+                for $node.get-implicit-declarations {
                     nqp::push(@decls, $_)
                       if nqp::istype($_, RakuAST::VarDeclaration::Implicit::State)
                       && $_.is-simple-lexical-declaration;
@@ -567,7 +567,8 @@ class RakuAST::Node {
     method find-nodes(
         Mu  $type,       # type to select on
       Code :$condition,  # condition to perform (if concrete)
-        Mu :$stopper     # type/code to prevent going deeper
+        Mu :$stopper,    # type/code to prevent going deeper
+        Mu :$dontHLLize
     ) {
 
         # Variables that need visibility from collectors
@@ -634,7 +635,9 @@ class RakuAST::Node {
         }
 
         # Return the result in HLL format
-        self.IMPL-WRAP-LIST(@result)
+        $dontHLLize
+          ?? @result
+          !! self.IMPL-WRAP-LIST(@result)
     }
 
     # Visit the AST starting at the current node. Call the callback for each
@@ -1539,7 +1542,7 @@ class RakuAST::Node {
             && !nqp::isconcrete($decl.shape)
             && !nqp::isconcrete($decl.where)
             && !nqp::istype($decl.initializer, RakuAST::Initializer::Bind)
-            && nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)) == 0;
+            && nqp::not_i(nqp::elems($decl.IMPL-TRAITS));
         my int $spec := nqp::objprimspec($decl.IMPL-OF-TYPE);
         return 0 unless $spec == 1 || $spec == 2 || $spec == 3;
         my $statements := $postfix.index.code-statements;
@@ -1903,8 +1906,7 @@ class RakuAST::Node {
           && !nqp::isconcrete($decl.shape)
           && !nqp::isconcrete($decl.where)
           && !nqp::istype($decl.initializer, RakuAST::Initializer::Bind)
-          && nqp::elems(self.IMPL-UNWRAP-LIST($decl.traits)) == 0
-            ?? 1 !! 0
+          && nqp::not_i(nqp::elems($decl.IMPL-TRAITS))
     }
 
     # An application of the core comma operator with plain operands.
@@ -2194,7 +2196,7 @@ class RakuAST::Node {
                 && !$expr.feed-stage;
             return Nil if nqp::isconcrete($expr.args.invocant);
             my $arg-list := $expr.args;
-            for self.IMPL-UNWRAP-LIST($arg-list.args) {
+            for $arg-list.IMPL-ARGS {
                 return Nil if nqp::istype($_, RakuAST::NamedArg)
                     || $arg-list.IMPL-IS-FLATTENING($_);
                 nqp::push(@args, $_);
@@ -2653,13 +2655,13 @@ class RakuAST::Node {
         elsif nqp::istype($expr, RakuAST::Statement::IfWith) {
             my int $value-used := self.IMPL-BLOCK-TAKES-CONDITION($expr.then)
                 || self.IMPL-BLOCK-TAKES-CONDITION($expr.else);
-            for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
+            for $expr.IMPL-ELSIFS {
                 $value-used := 1 if self.IMPL-BLOCK-TAKES-CONDITION($_.then);
             }
             self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $expr.condition,
                 $value-used)
                 if $expr.IMPL-QAST-TYPE eq 'if';
-            for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
+            for $expr.IMPL-ELSIFS {
                 self.IMPL-TRY-BOOLEAN-CONDITION($resolver, $_.condition,
                     $value-used)
                     if $_.IMPL-QAST-TYPE eq 'if';
@@ -2708,9 +2710,7 @@ class RakuAST::Node {
     method IMPL-BLOCK-TAKES-CONDITION(Mu $block) {
         return 0 unless nqp::isconcrete($block) && nqp::istype($block, RakuAST::Block);
         my $signature := $block.signature || $block.placeholder-signature;
-        nqp::isconcrete($signature)
-            && nqp::elems($block.IMPL-UNWRAP-LIST($signature.parameters))
-            ?? 1 !! 0
+        nqp::isconcrete($signature) && nqp::elems($signature.IMPL-PARAMETERS)
     }
 
     # A smartmatch against a junction of type objects, in a position that
@@ -3569,7 +3569,7 @@ class RakuAST::Node {
         }
         return Nil unless nqp::istype(self, RakuAST::StatementList);
         return Nil unless self.IMPL-STATEMENT-TERMINATES($resolver, $expr);
-        self.IMPL-DROP-UNREACHABLE-IN(self.IMPL-UNWRAP-LIST(self.statements), $expr);
+        self.IMPL-DROP-UNREACHABLE-IN(self.IMPL-STATEMENTS, $expr);
         self.IMPL-DROP-UNREACHABLE-IN(self.code-statements, $expr);
         Nil
     }
@@ -3629,21 +3629,21 @@ class RakuAST::Node {
             return $expr;
         }
         if nqp::istype($expr, RakuAST::Statement::IfWith) {
-            return $expr if nqp::elems(self.IMPL-UNWRAP-LIST($expr.labels));
+            return $expr if nqp::elems($expr.IMPL-LABELS);
             return $expr unless $expr.IMPL-QAST-TYPE eq 'if';
             my int $truth := self.IMPL-CONSTANT-TRUTH($resolver, $expr.condition);
             return $expr if $truth < 0
                 || !self.IMPL-DROPPABLE($expr.condition);
             if $truth {
                 return $expr unless self.IMPL-BRANCH-COLLAPSIBLE($expr.then);
-                for $expr.IMPL-UNWRAP-LIST($expr.elsifs) {
+                for $expr.IMPL-ELSIFS {
                     return $expr unless self.IMPL-DROPPABLE($_.condition)
                         && self.IMPL-NO-FORMED-CODE($_.then);
                 }
                 return $expr unless self.IMPL-NO-FORMED-CODE($expr.else);
                 return self.IMPL-BRANCH-STATEMENT($expr.then);
             }
-            return $expr if nqp::elems($expr.IMPL-UNWRAP-LIST($expr.elsifs))
+            return $expr if nqp::elems($expr.IMPL-ELSIFS)
                 || !self.IMPL-NO-FORMED-CODE($expr.then);
             my $else := $expr.else;
             if nqp::isconcrete($else) {
@@ -3653,7 +3653,7 @@ class RakuAST::Node {
             return self.IMPL-EMPTY-STATEMENT($resolver, $expr);
         }
         elsif nqp::istype($expr, RakuAST::Statement::Unless) {
-            return $expr if nqp::elems(self.IMPL-UNWRAP-LIST($expr.labels));
+            return $expr if nqp::elems($expr.IMPL-LABELS);
             my int $truth := self.IMPL-CONSTANT-TRUTH($resolver, $expr.condition);
             return $expr if $truth < 0
                 || !self.IMPL-DROPPABLE($expr.condition);
@@ -3666,7 +3666,7 @@ class RakuAST::Node {
         }
         elsif nqp::istype($expr, RakuAST::Statement::Expression) {
             return $expr if nqp::isconcrete($expr.loop-modifier)
-                || nqp::elems(self.IMPL-UNWRAP-LIST($expr.labels));
+                || nqp::elems($expr.IMPL-LABELS);
             # A block statement under a condition modifier is invoked with
             # the condition's value, so the modifier stays.
             return $expr if nqp::istype($expr.expression, RakuAST::Block);
@@ -3997,7 +3997,7 @@ class RakuAST::Node {
         my $semilist := $postfix.index;
         return $expr unless nqp::istype($semilist, RakuAST::SemiList)
             && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-        my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
+        my $statement := $semilist.first-statement;
         return $expr if nqp::isconcrete($statement.condition-modifier)
             || nqp::isconcrete($statement.loop-modifier);
         my $list := $statement.expression;
@@ -4392,7 +4392,7 @@ class RakuAST::Node {
             my $semilist := $node.semilist;
             return $node unless nqp::istype($semilist, RakuAST::SemiList)
                 && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-            my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
+            my $statement := $semilist.first-statement;
             return $node if nqp::isconcrete($statement.condition-modifier)
                 || nqp::isconcrete($statement.loop-modifier);
             $node := $statement.expression;
@@ -4613,7 +4613,7 @@ class RakuAST::Node {
         my $semilist := $expr.semilist;
         return $expr unless nqp::istype($semilist, RakuAST::SemiList)
             && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-        my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
+        my $statement := $semilist.first-statement;
         return $expr
             if nqp::isconcrete($statement.condition-modifier)
             || nqp::isconcrete($statement.loop-modifier);

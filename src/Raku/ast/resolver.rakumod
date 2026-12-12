@@ -164,7 +164,7 @@ class RakuAST::Resolver {
 
     # Push an attachment target, so children can attach to it.
     method push-attach-target(RakuAST::AttachTarget $target) {
-        for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
+        for $target.IMPL-ATTACH-TARGET-NAMES -> str $name {
             my @stack := $!attach-targets{$name};
             unless nqp::isconcrete(@stack) {
                 @stack := [];
@@ -177,7 +177,7 @@ class RakuAST::Resolver {
 
     # Pop an attachment target, so it will no longer be found.
     method pop-attach-target(RakuAST::AttachTarget $target) {
-        for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
+        for $target.IMPL-ATTACH-TARGET-NAMES -> str $name {
             my @stack := $!attach-targets{$name};
             unless nqp::eqaddr(nqp::pop(@stack),$target) {
                 nqp::die('Inconsistent attachment target stack for '
@@ -429,7 +429,7 @@ class RakuAST::Resolver {
         }
 
         my $symbol := $!global;
-        my @parts := nqp::clone($Rname.IMPL-UNWRAP-LIST($Rname.parts));
+        my @parts := nqp::clone($Rname.IMPL-PARTS);
         while @parts {
             my $part := @parts.shift;
             $name    := nqp::istype($part,RakuAST::Name::Part::Simple)
@@ -472,7 +472,7 @@ class RakuAST::Resolver {
     ) {
         nqp::die('Empty name lookup not possible as a constant')
             if $constant.is-empty;
-        my @parts := nqp::clone($constant.IMPL-UNWRAP-LIST($constant.parts));
+        my @parts := nqp::clone($constant.IMPL-PARTS);
         nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
 
         my $root := @parts.shift;
@@ -2538,7 +2538,7 @@ class RakuAST::Resolver::Compile::Scope
         nqp::die('Should not be calling create-implicits in batch mode')
           if $!batch-mode;
         if nqp::istype($!scope, RakuAST::ImplicitDeclarations) {
-            for $!scope.IMPL-UNWRAP-LIST($!scope.get-implicit-declarations) -> $decl {
+            for $!scope.get-implicit-declarations -> $decl {
                 if $decl.is-lexical {
                     $!live-decl-map{$decl.lexical-name} := $decl;
                 }

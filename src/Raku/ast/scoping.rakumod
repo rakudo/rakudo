@@ -58,16 +58,13 @@ role RakuAST::LexicalScope
         nqp::bindattr(self, RakuAST::LexicalScope, '$!tell-worries', $on);
     }
 
-    method creates-block() {
-        True
-    }
+    method creates-block() { True }
+    method IMPL-HEADER() { $!header }
 
     method IMPL-SET-HEADER(Mu $package) {
         nqp::bindattr(self, RakuAST::LexicalScope, '$!header', $package);
         Nil
     }
-
-    method IMPL-HEADER() { $!header }
 
     method IMPL-SET-VISITING-HEADER(int $visiting) {
         nqp::bindattr_i(self, RakuAST::LexicalScope, '$!visiting-header', $visiting);
@@ -77,19 +74,27 @@ role RakuAST::LexicalScope
     # A lookup from the header of a package skips the meta-object lexicals
     # such as $?PACKAGE that the body declares for its package.
     method IMPL-HIDES-META-NAME(str $name) {
-        $!visiting-header && RakuAST::Package.IMPL-IS-META-NAME($name) ?? 1 !! 0
+        $!visiting-header && RakuAST::Package.IMPL-IS-META-NAME($name)
     }
 
-    method IMPL-HEADER-VALUE(str $looked-up, Mu $value) {
-        nqp::bindattr(self, RakuAST::LexicalScope, '$!header-values', nqp::hash())
-          unless nqp::isconcrete($!header-values);
-        unless nqp::existskey($!header-values, $looked-up) {
-            my $decl := RakuAST::VarDeclaration::Implicit::HeaderValue.new(
-              :name(QAST::Node.unique('!HEADER_VALUE_')), :$value, :$looked-up);
-            $!header-values{$looked-up} := $decl;
-            self.add-generated-lexical-declaration($decl);
-        }
-        $!header-values{$looked-up}
+    method IMPL-HEADER-VALUE(str $key, Mu $value) {
+        my $header-values := $!header-values;
+        nqp::bindattr(self,RakuAST::LexicalScope,'$!header-values',
+          $header-values := nqp::hash
+        ) unless nqp::isconcrete($header-values);
+
+        nqp::ifnull(
+          nqp::atkey($header-values,$key),
+          nqp::stmts(
+            (my $decl := RakuAST::VarDeclaration::Implicit::HeaderValue.new(
+              :name(QAST::Node.unique('!HEADER_VALUE_')),
+              :$value,
+              :looked-up($key)
+            )),
+            self.add-generated-lexical-declaration($decl),
+            nqp::bindkey($header-values,$key,$decl)
+          )
+        )
     }
 
     # The traits of the package whose header the scope holds come ahead of its
@@ -107,7 +112,8 @@ role RakuAST::LexicalScope
             $!header.visit-traits(-> $trait { %in-header{nqp::objectid($trait)} := 1 });
             self.visit-children(-> $child {
                 self.IMPL-SET-VISITING-HEADER(
-                  nqp::existskey(%in-header, nqp::objectid($child)) ?? 1 !! 0);
+                  nqp::existskey(%in-header,nqp::objectid($child))
+                );
                 $visitor($child);
             });
             self.IMPL-SET-VISITING-HEADER(0);
@@ -119,29 +125,29 @@ role RakuAST::LexicalScope
     }
 
     # If this counts as a declaration, this is the declarator reported in error messages.
-    method declarator() {
-        Nil
-    }
+    method declarator() { Nil }
 
     # Register the original names of this scope's lowered declarations
     # on the block, so backtraces and debuggers can still name them.
     method IMPL-ADD-LOWERED-DEBUG-MAPPINGS(Mu $block) {
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
-            if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
-                || nqp::istype($_, RakuAST::VarDeclaration::Term)
-                || nqp::istype($_, RakuAST::ParameterTarget::Term)
-                || nqp::istype($_, RakuAST::VarDeclaration::Implicit::Self))
-                && $_.IMPL-LOWERED-LOCAL-NAME {
+            if (nqp::istype($_,RakuAST::VarDeclaration::Simple)
+              || nqp::istype($_,RakuAST::VarDeclaration::Term)
+              || nqp::istype($_,RakuAST::ParameterTarget::Term)
+              || nqp::istype($_,RakuAST::VarDeclaration::Implicit::Self)
+            ) && $_.IMPL-LOWERED-LOCAL-NAME {
                 $block.add_local_debug_mapping(
-                    $_.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name);
+                  $_.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name
+                );
             }
         }
         for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
             if nqp::istype($_, RakuAST::VarDeclaration::Placeholder) {
                 my $declaration := $_.IMPL-LOWERING-DECLARATION;
                 $block.add_local_debug_mapping(
-                    $declaration.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name)
-                    if nqp::isconcrete($declaration) && $declaration.IMPL-LOWERED-LOCAL-NAME;
+                  $declaration.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name
+                ) if nqp::isconcrete($declaration)
+                  && $declaration.IMPL-LOWERED-LOCAL-NAME;
             }
         }
         Nil
@@ -153,12 +159,15 @@ role RakuAST::LexicalScope
         # Visit declarations and produce declaration QAST.
         my %seen-decl;
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
-            $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self;
-            %seen-decl{nqp::objectid($_)} := 1;
+            $stmts.push($_.IMPL-QAST-DECL($context))
+              unless nqp::eqaddr($_,self);
+            nqp::bindkey(%seen-decl,nqp::objectid($_),0);
         }
         for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
-            $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self || %seen-decl{nqp::objectid($_)};
-            %seen-decl{nqp::objectid($_)} := 1;
+            $stmts.push($_.IMPL-QAST-DECL($context))
+              unless nqp::eqaddr($_,self)
+              || nqp::existskey(%seen-decl,nqp::objectid($_));
+            nqp::bindkey(%seen-decl,nqp::objectid($_),0);
         }
 
         my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
@@ -166,17 +175,22 @@ role RakuAST::LexicalScope
 
         # If there's handler block declarations, add those.
         if $!catch-handlers {
-            $stmts.push(QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :decl('var'), :name('__CATCH_HANDLER'), :scope('lexical') ),
-                $!catch-handlers[0].body.IMPL-CLOSURE-QAST($context)
-            ));
+            $stmts.push(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name<__CATCH_HANDLER>,
+                  :scope<lexical>, :decl<var>
+                ),
+                nqp::atpos($!catch-handlers,0).body.IMPL-CLOSURE-QAST($context)
+              )
+            );
         }
         if $!control-handlers {
-            $stmts.push(QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :decl('var'), :name('__CONTROL_HANDLER'), :scope('lexical') ),
-                $!control-handlers[0].body.IMPL-CLOSURE-QAST($context)
+            $stmts.push(
+              QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name<__CONTROL_HANDLER>,
+                :scope<lexical>, :decl<var>
+              ),
+              nqp::atpos($!control-handlers,0).body.IMPL-CLOSURE-QAST($context)
             ));
         }
 
@@ -196,12 +210,14 @@ role RakuAST::LexicalScope
             my @not-if-duplicate;
             my %implicit;
             my $declare := -> $decl {
-                unless %declarations-seen{nqp::objectid($decl)} {
-                    nqp::push(@declarations, $decl);
-                    nqp::push(@variables, $decl) unless nqp::istype($decl, RakuAST::Routine);
-                    %declarations-seen{nqp::objectid($decl)} := 1;
+                unless nqp::existskey(%declarations-seen,nqp::objectid($decl)) {
+                    nqp::push(@declarations,$decl);
+                    nqp::push(@variables,$decl)
+                      unless nqp::istype($decl,RakuAST::Routine);
+                    nqp::bindkey(%declarations-seen,nqp::objectid($decl),1);
                 }
             };
+
             # A phaser's statement runs in a block of its own, and this scope
             # holds the declarations the phaser hoisted to it, along with
             # their implicit declarations.
@@ -443,43 +459,48 @@ role RakuAST::LexicalScope
 
     # Find a lexical, only considering those that are declared by AST nodes.
     # The lookup table is cached.
-    method find-ast-lexical(Str $name) {
+    method find-ast-lexical(str $name) {
         my %lookup := $!lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
-            %lookup := {};
+            %lookup := nqp::hash;
             for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
-                %lookup{$_.lexical-name} := $_;
+                nqp::bindkey(%lookup,$_.lexical-name,$_);
             }
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!lexical-lookup-hash', %lookup);
+            nqp::bindattr(self,RakuAST::LexicalScope,'$!lexical-lookup-hash',
+              %lookup
+            );
         }
-        %lookup{$name} // Nil
+        nqp::ifnull(nqp::atkey(%lookup,$name),Nil)
     }
 
     # Find a lexical, only considering those that are generated at BEGIN time.
     # This will be up to date.
-    method find-generated-lexical(Str $name) {
+    method find-generated-lexical(str $name) {
         my %lookup := $!generated-lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
-            %lookup := {};
+            %lookup := nqp::hash;
             for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
                 my $lexical-name := $_.lexical-name;
-                %lookup{$lexical-name} := $_ if $lexical-name;
+                nqp::bindkey(%lookup,$lexical-name,$_) if $lexical-name;
             }
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!generated-lexical-lookup-hash', %lookup);
+            nqp::bindattr(self,RakuAST::LexicalScope,
+              '$!generated-lexical-lookup-hash',%lookup
+            );
         }
-        %lookup{$name} // Nil
+        nqp::ifnull(nqp::atkey(%lookup,$name),Nil)
     }
 
     # Find a lexical, regardless of whether it is declared by an AST node or
     # generated by a BEGIN-time effect. The AST lexical lookup table will be
     # cached on first use.
     method find-lexical(Str $name) {
-        my $found := self.find-ast-lexical($name) // self.find-generated-lexical($name);
+        my $found := self.find-ast-lexical($name)
+          // self.find-generated-lexical($name);
         self.IMPL-HIDES-META-NAME($name) ?? Nil !! $found
     }
 
     method require-succeed-handler() {
-        nqp::bindattr_i(self, RakuAST::LexicalScope, '$!need-succeed-handler', 1);
+        nqp::bindattr_i(self,RakuAST::LexicalScope,'$!need-succeed-handler',1);
         Nil
     }
 
@@ -489,43 +510,42 @@ role RakuAST::LexicalScope
     # succeed handler then sinks the payload and produces Nil instead of
     # evaluating to it, and when/default compile their bodies as sunk.
     method set-nil-on-succeed() {
-        nqp::bindattr_i(self, RakuAST::LexicalScope, '$!nil-on-succeed', 1);
+        nqp::bindattr_i(self,RakuAST::LexicalScope,'$!nil-on-succeed',1);
         Nil
     }
 
-    method nil-on-succeed() {
-        $!nil-on-succeed ?? True !! False
-    }
+    method nil-on-succeed() { $!nil-on-succeed }
 
     # Marks this scope as producing its topic when its statements run
     # to the end, as a QUIT phaser does to hand back the exception it
     # did not succeed on.
     method set-topic-on-fallthrough() {
-        nqp::bindattr_i(self, RakuAST::LexicalScope, '$!topic-on-fallthrough', 1);
+        nqp::bindattr_i(self,RakuAST::LexicalScope,'$!topic-on-fallthrough',1);
         Nil
     }
 
     method attach-catch-handler(RakuAST::Statement::Catch $catch) {
-        if $!catch-handlers {
-            nqp::push($!catch-handlers, $catch);
-        }
-        else {
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!catch-handlers', [$catch]);
-        }
+        $!catch-handlers
+          ?? nqp::push($!catch-handlers, $catch)
+          !! nqp::bindattr(self,RakuAST::LexicalScope,'$!catch-handlers',
+              [$catch]
+             );
         Nil
     }
 
     method attach-control-handler(RakuAST::Statement::Control $control) {
-        if $!control-handlers {
-            nqp::push($!control-handlers, $control);
-        }
-        else {
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!control-handlers', [$control]);
-        }
+        $!control-handlers
+          ?? nqp::push($!control-handlers,$control)
+          !! nqp::bindattr(self,RakuAST::LexicalScope,'$!control-handlers',
+               [$control]
+             );
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-CHECK-DECLARATIONS($resolver, $context);
     }
 

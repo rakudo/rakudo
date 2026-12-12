@@ -3626,7 +3626,7 @@ class RakuAST::Node {
             return $expr;
         }
         if nqp::istype($expr, RakuAST::Statement::IfWith) {
-            return $expr if nqp::elems(self.IMPL-UNWRAP-LIST($expr.labels));
+            return $expr if nqp::elems($expr.IMPL-LABELS);
             return $expr unless $expr.IMPL-QAST-TYPE eq 'if';
             my int $truth := self.IMPL-CONSTANT-TRUTH($resolver, $expr.condition);
             return $expr if $truth < 0
@@ -3650,7 +3650,7 @@ class RakuAST::Node {
             return self.IMPL-EMPTY-STATEMENT($resolver, $expr);
         }
         elsif nqp::istype($expr, RakuAST::Statement::Unless) {
-            return $expr if nqp::elems(self.IMPL-UNWRAP-LIST($expr.labels));
+            return $expr if nqp::elems($expr.IMPL-LABELS);
             my int $truth := self.IMPL-CONSTANT-TRUTH($resolver, $expr.condition);
             return $expr if $truth < 0
                 || !self.IMPL-DROPPABLE($expr.condition);
@@ -3663,7 +3663,7 @@ class RakuAST::Node {
         }
         elsif nqp::istype($expr, RakuAST::Statement::Expression) {
             return $expr if nqp::isconcrete($expr.loop-modifier)
-                || nqp::elems(self.IMPL-UNWRAP-LIST($expr.labels));
+                || nqp::elems($expr.IMPL-LABELS);
             # A block statement under a condition modifier is invoked with
             # the condition's value, so the modifier stays.
             return $expr if nqp::istype($expr.expression, RakuAST::Block);

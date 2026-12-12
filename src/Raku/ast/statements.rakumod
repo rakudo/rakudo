@@ -92,7 +92,7 @@ class RakuAST::Statement
         nqp::push($!labels, $label);
         Nil
     }
-    method labels() { self.IMPL-WRAP-LIST($!labels) }
+    method labels() { self.IMPL-WRAP-LIST(self.IMPL-LABELS) }
 
     # Attach any collected RakuDoc blocks that this statement owns: those
     # parsed after the enclosing statement list started and before this
@@ -155,9 +155,8 @@ class RakuAST::Statement
         Nil
     }
 
-    method IMPL-DISCARD-RESULT() {
-        False
-    }
+    method IMPL-LABELS() { $!labels // [] }
+    method IMPL-DISCARD-RESULT() { False }
 
     method IMPL-WRAP-WHEN-OR-DEFAULT(RakuAST::IMPL::QASTContext $context, Mu $qast) {
         my $succeed-qast := QAST::Op.new( :op('call'), :name('&succeed'), $qast );
@@ -1906,7 +1905,7 @@ class RakuAST::Statement::Loop
         my $phasers := nqp::getattr($!body.meta-object, Block, '$!phasers');
         my @next-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'NEXT') ?? $phasers<NEXT> !! [];
         my @last-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'LAST') ?? $phasers<LAST> !! [];
-        my @labels := self.IMPL-UNWRAP-LIST(self.labels);
+        my @labels := self.IMPL-LABELS;
         if self.IMPL-DISCARD-RESULT && !self.IMPL-SUNK-WITH-ITERATOR {
             # Select correct node type for the loop and produce it.
             my str $op := self.repeat

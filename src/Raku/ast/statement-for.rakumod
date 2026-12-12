@@ -109,7 +109,7 @@ class RakuAST::Statement::For
         }
 
         my $label := nqp::ifnull(
-          nqp::atpos(self.IMPL-UNWRAP-LIST(self.labels),0),
+          nqp::atpos(self.IMPL-LABELS,0),
           RakuAST::Label
         );
 

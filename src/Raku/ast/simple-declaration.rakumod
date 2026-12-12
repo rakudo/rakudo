@@ -397,7 +397,7 @@ class RakuAST::VarDeclaration::Simple
     method IMPL-SHAPE-KEY-TYPE(RakuAST::Statement $statement) {
         return NQPMu unless nqp::istype($statement, RakuAST::Statement::Expression)
           && !$statement.condition-modifier && !$statement.loop-modifier
-          && !nqp::elems(self.IMPL-UNWRAP-LIST($statement.labels));
+          && !nqp::elems($statement.IMPL-LABELS);
         # A hash shape is never compiled, so it may not declare a package or
         # variable outside a block, constant or subset of its own. An enum
         # declaration evaluates to a Map rather than its type.

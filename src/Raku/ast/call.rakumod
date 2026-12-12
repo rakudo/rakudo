@@ -405,7 +405,7 @@ class RakuAST::Call::Name
             # known at runtime, e.g. `my \t := SomeType; t::foo()`); codegen
             # takes .WHO on its value, so resolve it without requiring a
             # compile-time value.
-            my $resolved := $resolver.resolve-lexical($!name.IMPL-UNWRAP-LIST($!name.parts)[0].name);
+            my $resolved := $resolver.resolve-lexical($!name.first-part.name);
             if $resolved {
                 nqp::bindattr(self, RakuAST::Call::Name, '$!lexical', $resolved);
             }
@@ -915,7 +915,7 @@ class RakuAST::Call::Method
     method PRODUCE-IMPLICIT-LOOKUPS() {
         my @lookups := [];
         if $!name {
-            my @parts := nqp::clone($!name.IMPL-UNWRAP-LIST($!name.parts));
+            my @parts := nqp::clone($!name.IMPL-PARTS);
             @parts.pop;
             if @parts {
                 @lookups.push:
@@ -1316,7 +1316,7 @@ class RakuAST::Call::PrivateMethod
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         nqp::bindattr(self, RakuAST::Call::PrivateMethod, '$!package', $resolver.current-package);
         if $!name.is-multi-part {
-            my @parts := nqp::clone($!name.IMPL-UNWRAP-LIST($!name.parts));
+            my @parts := nqp::clone($!name.IMPL-PARTS);
             my $name := nqp::pop(@parts);
             my $package-name := RakuAST::Name.new(|@parts);
             my $resolution := $resolver.resolve-name-constant($package-name);
@@ -1356,7 +1356,7 @@ class RakuAST::Call::PrivateMethod
         }
 
         if $!name.is-identifier {
-            my $name := self.IMPL-UNWRAP-LIST($!name.parts)[0].name;
+            my $name := $!name.first-part.name;
             my $package := $!package;
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
@@ -1391,7 +1391,7 @@ class RakuAST::Call::PrivateMethod
     method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
         my $call;
         if $!name.is-identifier {
-            my $name := self.IMPL-UNWRAP-LIST($!name.parts)[0].name;
+            my $name := $!name.first-part.name;
             my $package := $!package;
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);

@@ -429,7 +429,7 @@ class RakuAST::Resolver {
         }
 
         my $symbol := $!global;
-        my @parts := nqp::clone($Rname.IMPL-UNWRAP-LIST($Rname.parts));
+        my @parts := nqp::clone($Rname.IMPL-PARTS);
         while @parts {
             my $part := @parts.shift;
             $name    := nqp::istype($part,RakuAST::Name::Part::Simple)
@@ -472,7 +472,7 @@ class RakuAST::Resolver {
     ) {
         nqp::die('Empty name lookup not possible as a constant')
             if $constant.is-empty;
-        my @parts := nqp::clone($constant.IMPL-UNWRAP-LIST($constant.parts));
+        my @parts := nqp::clone($constant.IMPL-PARTS);
         nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
 
         my $root := @parts.shift;

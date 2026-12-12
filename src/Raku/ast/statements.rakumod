@@ -3036,7 +3036,7 @@ class RakuAST::Statement::Require
         }
 
         if $!module-name && !$!module-name.is-indirect-lookup() {
-            my $top := self.IMPL-UNWRAP-LIST($!module-name.parts)[0];
+            my $top := $!module-name.first-part;
             my $resolved := $resolver.resolve-name(RakuAST::Name.new($top));
             nqp::bindattr(self, RakuAST::Statement::Require, '$!existing-lookup', $resolved);
 
@@ -3057,7 +3057,7 @@ class RakuAST::Statement::Require
         if $!module-name.is-indirect-lookup {
             if $!module-name.is-multi-part {
                 my $qast := QAST::Op.new(:op<call>, :name('&infix:<,>'));
-                my @parts := nqp::clone($!module-name.IMPL-UNWRAP-LIST($!module-name.parts));
+                my @parts := nqp::clone($!module-name.IMPL-PARTS);
                 # The leading `::` of `::('Foo')::('Bar')` is an empty part.
                 nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
                 for @parts {
@@ -3144,7 +3144,7 @@ class RakuAST::Statement::Require
         my $lexical-stub;
         if $!module-name && !$!module-name.is-indirect-lookup() {
             my $current := nqp::null;
-            my @components := nqp::clone(self.IMPL-UNWRAP-LIST($!module-name.parts));
+            my @components := nqp::clone($!module-name.IMPL-PARTS);
             my $top := @components.shift.name;
             $existing-path := QAST::Op.new(:op<call>, :name('&infix:<,>'));
             my $existing-lookup := $!existing-lookup;
@@ -3179,7 +3179,7 @@ class RakuAST::Statement::Require
             $context.ensure-sc($scalar);
             $require-qast.push(QAST::WVal.new(:value($scalar)));
             my $name-parts := QAST::Op.new(:op<call>, :name('&infix:<,>'));
-            for self.IMPL-UNWRAP-LIST($!module-name.parts) {
+            for $!module-name.IMPL-PARTS {
                 $name-parts.push: QAST::SVal.new(:value($_.name));
             }
             $context.ensure-sc($name-parts);

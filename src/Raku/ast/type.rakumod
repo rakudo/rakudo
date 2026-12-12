@@ -138,7 +138,7 @@ class RakuAST::Type::Simple
             if $!name.is-multi-part
               && (RakuAST::IMPL::Archetypes.generic($value)
                   || nqp::istype($value.HOW, Metamodel::PackageHOW)) {
-                my $first-part := $resolver.resolve-lexical-constant($!name.IMPL-UNWRAP-LIST($!name.parts)[0].name);
+                my $first-part := $resolver.resolve-lexical-constant($!name.first-part.name);
                 if $first-part {
                     nqp::bindattr(self, RakuAST::Type::Simple, '$!lexical', $first-part);
                 }
@@ -252,7 +252,7 @@ class RakuAST::Type::Simple
                 # No other choice than to do a runtime lookup in GLOBAL
                 RakuAST::Name.new(
                   RakuAST::Name::Part::Simple.new('GLOBAL'),
-                  |$name.IMPL-UNWRAP-LIST($name.parts)
+                  |$name.IMPL-PARTS
                 ).IMPL-QAST-PACKAGE-LOOKUP($context, Mu, :global-fallback)
             }
         }

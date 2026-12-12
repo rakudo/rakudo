@@ -1500,7 +1500,7 @@ class RakuAST::Regex::Assertion::Named
             []
         }
         else {
-            my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my @parts := $!name.IMPL-PARTS;
             [
               RakuAST::Type::Simple.new(RakuAST::Name.new(
                 |nqp::slice(@parts, 0, nqp::elems(@parts) - 2)
@@ -1551,7 +1551,7 @@ class RakuAST::Regex::Assertion::Named
                     $longname.indirect-lookup-part().IMPL-QAST-INDIRECT-LOOKUP-PART($context, Mu, 0)
         }
         else {
-            my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my @parts := $!name.IMPL-PARTS;
             my @pairs := $!name.IMPL-UNWRAP-LIST($!name.colonpairs);
             my $sub := @parts[nqp::elems(@parts) - 1];
             my $sub-name := RakuAST::Name.new($sub);

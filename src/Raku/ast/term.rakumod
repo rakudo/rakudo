@@ -82,7 +82,7 @@ class RakuAST::Term::Name
             }
         }
         elsif $!name.is-package-search {
-            my $parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my $parts := $!name.IMPL-PARTS;
             nqp::shift($parts); # Remove leading ::
             my $name := RakuAST::Name.new(|$parts);
             $resolved := $resolver.resolve-name($name);

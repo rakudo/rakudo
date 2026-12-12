@@ -568,7 +568,7 @@ class RakuAST::Node {
         Mu  $type,       # type to select on
       Code :$condition,  # condition to perform (if concrete)
         Mu :$stopper,    # type/code to prevent going deeper
-        Mu :$dontwrap
+        Mu :$dontHLLize
     ) {
 
         # Variables that need visibility from collectors
@@ -635,7 +635,7 @@ class RakuAST::Node {
         }
 
         # Return the result in HLL format
-        $dontwrap
+        $dontHLLize
           ?? @result
           !! self.IMPL-WRAP-LIST(@result)
     }

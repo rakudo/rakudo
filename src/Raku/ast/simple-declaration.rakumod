@@ -413,7 +413,7 @@ class RakuAST::VarDeclaration::Simple
                 || nqp::istype($node, RakuAST::VarDeclaration::Constant)
                 || nqp::istype($node, RakuAST::Type::Subset)
           }),
-          :dontwrap
+          :dontHLLize
         ));
 
         my $expression := $statement.expression;
@@ -888,7 +888,7 @@ class RakuAST::VarDeclaration::Simple
                   nqp::istype($node, RakuAST::Block)
                     || nqp::istype($node, RakuAST::Routine)
               }),
-              :dontwrap
+              :dontHLLize
             );
             self.add-sorry(
               $resolver.build-exception('X::Syntax::Variable::Initializer',                     :$name

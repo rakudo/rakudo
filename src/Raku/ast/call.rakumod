@@ -10,10 +10,7 @@ class RakuAST::ArgList
 
     method new(*@args) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ArgList, '$!args', []);
-        for @args {
-            $obj.push: $_;
-        }
+        nqp::bindattr($obj,RakuAST::ArgList,'$!args',@args);
         $obj
     }
 

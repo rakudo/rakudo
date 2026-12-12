@@ -5441,22 +5441,24 @@ role RakuAST::RegexThunk
 class RakuAST::QuotedMatchConstruct
   is RakuAST::Term
 {
-    has List $.adverbs;
+    has Mu $!adverbs;
+
+    method adverbs() { self.IMPL-WRAP-LIST(self.IMPL-ADVERBS) }
 
     method replace-adverbs(List $adverbs) {
-        my @checked-adverbs;
+        my @adverbs;
         if $adverbs {
             for self.IMPL-UNWRAP-LIST($adverbs) {
-                unless nqp::istype($_, RakuAST::QuotePair) {
-                    nqp::die('A regex adverb may only be a RakuAST::QuotePair');
-                }
-                nqp::push(@checked-adverbs, $_);
+                nqp::istype($_, RakuAST::QuotePair)
+                  ?? nqp::push(@adverbs,$_)
+                  !! nqp::die('A regex adverb may only be a RakuAST::QuotePair');
             }
         }
-        nqp::bindattr(self, RakuAST::QuotedMatchConstruct, '$!adverbs',
-            @checked-adverbs);
+        nqp::bindattr(self,RakuAST::QuotedMatchConstruct,'$!adverbs',@adverbs);
         Nil
     }
+
+    method IMPL-ADVERBS() { $!adverbs // [] }
 
     method IMPL-NORMALIZE-ADVERB(str $adverb) {
         my constant NORMS := nqp::hash(
@@ -5507,7 +5509,7 @@ class RakuAST::QuotedMatchConstruct
         # Obtain adverbs that affect compilation and install them into
         # the %mods hash.
         my %mods;
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $norm := self.IMPL-SUBST-TO-MATCH-ADVERB(self.IMPL-NORMALIZE-ADVERB($_.key));
             if self.IMPL-IS-COMPILATION-ADVERB($norm) {
                 %mods{$norm} := $_.simple-compile-time-quote-value() ?? 1 !! 0;
@@ -5569,7 +5571,7 @@ class RakuAST::QuotedRegex
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         # Check adverbs
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $key := $_.key;
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
             if self.IMPL-IS-COMPILATION-ADVERB($norm) {
@@ -5611,7 +5613,7 @@ class RakuAST::QuotedRegex
               :op('callmethod'), :name('match'), $topic, $closure
             );
             my int $is-multiple-match;
-            for self.IMPL-UNWRAP-LIST(self.adverbs) {
+            for self.IMPL-ADVERBS {
                 my str $norm := self.IMPL-NORMALIZE-ADVERB($_.key);
                 if nqp::istype($_,RakuAST::ColonPair::True)
                   && self.IMPL-IS-POSITION-ADVERB($norm) {
@@ -5716,7 +5718,7 @@ class RakuAST::Substitution
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         # Check adverbs
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $key := $_.key;
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
             if self.IMPL-IS-COMPILATION-ADVERB(self.IMPL-SUBST-TO-MATCH-ADVERB($norm)) {
@@ -5797,7 +5799,7 @@ class RakuAST::Substitution
             $arg.named('samespace');
             $match-qast.push($arg);
         }
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my str $norm := self.IMPL-NORMALIZE-ADVERB($_.key);
             if nqp::istype($_,RakuAST::ColonPair::True)
               && self.IMPL-IS-POSITION-ADVERB($norm) {
@@ -5981,7 +5983,7 @@ class RakuAST::Transliteration
                     QAST::WVal.new( :value($Pair) ),
                     $!left.IMPL-TO-QAST($context),  # key
                     $!right.IMPL-TO-QAST($context); # value
-        for self.IMPL-UNWRAP-LIST(self.adverbs) {
+        for self.IMPL-ADVERBS {
             my $arg := $_.value.IMPL-TO-QAST($context);
             $arg.named($_.key);
             $trans.push($arg);

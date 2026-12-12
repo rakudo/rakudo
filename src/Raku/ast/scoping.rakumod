@@ -1296,15 +1296,19 @@ class RakuAST::Declaration::External::Constant
 
     method new(str :$lexical-name!, Mu :$compile-time-value! is raw) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::External, '$!lexical-name', $lexical-name);
+        nqp::bindattr_s($obj,RakuAST::Declaration::External,
+          '$!lexical-name',$lexical-name
+        );
         nqp::bindattr($obj, RakuAST::Declaration::External::Constant,
-            '$!compile-time-value', $compile-time-value);
+          '$!compile-time-value',$compile-time-value
+        );
         $obj
     }
 
     method set-value(Mu $compile-time-value is raw) {
-        nqp::bindattr(self, RakuAST::Declaration::External::Constant,
-            '$!compile-time-value', $compile-time-value);
+        nqp::bindattr(self,RakuAST::Declaration::External::Constant,
+          '$!compile-time-value', $compile-time-value
+        );
     }
 
     method return-type() { $!compile-time-value.WHAT }
@@ -1312,7 +1316,7 @@ class RakuAST::Declaration::External::Constant
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $value := $!compile-time-value;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 }
 
@@ -1328,15 +1332,19 @@ class RakuAST::Declaration::External::Setting
 
     method new(str :$lexical-name!, Mu :$compile-time-value! is raw) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::External, '$!lexical-name', $lexical-name);
+        nqp::bindattr_s($obj,RakuAST::Declaration::External,
+          '$!lexical-name',$lexical-name
+        );
         nqp::bindattr($obj, RakuAST::Declaration::External::Setting,
-            '$!compile-time-value', $compile-time-value);
+          '$!compile-time-value',$compile-time-value
+        );
         $obj
     }
 
     method set-value(Mu $compile-time-value is raw) {
         nqp::bindattr(self, RakuAST::Declaration::External::Setting,
-            '$!compile-time-value', $compile-time-value);
+          '$!compile-time-value', $compile-time-value
+        );
     }
 
     method return-type() { $!compile-time-value.WHAT }
@@ -1352,8 +1360,8 @@ class RakuAST::Declaration::Import
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         my $value := self.compile-time-value;
         $context.ensure-sc($value);
-        QAST::Var.new(
-            :scope('lexical'), :decl('static'), :name(self.lexical-name), :$value
+        QAST::Var.new(:name(self.lexical-name), :scope<lexical>, :decl<static>,
+          :$value
         )
     }
 }
@@ -1367,47 +1375,55 @@ class RakuAST::Declaration::LexicalPackage
   does RakuAST::CompileTimeValue
   does RakuAST::Declaration::Mergeable
 {
-    has str $.lexical-name;
-    has Mu $.compile-time-value;
+    has str                  $.lexical-name;
+    has Mu                   $.compile-time-value;
     has RakuAST::Declaration $.package;
 
-    method new(str :$lexical-name!, Mu :$compile-time-value! is raw, RakuAST::Declaration :$package!) {
+    method new(
+                        str :$lexical-name!,
+                         Mu :$compile-time-value! is raw,
+       RakuAST::Declaration :$package!
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::LexicalPackage,
-            '$!lexical-name', $lexical-name);
-        nqp::bindattr($obj, RakuAST::Declaration::LexicalPackage,
-            '$!compile-time-value', $compile-time-value);
-        nqp::bindattr($obj, RakuAST::Declaration::LexicalPackage,
-            '$!package', $package);
+        nqp::bindattr_s($obj,RakuAST::Declaration::LexicalPackage,
+          '$!lexical-name',$lexical-name
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::LexicalPackage,
+          '$!compile-time-value',$compile-time-value
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::LexicalPackage,
+          '$!package',$package
+        );
         $obj
     }
 
     method set-value(Mu $compile-time-value is raw) {
-        if !$!package.is-stub && !nqp::istype($compile-time-value.HOW, Metamodel::PackageHOW) {
-            $!package.defuse-stub;
-        }
-        nqp::bindattr(self, RakuAST::Declaration::LexicalPackage,
-            '$!compile-time-value', $compile-time-value);
+        $!package.defuse-stub
+          if !$!package.is-stub
+          && nqp::not_i(
+               nqp::istype($compile-time-value.HOW,Metamodel::PackageHOW)
+             );
+        nqp::bindattr(self,RakuAST::Declaration::LexicalPackage,
+          '$!compile-time-value',$compile-time-value
+        );
     }
 
-    method package-is-stub() {
-        $!package.is-stub
-    }
+    method package-is-stub() { $!package.is-stub }
 
     method return-type() { $!compile-time-value.WHAT }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!compile-time-value);
-        QAST::Var.new(
-            :scope('lexical'), :decl('static'), :name($!lexical-name),
-            :value($!compile-time-value)
+        my $value := $!compile-time-value;
+        $context.ensure-sc($value);
+        QAST::Var.new(:name($!lexical-name), :scope<lexical>, :decl<static>,
+          :$value
         )
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $value := $!compile-time-value;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, *%opts) {

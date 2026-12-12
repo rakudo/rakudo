@@ -1022,7 +1022,7 @@ class RakuAST::Parameter
     method IMPL-DEFAULT-RW() {
         return True if $!default-rw;
 
-        for self.IMPL-UNWRAP-LIST(self.traits) {
+        for self.IMPL-TRAITS {
             if nqp::istype($_, RakuAST::Trait::Is) && $_.name.canonicalize eq 'rw' {
                 return True;
             }
@@ -1052,7 +1052,7 @@ class RakuAST::Parameter
             $target.set-ro(True);
             my $name := $target.introspection-name;
             my str $trait-rw := '';
-            for self.IMPL-UNWRAP-LIST(self.traits) {
+            for self.IMPL-TRAITS {
                 if nqp::istype($_, RakuAST::Trait::Is) {
                     my str $name := $_.name.canonicalize;
                     if $name eq 'copy' || $name eq 'rw' {
@@ -1453,7 +1453,7 @@ class RakuAST::Parameter
             && !($!target && $!target.var-declaration) {
             my $name := $!owner.name;
             if $name && $name.is-identifier && $name.canonicalize eq 'MAIN' {
-                for self.IMPL-UNWRAP-LIST(self.traits) {
+                for self.IMPL-TRAITS {
                     if nqp::istype($_, RakuAST::Trait::Is) && $_.name.canonicalize eq 'rw' {
                         self.add-worry:
                           $resolver.build-exception: 'X::AdHoc',
@@ -2454,7 +2454,7 @@ class RakuAST::ParameterTarget::Var
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $var := $!declaration;
         if $var {
-            for self.IMPL-UNWRAP-LIST(self.traits) {
+            for self.IMPL-TRAITS {
                 $var.add-trait($_);
             }
             $var.to-begin-time($resolver, $context);

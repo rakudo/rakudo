@@ -149,7 +149,7 @@ class RakuAST::VarDeclaration::Signature
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        my $traits := self.IMPL-UNWRAP-LIST(self.traits);
+        my $traits := self.IMPL-TRAITS;
         my str $scope := self.scope;
         my @parameters;
         self.signature.IMPL-COLLECT-PARAMETERS(@parameters);
@@ -197,7 +197,7 @@ class RakuAST::VarDeclaration::Signature
                   && nqp::istype($target, RakuAST::ParameterTarget::Var)
                   && $target.declaration {
                     my $declaration := $target.declaration;
-                    for self.IMPL-UNWRAP-LIST($param.traits) {
+                    for $param.IMPL-TRAITS {
                         $declaration.add-trait($_);
                     }
                     $param.set-traits([]);
@@ -254,7 +254,7 @@ class RakuAST::VarDeclaration::Signature
                         'item',     1
                     );
                     my @keep;
-                    for self.IMPL-UNWRAP-LIST($param.traits) {
+                    for $param.IMPL-TRAITS {
                         nqp::istype($_, RakuAST::Trait::Is)
                           && $_.name
                           && nqp::existskey(

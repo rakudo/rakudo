@@ -2916,11 +2916,11 @@ class RakuAST::PointyBlock
             || $param.default-raw
             || !($param.slurpy =:= RakuAST::Parameter::Slurpy)
             || nqp::elems($param.IMPL-UNWRAP-LIST($param.names))
-            || nqp::elems($param.IMPL-UNWRAP-LIST($param.traits));
+            || nqp::elems($param.IMPL-TRAITS);
         my $target := $param.target;
         return nqp::null unless nqp::istype($target, RakuAST::ParameterTarget::Var)
             && nqp::isconcrete($target.declaration)
-            && !nqp::elems($target.declaration.IMPL-UNWRAP-LIST($target.declaration.traits));
+            && !nqp::elems($target.declaration.IMPL-TRAITS);
         $param
     }
 

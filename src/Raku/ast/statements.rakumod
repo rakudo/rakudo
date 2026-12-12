@@ -1061,7 +1061,7 @@ class RakuAST::Statement::Also
         self.add-sorry:
           $resolver.build-exception: 'X::AdHoc',
             :payload("No valid trait found after 'also'")
-          unless nqp::elems(self.IMPL-UNWRAP-LIST(self.traits));
+          unless nqp::elems(self.IMPL-TRAITS);
         self.add-trait-sorries;
         True
     }

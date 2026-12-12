@@ -270,7 +270,7 @@ class RakuAST::VarDeclaration::Simple
         return False unless $scope eq 'my' || $scope eq 'our';
         return False if $!is-parameter || $!type || $!shape || $!where;
         return False if self.forced-dynamic;
-        return False if nqp::elems(self.IMPL-UNWRAP-LIST(self.traits));
+        return False if nqp::elems(self.IMPL-TRAITS);
         True
     }
 
@@ -569,7 +569,7 @@ class RakuAST::VarDeclaration::Simple
         # Process traits for `is Type` and `of Type`, which get special
         # handling by the compiler. The ones handled here stay in the list,
         # marked applied, so the declaration still shows how it was written.
-        my @traits := self.IMPL-UNWRAP-LIST(self.traits);
+        my @traits := self.IMPL-TRAITS;
 
         my $of-type;
         for @traits {

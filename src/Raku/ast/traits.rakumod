@@ -31,10 +31,7 @@ role RakuAST::TraitTarget {
     }
 
     # Get the list of traits on this declaration.
-    method traits() {
-        my $traits := $!traits;
-        self.IMPL-WRAP-LIST(nqp::islist($traits) ?? $traits !! [])
-    }
+    method traits() { self.IMPL-WRAP-LIST(self.IMPL-TRAITS) }
 
     method add-trait-sorries() {
         if $!trait-sorries {
@@ -111,6 +108,8 @@ role RakuAST::TraitTarget {
             }
         }
     }
+
+    method IMPL-TRAITS() { $!traits // [] }
 }
 
 class RakuAST::TraitTarget::Variable

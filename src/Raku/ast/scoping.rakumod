@@ -1962,7 +1962,13 @@ role RakuAST::Lookup {
     # With :value the callee must bind a boxed value just as it binds the
     # reference, so no raw or container keeping parameter, and no candidate
     # within reach taking a native where @object-args knows of an object.
-    method IMPL-PARAM-NEVER-RW(Mu $routine, int $i, int $positionals, :$value, :@object-args) {
+    method IMPL-PARAM-NEVER-RW(
+       Mu  $routine,
+      int  $i,
+      int  $positionals,
+          :$value,
+          :@object-args
+    ) {
         # The routine and its candidates are read through their attributes:
         # a method lookup on a mixin type, which a candidate with a typed
         # return has, can miss where its method cache is not published.
@@ -1970,77 +1976,103 @@ role RakuAST::Lookup {
         # the onlystar method reads.
         my @candidates;
         my int $dispatcher;
-        if nqp::istype($routine, Routine)
-            && nqp::defined(nqp::getattr($routine, Routine, '@!dispatchees')) {
-            return 0 unless nqp::getattr_i($routine, Routine, '$!flags') +& 0x04;
+
+        if nqp::istype($routine,Routine)
+          && nqp::defined(nqp::getattr($routine,Routine,'@!dispatchees')) {
+            return 0 unless nqp::getattr_i($routine,Routine,'$!flags') +& 0x04;
+
             $dispatcher := 1;
-            for nqp::getattr($routine, Routine, '@!dispatchees') {
-                nqp::push(@candidates, $_);
+            for nqp::getattr($routine,Routine,'@!dispatchees') {
+                nqp::push(@candidates,$_);
             }
         }
         else {
-            nqp::push(@candidates, $routine);
+            nqp::push(@candidates,$routine);
         }
+
         for @candidates {
-            return 0 unless nqp::istype($_, Code);
-            my $sig := nqp::getattr($_, Code, '$!signature');
+            return 0 unless nqp::istype($_,Code);
+
+            my $sig := nqp::getattr($_,Code,'$!signature');
             return 0 unless nqp::isconcrete($sig);
+
             # The count is Inf for a slurpy, so the compares are numeric.
-            my int $arity := nqp::getattr_i($sig, Signature, '$!arity');
-            my $count := nqp::getattr($sig, Signature, '$!count');
+            my int $arity := nqp::getattr_i($sig,Signature,'$!arity');
+            my $count := nqp::getattr($sig,Signature,'$!count');
+
             if $positionals >= 0 {
-                next if nqp::islt_n($positionals, $arity)
-                    || nqp::isgt_n($positionals, $count);
+                next
+                  if nqp::islt_n($positionals,$arity)
+                  || nqp::isgt_n($positionals,$count);
             }
             else {
-                return 0 unless nqp::iseq_n($arity, $count);
+                return 0 unless nqp::iseq_n($arity,$count);
             }
+
             my $param;
             my int $pos;
             my int $object-miss;
-            for nqp::getattr($sig, Signature, '@!params') {
-                my int $flags := nqp::getattr_i($_, Parameter, '$!flags');
-                unless nqp::getattr($_, Parameter, '@!named_names')
-                    || $flags +& (nqp::const::SIG_ELEM_SLURPY_NAMED
+            for nqp::getattr($sig,Signature,'@!params') {
+                my int $flags := nqp::getattr_i($_,Parameter,'$!flags');
+                unless nqp::getattr($_,Parameter,'@!named_names')
+                  || $flags +& (nqp::const::SIG_ELEM_SLURPY_NAMED
                         +| nqp::const::SIG_ELEM_IS_CAPTURE) {
+
                     if $flags +& (nqp::const::SIG_ELEM_SLURPY_POS
-                        +| nqp::const::SIG_ELEM_SLURPY_LOL
-                        +| nqp::const::SIG_ELEM_SLURPY_ONEARG) {
+                      +| nqp::const::SIG_ELEM_SLURPY_LOL
+                      +| nqp::const::SIG_ELEM_SLURPY_ONEARG) {
                         $param := $_ unless nqp::isconcrete($param);
                         last;
                     }
+
                     if $pos == $i {
                         $param := $_;
                     }
-                    elsif $pos < nqp::elems(@object-args) && @object-args[$pos]
-                        && nqp::objprimspec(nqp::getattr($_, Parameter, '$!type')) {
+                    elsif $pos < nqp::elems(@object-args)
+                      && nqp::atpos(@object-args,$pos)
+                      && nqp::objprimspec(nqp::getattr($_,Parameter,'$!type')) {
                         $object-miss := 1;
                     }
                     ++$pos;
                 }
             }
+
             # A candidate with a native parameter where the call passes an
             # object is out of reach of the dispatch.
             next if $value && $dispatcher && $object-miss;
+
             return 0 unless nqp::isconcrete($param);
-            my int $pflags := nqp::getattr_i($param, Parameter, '$!flags');
+
+            my int $pflags := nqp::getattr_i($param,Parameter,'$!flags');
             return 0 if $pflags +& nqp::const::SIG_ELEM_IS_RW;
-            return 0 if $value && $pflags +& (nqp::const::SIG_ELEM_IS_RAW
-                +| nqp::const::SIG_ELEM_SLURPY_LOL +| nqp::const::SIG_ELEM_SLURPY_ONEARG);
-            return 0 if $value && $dispatcher
-                && nqp::objprimspec(nqp::getattr($param, Parameter, '$!type'));
+
+            return 0 if $value
+              && $pflags
+                +& (nqp::const::SIG_ELEM_IS_RAW
+                     +| nqp::const::SIG_ELEM_SLURPY_LOL
+                     +| nqp::const::SIG_ELEM_SLURPY_ONEARG
+                   );
+
+            return 0 if $value
+              && $dispatcher
+              && nqp::objprimspec(nqp::getattr($param,Parameter,'$!type'));
+
             # A slurpy that keeps its arguments' containers keeps the
             # reference, as a container argument stays a live view of the
             # variable there. A native sub's slurpy takes the value, since
             # the native call has no container to keep.
-            if ($pflags +& (nqp::const::SIG_ELEM_SLURPY_LOL
-                    +| nqp::const::SIG_ELEM_SLURPY_ONEARG)
-                || $pflags +& nqp::const::SIG_ELEM_SLURPY_POS
-                    && $pflags +& nqp::const::SIG_ELEM_IS_RAW)
-                && nqp::isnull(nqp::how_nd($_).find_method($_,
-                    'CUSTOM-DISPATCHER', :no_fallback)) {
-                return 0;
-            }
+            return 0
+              if ($pflags +& (nqp::const::SIG_ELEM_SLURPY_LOL
+                             +| nqp::const::SIG_ELEM_SLURPY_ONEARG
+                           )
+                    || $pflags +& nqp::const::SIG_ELEM_SLURPY_POS
+                         && $pflags +& nqp::const::SIG_ELEM_IS_RAW
+                 )
+              && nqp::isnull(
+                   nqp::how_nd($_).find_method(
+                     $_,'CUSTOM-DISPATCHER',:no_fallback
+                   )
+                 );
         }
         1
     }

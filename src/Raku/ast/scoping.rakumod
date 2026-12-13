@@ -2125,19 +2125,15 @@ role RakuAST::Lookup {
     # where it has one.
     method IMPL-BIND-TEMPORARY(Mu $stmts, str $prefix, Mu $arg) {
         my str $name := QAST::Node.unique($prefix);
-        my $type := self.IMPL-ARG-NATIVE-TYPE($arg);
-        my $decl := QAST::Var.new( :$name, :scope('local'), :decl('var') );
-        my $use  := QAST::Var.new( :$name, :scope('local') );
-        if nqp::objprimspec($type) {
-            $decl.returns($type);
-            $use.returns($type);
-        }
-        else {
-            $decl.returns($arg.returns);
-            $use.returns($arg.returns);
-        }
-        $stmts.push(QAST::Op.new( :op('bind'), $decl, $arg ));
-        $use
+        my $type     := self.IMPL-ARG-NATIVE-TYPE($arg);
+        my $returns  := nqp::objprimspec($type) ?? $type !! $arg.returns;
+        $stmts.push(
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>, :$returns),
+            $arg
+          )
+        );
+        QAST::Var.new(:$name, :scope<local>, :$returns);
     }
 
     # Splice the given routine's inline info in place of a call to it, with
@@ -2253,26 +2249,40 @@ class RakuAST::UndeclaredSymbolDescription {
 
     method new(str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::UndeclaredSymbolDescription, '$!name', $name);
+        nqp::bindattr_s($obj,RakuAST::UndeclaredSymbolDescription,
+          '$!name',$name
+        );
         $obj
     }
 }
+
 class RakuAST::UndeclaredSymbolDescription::Routine
   is RakuAST::UndeclaredSymbolDescription
 {
-    method IMPL-REPORT(RakuAST::Lookup $node, Mu $types, Mu $routines, Mu $other) {
+    method IMPL-REPORT(
+      RakuAST::Lookup $node,
+                   Mu $types,
+                   Mu $routines,
+                   Mu $other
+    ) {
         # A synthesized node has no origin to take a line number from, so
         # fall back to the first line rather than derailing the report.
         my $line := try $node.origin.as-match.line;
-        nqp::bindkey($routines, self.name, [$line ?? $line !! 1]);
+        nqp::bindkey($routines,self.name,[$line || 1]);
     }
 }
+
 class RakuAST::UndeclaredSymbolDescription::Type
   is RakuAST::UndeclaredSymbolDescription
 {
-    method IMPL-REPORT(RakuAST::Lookup $node, Mu $types, Mu $routines, Mu $other) {
+    method IMPL-REPORT(
+      RakuAST::Lookup $node,
+                   Mu $types,
+                   Mu $routines,
+                   Mu $other
+    ) {
         my $line := try $node.origin.as-match.line;
-        nqp::bindkey($types, self.name, [$line ?? $line !! 1]);
+        nqp::bindkey($types,self.name,[$line || 1]);
     }
 }
 

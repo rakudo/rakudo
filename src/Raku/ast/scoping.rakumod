@@ -1936,11 +1936,14 @@ role RakuAST::Lookup {
     # value read that never was a reference, the lookup of a read-only
     # native parameter among them, stays as it is.
     method IMPL-RESTORE-REF(Mu $node) {
-        $node := self.IMPL-ARG-CONDITION-READ($node) unless nqp::istype($node, QAST::Var);
-        if nqp::istype($node, QAST::Var) && nqp::objprimspec($node.returns)
-            && $node.ann('native-value-read') {
+        $node := self.IMPL-ARG-CONDITION-READ($node)
+          unless nqp::istype($node,QAST::Var);
+            
+        if nqp::istype($node,QAST::Var) 
+          && nqp::objprimspec($node.returns)
+          && $node.ann('native-value-read') {
             my str $scope := $node.scope;
-            $node.scope('lexicalref') if $scope eq 'lexical';
+            $node.scope('lexicalref')   if $scope eq 'lexical';
             $node.scope('attributeref') if $scope eq 'attribute';
         }
         Nil

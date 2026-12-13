@@ -1889,23 +1889,29 @@ role RakuAST::Lookup {
     # branch does not run, behind any wrapper of a single statement, or Mu.
     # Only a pure branch, as an impure one could write the variable first.
     method IMPL-ARG-CONDITION-READ(Mu $node) {
-        while (nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt))
-          && $node.elems == 1 {
-            $node := nqp::atpos($node.list,0);
-        }
+        nqp::while(
+          (nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt))
+            && nqp::iseq_i($node.elems,1),
+          ($node := nqp::atpos($node.list,0))
+        );
 
         if nqp::istype($node,QAST::Op)
-            && ($node.op eq 'if' || $node.op eq 'unless')
-            && nqp::iseq_i(nqp::elems(my @nodes := $node.list),2)
-            && self.IMPL-ARG-IS-PURE(nqp::atpos(@nodes,1)) {
-            my $cond := $node.list[0];
-            if nqp::istype($cond, QAST::Var) && !$cond.decl && nqp::objprimspec($cond.returns) {
-                my str $scope := $cond.scope;
-                return $cond if $scope eq 'lexicalref' || $scope eq 'attributeref'
-                    || $cond.ann('native-value-read');
-            }
+          && ($node.op eq 'if' || $node.op eq 'unless')
+          && nqp::iseq_i(nqp::elems(my @nodes := $node.list),2)
+          && self.IMPL-ARG-IS-PURE(nqp::atpos(@nodes,1))
+          && nqp::istype((my $cond := nqp::atpos(@nodes,0)),QAST::Var)
+          && !$cond.decl
+          && nqp::objprimspec($cond.returns) {
+            my str $scope := $cond.scope;
+            $scope eq 'lexicalref'
+              || $scope eq 'attributeref'
+              || $cond.ann('native-value-read')
+              ?? $cond
+              !! Mu
         }
-        Mu
+        else {
+            Mu
+        }
     }
 
     # Whether the given argument code's result may be a native reference,

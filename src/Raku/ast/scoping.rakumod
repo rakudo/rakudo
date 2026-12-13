@@ -1838,25 +1838,31 @@ role RakuAST::Lookup {
     # callee binds it anyway.
     method IMPL-ARG-IS-PURE(Mu $node) {
         if nqp::istype($node, QAST::Var) {
-            return !$node.decl;
+            !$node.decl
         }
-        if nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
+        elsif nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
             for $node.list {
                 return 0 unless self.IMPL-ARG-IS-PURE($_);
             }
-            return 1;
+            1
         }
-        if nqp::istype($node, QAST::Want) {
+        elsif nqp::istype($node,QAST::Want) {
+            my @nodes := $node.list;
+            my int $n := nqp::elems(@nodes);
             my int $i;
-            my int $n := nqp::elems($node.list);
-            while $i < $n {
-                return 0 unless self.IMPL-ARG-IS-PURE($node.list[$i]);
-                $i := $i + 2;
-            }
-            return 1;
+            nqp::while(
+              nqp::islt_i($i,$n)
+                && self.IMPL-ARG-IS-PURE(nqp::atpos(@nodes,$i)),
+              ($i := $i + 2)
+            );
+            nqp::isge_i($i,$n)  # no non-pure args found?
         }
-        nqp::istype($node, QAST::IVal) || nqp::istype($node, QAST::NVal)
-            || nqp::istype($node, QAST::SVal) || nqp::istype($node, QAST::WVal)
+        else {
+            nqp::istype($node,QAST::IVal)
+              || nqp::istype($node,QAST::NVal)
+              || nqp::istype($node,QAST::SVal)
+              || nqp::istype($node,QAST::WVal)
+        }
     }
 
 
@@ -1864,23 +1870,34 @@ role RakuAST::Lookup {
     # Such a slot ends in a settled value read, or in a two operand
     # conditional whose condition is one.
     method IMPL-ARG-IS-SLOT(Mu $node) {
-        return 0 unless nqp::istype($node, QAST::Stmts)
-            && nqp::elems($node.list);
-        my $last := $node.list[nqp::elems($node.list) - 1];
-        $last := self.IMPL-ARG-CONDITION-READ($last) unless nqp::istype($last, QAST::Var);
-        nqp::istype($last, QAST::Var) && $last.ann('native-value-read') ?? 1 !! 0
+
+        if nqp::istype($node,QAST::Stmts)
+          && nqp::elems(my @nodes := $node.list) {
+            my $last := nqp::atpos(@nodes,-1);
+            $last := self.IMPL-ARG-CONDITION-READ($last)
+              unless nqp::istype($last,QAST::Var);
+
+            nqp::istype($last,QAST::Var)
+              && nqp::istrue($last.ann('native-value-read'))
+        }
+        else {
+            0
+        }
     }
 
     # The native variable a two operand conditional argument yields when its
     # branch does not run, behind any wrapper of a single statement, or Mu.
     # Only a pure branch, as an impure one could write the variable first.
     method IMPL-ARG-CONDITION-READ(Mu $node) {
-        while (nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt))
-            && nqp::elems($node.list) == 1 {
-            $node := $node.list[0];
+        while (nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt))
+          && $node.elems == 1 {
+            $node := nqp::atpos($node.list,0);
         }
-        if nqp::istype($node, QAST::Op) && ($node.op eq 'if' || $node.op eq 'unless')
-            && nqp::elems($node.list) == 2 && self.IMPL-ARG-IS-PURE($node.list[1]) {
+
+        if nqp::istype($node,QAST::Op)
+            && ($node.op eq 'if' || $node.op eq 'unless')
+            && nqp::iseq_i(nqp::elems(my @nodes := $node.list),2)
+            && self.IMPL-ARG-IS-PURE(nqp::atpos(@nodes,1)) {
             my $cond := $node.list[0];
             if nqp::istype($cond, QAST::Var) && !$cond.decl && nqp::objprimspec($cond.returns) {
                 my str $scope := $cond.scope;

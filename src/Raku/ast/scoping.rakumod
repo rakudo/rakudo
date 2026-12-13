@@ -2080,12 +2080,11 @@ role RakuAST::Lookup {
     # The node the given argument code yields, behind any statement
     # wrappers.
     method IMPL-ARG-RESULT-NODE(Mu $node) {
-        while nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
-            my int $n := nqp::elems($node.list);
-            return $node unless $n;
-            my $rc := $node.resultchild;
-            $node := $node.list[nqp::defined($rc) ?? $rc !! $n - 1];
-        }
+        nqp::while(
+         (nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt))
+            && $node.elems,
+          $node := nqp::atpos($node.list,$node.resultchild // -1)
+        );
         $node
     }
 

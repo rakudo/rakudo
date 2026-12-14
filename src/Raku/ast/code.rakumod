@@ -5401,10 +5401,10 @@ class RakuAST::Method
 
     method is-boundary-sunk() {
         self.needs-result
-          ?? (my $signature := self.signature)
+          ?? False
+          !! (my $signature := self.signature)
             ?? $signature.provides-return-value
             !! False
-          !! False
     }
 
     method is-stub(--> Bool) {

@@ -2723,38 +2723,57 @@ role RakuAST::PackageInstaller {
     # enclosing-module replace; identifier and `my`-scope (caught
     # elsewhere); and cross-compunit reload (target resolved through
     # the setting), matching legacy `install_package`.
-    method IMPL-SHOULD-SILENT-REPLACE(Mu $existing, Mu $current-package, RakuAST::Name $name, str $orig-scope, int $target-from-setting) {
-        nqp::istype($existing.HOW, Metamodel::PackageHOW)
-        || (self.IMPL-LANGUAGE-REVISION < 3
-            && nqp::istype($existing.HOW, Metamodel::ModuleHOW)
-            && $existing =:= $current-package)
-        || $name.is-identifier
-        || $orig-scope eq 'my'
-        || $target-from-setting
+    method IMPL-SHOULD-SILENT-REPLACE(
+                 Mu $existing,
+                 Mu $current-package,
+      RakuAST::Name $name,
+                str $orig-scope,
+                int $target-from-setting
+    ) {
+        $target-from-setting
+          || $orig-scope eq 'my'
+          || nqp::istype($existing.HOW,Metamodel::PackageHOW)
+          || $name.is-identifier
+          || (self.IMPL-LANGUAGE-REVISION < 3
+               && nqp::istype($existing.HOW,Metamodel::ModuleHOW)
+               && nqp::eqaddr($existing,$current-package)
+             )
     }
 
     # Queue a SameNameAsEnclosing worry when a declaration silently
     # replaces its enclosing module or package with a non-container
     # kind on pre-6.e code. All gating lives here so the installer
     # call site stays readable.
-    method IMPL-MAYBE-WORRY-SAME-NAME-AS-ENCLOSING($resolver, $existing, $type-object, $current-package, $name) {
+    method IMPL-MAYBE-WORRY-SAME-NAME-AS-ENCLOSING(
+      $resolver, $existing, $type-object, $current-package, $name
+    ) {
         if self.IMPL-LANGUAGE-REVISION < 3
           && !$name.is-identifier
-          && $existing =:= $current-package {
-            my $enclosing-kind :=
-                nqp::istype($existing.HOW, Metamodel::ModuleHOW)  ?? 'module'  !!
-                nqp::istype($existing.HOW, Metamodel::PackageHOW) ?? 'package' !! '';
-            my $inner-is-containerlike :=
-                nqp::istype($type-object.HOW, Metamodel::ModuleHOW)
-                || nqp::istype($type-object.HOW, Metamodel::PackageHOW);
-            if $enclosing-kind ne '' && !$inner-is-containerlike {
-                nqp::bindattr(self, RakuAST::PackageInstaller, '$!install-worries', [])
-                  unless nqp::isconcrete($!install-worries);
-                nqp::push($!install-worries, $resolver.build-exception(
-                    'X::Package::SameNameAsEnclosing',
+          && nqp::eqaddr($existing,$current-package) {
+            my $existingHOW := $existing.HOW;
+            my $enclosing-kind := nqp::istype($existingHOW,Metamodel::ModuleHOW)
+              ?? 'module'
+              !! nqp::istype($existingHOW,Metamodel::PackageHOW)
+                ?? 'package'
+                !! '';
+
+            my int $inner-is-containerlike :=
+              nqp::istype($type-object.HOW,Metamodel::ModuleHOW)
+                || nqp::istype($type-object.HOW,Metamodel::PackageHOW);
+
+            if $enclosing-kind && nqp::not_i($inner-is-containerlike) {
+                nqp::bindattr(self,RakuAST::PackageInstaller,
+                  '$!install-worries',[]
+                ) unless nqp::isconcrete($!install-worries);
+
+                nqp::push(
+                  $!install-worries,
+                  $resolver.build-exception('X::Package::SameNameAsEnclosing',
                     :kind(self.declarator),
                     :enclosing-kind($enclosing-kind),
-                    :name($existing.HOW.name($existing))));
+                    :name($existing.HOW.name($existing))
+                  )
+                );
             }
         }
     }

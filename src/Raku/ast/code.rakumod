@@ -4443,51 +4443,45 @@ class RakuAST::Routine
         elsif nqp::istype($node,QAST::Want) {
             my str $want := nqp::atpos_s(WANTS,$primspec);
             my int $i := 1;
-            my int $n := $node.elems;
+            my int $n := nqp::elems($node.list);
 
             nqp::while(
-              nqp::islt_i($i,$n),
-              nqp::if(
-                nqp::iseq_s(nqp::atpos($node,$i),$want),
-                (return 1),
-                ($i := $i + 2)
-              )
+              nqp::islt_i($i,$n)
+                && nqp::isne_s(nqp::atpos($node,$i),$want),
+              ($i := $i + 2)
             );
-            0
+            nqp::islt_i($i,$n)
         }
 
         elsif nqp::istype($node,QAST::Op) {
-            my constant NATIVES := nqp::hash(
-              '_i', 1, '_n', 2, '_s', 3, '_u', 10
-            );
-
-            nqp::iseq_i(
-              $primspec,
-              nqp::ifnull(
-                nqp::atkey(NATIVES,nqp::substr($node.op,-2)),
-                0
-              )
-            )
+            my str $op := nqp::substr($node.op,-2);
+            nqp::iseq_i($primspec,2)
+              ?? nqp::iseq_s($op,'_n')
+              !! nqp::iseq_i($primspec,3)
+                ?? nqp::iseq_s($op,'_s')
+                !! nqp::iseq_s($op,'_i') || nqp::iseq_s($op,'_u')
         }
 
         elsif nqp::istype($node, QAST::Var) {
             my int $have := nqp::objprimspec($node.returns);
-            return 0
-              unless $primspec == 2
-                  || $primspec == 3
-                  ?? $have == $primspec !! $have == 1 || $have == 10;
-
-            # A reference to the variable would hand out the variable
-            # itself, so the return reads its value.
-            my str $scope := $node.scope;
-            $node.scope('lexical')   if $scope eq 'lexicalref';
-            $node.scope('attribute') if $scope eq 'attributeref';
-            1
+            if $primspec == 2 || $primspec == 3
+              ?? $have == $primspec
+              !! $have == 1 || $have == 10 {
+                # A reference to the variable would hand out the variable
+                # itself, so the return reads its value.
+                my str $scope := $node.scope;
+                $node.scope('lexical')   if $scope eq 'lexicalref';
+                $node.scope('attribute') if $scope eq 'attributeref';
+                1
+            }
+            else {
+                0
+            }
         }
         else {
-            $primspec == 2
+            nqp::iseq_i($primspec,2)
               ?? nqp::istype($node,QAST::NVal)
-              !! $primspec == 3
+              !! nqp::iseq_i($primspec,3)
                 ?? nqp::istype($node,QAST::SVal)
                 !! nqp::istype($node,QAST::IVal)
         }

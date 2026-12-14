@@ -470,8 +470,8 @@ class RakuAST::CompUnit
                 CATCH {
                     my $lookups := self.get-implicit-lookups;
                     my $exception := $_;
-                    my $BeginTime := $lookups[2].resolution.compile-time-value;
-                    my $coercer := $lookups[3].resolution.compile-time-value;
+                    my $BeginTime := $lookups[2].resolved-value;
+                    my $coercer := $lookups[3].resolved-value;
                     $exception := $coercer($_);
                     my $wrapped := $BeginTime.new(:$exception, :use-case('evaluating a CHECK'));
                     $check-phaser.IMPL-LOCATE-EXCEPTION($wrapped)
@@ -496,7 +496,7 @@ class RakuAST::CompUnit
     }
 
     method IMPL-FATALIZE {
-        self.get-implicit-lookups[1].resolution.compile-time-value
+        self.get-implicit-lookups[1].resolved-value
     }
 
     # True when this compunit IS the CORE setting (NULL.c / NULL.d / NULL.e).

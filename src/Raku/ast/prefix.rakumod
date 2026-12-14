@@ -121,12 +121,12 @@ class RakuAST::Prefix
         QAST::Var.new(:name(self.resolution.lexical-name), :scope<lexical>)
     }
 
-    method IMPL-OPERATOR() { self.resolution.compile-time-value }
+    method IMPL-OPERATOR() { self.resolved-value }
 
     method IMPL-CAN-INTERPRET() { self.is-resolved }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.resolution.compile-time-value
+        self.resolved-value
     }
 }
 
@@ -166,7 +166,7 @@ class RakuAST::MetaPrefix::Hyper
     }
 
     method IMPL-HOP-INFIX() {
-        self.get-implicit-lookups[0].resolution.compile-time-value()(
+        self.get-implicit-lookups[0].resolved-value()(
           self.prefix.IMPL-HOP-PREFIX
         )
     }

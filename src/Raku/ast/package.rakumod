@@ -316,7 +316,7 @@ class RakuAST::Package
                 # A package that defines a stub declared in the header of the
                 # package around it keeps the name and place of the stub.
                 unless self.is-resolved && !$!augmented && $current-name ne $full-name-str
-                  && nqp::eqaddr($type-object, nqp::decont(self.resolution.compile-time-value)) {
+                  && nqp::eqaddr($type-object, nqp::decont(self.resolved-value)) {
                     $type-object.HOW.set_name(
                         $type-object,
                         nqp::istype($current-name, Str)
@@ -523,7 +523,7 @@ class RakuAST::Package
 
     method PRODUCE-STUBBED-META-OBJECT(:$resolver, :$context) {
         if self.is-resolved {
-            self.resolution.compile-time-value;
+            self.resolved-value;
         }
         elsif $!augmented && nqp::istype(self, RakuAST::Role) {
             Nil # Will report the error a little later

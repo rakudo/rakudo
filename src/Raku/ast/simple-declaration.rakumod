@@ -1063,7 +1063,7 @@ class RakuAST::VarDeclaration::Simple
     }
 
     method IMPL-SIGIL-TYPE() {
-        self.get-implicit-lookups[2].resolution.compile-time-value
+        self.get-implicit-lookups[2].resolved-value
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {

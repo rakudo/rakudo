@@ -98,7 +98,7 @@ class RakuAST::Var::Lexical
     }
 
     method maybe-compile-time-value() {
-        self.resolution.compile-time-value
+        self.resolved-value
     }
 
     method IMPL-IS-META-OP() {
@@ -141,7 +141,7 @@ class RakuAST::Var::Lexical
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.resolution.compile-time-value
+        self.resolved-value
     }
 
     method dump-markers() {
@@ -431,7 +431,7 @@ class RakuAST::Var::Attribute
         my $class := self.get-implicit-lookups[1];
         if $class.is-resolved
           && nqp::istype($class.resolution, RakuAST::CompileTimeValue) {
-            my $type-object := $class.resolution.compile-time-value;
+            my $type-object := $class.resolved-value;
             my $how := $type-object.HOW;
             unless nqp::can($how, 'archetypes') && nqp::can($how.archetypes, 'generic') && $how.archetypes.generic {
                 return QAST::WVal.new(:value($type-object))
@@ -857,7 +857,7 @@ class RakuAST::Var::Compiler::Resources
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $resources := nqp::getlexdyn('$*RESOURCES');
         unless $resources {
-            my $Resources := self.get-implicit-lookups[0].resolution.compile-time-value;
+            my $Resources := self.get-implicit-lookups[0].resolved-value;
             $resources := $Resources.from-precomp();
         }
         if $resources {
@@ -894,7 +894,7 @@ class RakuAST::Var::Compiler::Distribution
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $distribution := nqp::getlexdyn('$*DISTRIBUTION');
         unless $distribution {
-            my $Distribution := self.get-implicit-lookups[0].resolution.compile-time-value;
+            my $Distribution := self.get-implicit-lookups[0].resolved-value;
             $distribution := $Distribution.from-precomp();
         }
         if $distribution {
@@ -1181,7 +1181,7 @@ class RakuAST::Var::Package
                         # The leading package may be one we vivified for our own
                         # name (`Foo` for a `unit class Foo::Bar`), which has no
                         # serialization context yet, so make sure it gets one.
-                        my $value := self.resolution.compile-time-value;
+                        my $value := self.resolved-value;
                         $context.ensure-sc($value);
                         $result := QAST::WVal.new(:$value);
                     }
@@ -1310,7 +1310,7 @@ class RakuAST::Var::Slang
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $qast := QAST::Op.new(:op<callmethod>, :name<new>,
-          :returns(self.get-implicit-lookups[0].resolution.compile-time-value),
+          :returns(self.get-implicit-lookups[0].resolved-value),
           QAST::Var.new(:name<Slang>, :scope<lexical>)
         );
         my $grammar := $!grammar;

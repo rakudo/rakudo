@@ -122,7 +122,7 @@ class RakuAST::Postfix
         self.IMPL-SIMPLIFY-REF-ARGS($op)
     }
 
-    method IMPL-OPERATOR() { self.resolution.compile-time-value }
+    method IMPL-OPERATOR() { self.resolved-value }
 
     method IMPL-POSTFIX-HYPER-QAST(
       RakuAST::IMPL::QASTContext $context,
@@ -288,7 +288,7 @@ class RakuAST::MetaPostfix::Hyper
     }
 
     method IMPL-HOP-INFIX() {
-        self.get-implicit-lookups[0].resolution.compile-time-value()(
+        self.get-implicit-lookups[0].resolved-value()(
           self.postfix.IMPL-HOP-POSTFIX
         )
     }

@@ -2,24 +2,25 @@
 class RakuAST::Nqp
   is RakuAST::Expression
 {
-    has Str $.op;
+    has              Str $.op;
     has RakuAST::ArgList $.args;
 
     method new(Str $op, *@args) {
-        nqp::die('RakuAST::Nqp does not support nqp::const.  Use RakuAST::Nqp::Const')
-          if $op eq 'const';
+        nqp::die(
+          'RakuAST::Nqp does not support nqp::const.  Use RakuAST::Nqp::Const'
+        ) if $op eq 'const';
 
         my $obj := nqp::create(self);
         nqp::bindattr($obj, RakuAST::Nqp, '$!op', $op);
 
         my $args;
         if nqp::elems(@args) == 1 {
-            my $it := @args[0];
-            if nqp::istype($it, RakuAST::ArgList) {
-                nqp::bindattr($obj, RakuAST::Nqp, '$!args', $it);
-                $args := nqp::getattr(@args[0], RakuAST::ArgList, '$!args');
+            my $it := nqp::atpos(@args,0);
+            if nqp::istype($it,RakuAST::ArgList) {
+                nqp::bindattr($obj,RakuAST::Nqp,'$!args',$it);
+                $args := nqp::getattr($it,RakuAST::ArgList,'$!args');
             }
-            elsif nqp::istype($it, List) {
+            elsif nqp::istype($it,List) {
                 $it.elems;  # reify
                 $obj.set-args($args := nqp::getattr($it, List, '$!reified'));
             }
@@ -34,27 +35,34 @@ class RakuAST::Nqp
         # We want to make use of nqp ops as simple as possible, so
         # we automatically convert common types to their RakuAST
         # equivalents.
-        my int $i;
+        my int $i := -1;
         my int $n := nqp::elems($args);
-        while $i < $n {
-            my $arg := $args[$i];
-            if nqp::istype($arg,Str) {
-                $args[$i] := RakuAST::StrLiteral.new($arg);
-            }
-            elsif nqp::istype($arg,Int) {
-                $args[$i] := RakuAST::IntLiteral.new($arg);
-            }
-            ++$i;
-        }
+        nqp::while(
+          nqp::islt_i($i,$n),
+          nqp::stmts(
+            (my $arg := nqp::atpos($args,++$i)),
+            nqp::if(
+              nqp::istype($arg,Str),
+              nqp::bindpos($args,$i,RakuAST::StrLiteral.new($arg)),
+              nqp::if(
+                nqp::istype($arg,Int),
+                nqp::bindpos($args,$i,RakuAST::IntLiteral.new($arg))
+              )
+            )
+          )
+        );
 
         # The first argument runs in the current frame and each handler in a
         # block of its own.
         if $op eq 'handle' || $op eq 'handlepayload' {
             $i := 0;
-            while ++$i < $n {
-                $args[$i].IMPL-MARK-PACKAGES-IN-HIDDEN-BLOCK
-                  if nqp::istype($args[$i], RakuAST::Node);
-            }
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::if(
+                nqp::istype(nqp::atpos($args,$i),RakuAST::Node),
+                nqp::atpos($args,$i).IMPL-MARK-PACKAGES-IN-HIDDEN-BLOCK
+              )
+            );
         }
 
         $obj
@@ -64,8 +72,8 @@ class RakuAST::Nqp
 
     method set-args($args) {
         my $arglist := nqp::create(RakuAST::ArgList);
-        nqp::bindattr($arglist, RakuAST::ArgList, '$!args', $args);
-        nqp::bindattr(self, RakuAST::Nqp, '$!args', $arglist);
+        nqp::bindattr($arglist,RakuAST::ArgList,'$!args',$args);
+        nqp::bindattr(self,RakuAST::Nqp,'$!args',$arglist);
     }
 
     method visit-children(Code $visitor) {
@@ -75,7 +83,10 @@ class RakuAST::Nqp
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+      RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 
@@ -88,64 +99,78 @@ class RakuAST::Nqp
         # know which are which, but if we're writing out an `nqp::op`
         # just assume that they should all be unboxed; most situations
         # will see the dispatch op generated anyway.
-        my int $i;
-        my int $n := nqp::elems($call.list);
-        while $i < $n {
-            my $arg := $call[$i];
-            if nqp::istype($arg, QAST::Want)
-              && ($arg[1] eq 'Ss' || $arg[1] eq 'Ii') {
-                $call[$i] := $arg[2];
-            }
-            ++$i;
-        }
+        my int $i := -1;
+        my int $n := $call.elems;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::if(
+            nqp::istype(
+              (my $arg := nqp::atpos($call,$i)),
+              QAST::Want
+            ) && (nqp::iseq_s(nqp::atpos($arg,1),'Ss')
+                   || nqp::iseq_s(nqp::atpos($arg,1),'Ii')),
+            nqp::bindpos($call,$i,nqp::atpos($arg,2))
+          )
+        );
 
         if $!op eq 'handle' {
             $i := 1;
-            while $i < $n {
-                $call[$i] := $call[$i].value; # Unpack strings from their SVal
-                $i := $i + 2;
-            }
+            nqp::while(
+              nqp::islt_i($i,$n),
+              nqp::stmts(
+                # Unpack strings from their SVal
+                nqp::bindpos($call,$i,nqp::atpos($call,$i).value),
+                ($i := $i + 2)
+              )
+            );
         }
 
         $call
     }
 
     method IMPL-CAN-INTERPRET() {
-        my $op := $!op;
-        ($op eq 'hash' || $op eq 'list_s' || $op eq 'atpos_s' || $!op eq 'p6box_i')
-             && self.args.IMPL-CAN-INTERPRET;
+        my constant INTERPRETABLE := nqp::hash(
+          'hash', 0, 'list_s', 0, 'atpos_s', 0, 'p6box_i', 0
+        );
+        nqp::existskey(INTERPRETABLE,$!op) && self.args.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $context) {
-        my @args := nqp::getattr(self.args, RakuAST::ArgList, '$!args');
-        my $op := $!op;
-        if $op eq 'hash' {
-            my @args := self.args.IMPL-INTERPRET($context)[0];
-            my $result := nqp::hash;
-            while @args {
-                my $key := nqp::shift(@args);
-                my $val := nqp::shift(@args);
-                $result{$key} := $val;
-            }
-            $result
-        }
-        elsif $op eq 'list_s' {
-            my @args := self.args.IMPL-INTERPRET($context)[0];
-            my $result := nqp::list_s;
-            for @args {
-                nqp::push_s($result, $_);
-            }
-            $result
-        }
-        elsif $op eq 'atpos_s' {
-            my @args := self.args.IMPL-INTERPRET($context)[0];
-            nqp::atpos_s(@args[0], @args[1]);
-        }
-        elsif $op eq 'p6box_i' {
-            nqp::box_i(@args[0].IMPL-INTERPRET($context), Int);
+        my $arglist := self.args;
+        my @args    := nqp::getattr($arglist,RakuAST::ArgList,'$!args');
+        my str $op  := $!op;
+
+        if $op eq 'p6box_i' {
+            nqp::box_i(nqp::atpos(@args,0).IMPL-INTERPRET($context),Int)
         }
         else {
-            nqp::die('NYI');
+            my @args := nqp::atpos($arglist.IMPL-INTERPRET($context),0);
+            if $op eq 'hash' {
+                my $result := nqp::hash;
+                nqp::while(
+                  nqp::elems(@args),
+                  nqp::stmts(
+                    (my $key := nqp::shift(@args)),
+                    nqp::bindkey($result,$key,nqp::shift(@args))
+                  )
+                );
+                $result
+            }
+            elsif $op eq 'list_s' {
+                my $result := nqp::list_s;
+                nqp::while(
+                  nqp::elems(@args),
+                  nqp::push_s($result,nqp::shift(@args))
+                );
+                $result
+            }
+            elsif $op eq 'atpos_s' {
+                my $list_s := nqp::shift(@args);
+                nqp::atpos_s($list_s,nqp::shift(@args))
+            }
+            else {
+                nqp::die('NYI');
+            }
         }
     }
 }
@@ -157,7 +182,7 @@ class RakuAST::Nqp::Const
 
     method new(Str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Nqp::Const, '$!name', $name);
+        nqp::bindattr($obj,RakuAST::Nqp::Const,'$!name',$name);
         $obj
     }
 
@@ -454,6 +479,6 @@ class RakuAST::Nqp::Const
             'TYPE_CHECK_NEEDS_ACCEPTS',     2,
         );
 
-        CONSTANTS{$!name}
+        nqp::atkey(CONSTANTS,$!name)
     }
 }

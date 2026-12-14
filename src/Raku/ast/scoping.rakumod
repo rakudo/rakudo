@@ -2676,7 +2676,6 @@ role RakuAST::PackageInstaller {
           && (!$name.is-identifier || $resolver.in-augment-scope)
           && $existed.declarator ne 'package';
 
-        my %stash := $resolver.IMPL-STASH-HASH($target);
         # Upgrade a lexically imported package stub to package scope if it
         # exists, but only an actual PackageHOW stub. A name resolving to a
         # concrete builtin (e.g. `grammar Grammar` finding the CORE Grammar)
@@ -2685,23 +2684,33 @@ role RakuAST::PackageInstaller {
         # setting's serialization context, which breaks precompilation.
         # The stub was captured before the lexical merge, which rebinds the
         # resolved declaration to this declaration's own type object.
-        if !nqp::eqaddr($lexical-stub, NQPMu) && $scope eq 'our' {
+        if nqp::not_i(nqp::eqaddr($lexical-stub,NQPMu)) && $scope eq 'our' {
             self.IMPL-STASH-BIND($target, $final, $lexical-stub);
         }
+
         if $scope eq 'our' {
-            if nqp::existskey(%stash, $final) && !(%stash{$final} =:= $type-object) {
-                my $existing := %stash{$final};
+            if nqp::not_i(nqp::isnull(
+                 (my $existing := nqp::atkey(
+                   $resolver.IMPL-STASH-HASH($target),$final
+                 ))
+               )) && nqp::not_i(nqp::eqaddr($existing,$type-object)) {
+
                 if self.IMPL-SHOULD-SILENT-REPLACE(
-                    $existing, $current-package, $name, $orig-scope,
-                    nqp::eqaddr($target, $setting-resolved-target)
+                  $existing, $current-package, $name, $orig-scope,
+                  nqp::eqaddr($target,$setting-resolved-target)
                 ) {
                     self.IMPL-MAYBE-WORRY-SAME-NAME-AS-ENCLOSING(
-                        $resolver, $existing, $type-object, $current-package, $name);
-                    nqp::setwho($type-object, $existing.WHO);
+                      $resolver, $existing, $type-object, $current-package,
+                      $name
+                    );
+                    nqp::setwho($type-object,$existing.WHO);
                 }
                 else {
-                    $resolver.add-sorry: $resolver.build-exception:
-                        'X::Redeclaration', :symbol($name.canonicalize);
+                    $resolver.add-sorry(
+                      $resolver.build-exception('X::Redeclaration',
+                        :symbol($name.canonicalize)
+                      )
+                    );
                 }
             }
             self.IMPL-STASH-BIND($target, $final, $type-object);

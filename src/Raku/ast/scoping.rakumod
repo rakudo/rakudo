@@ -2443,20 +2443,25 @@ role RakuAST::PackageInstaller {
             if $scope eq 'our' {
                 $target := $current-package;
 
-                my %stash := $resolver.IMPL-STASH-HASH($target);
-                if nqp::existskey(%stash, $final) {
-                    my $existing := %stash{$final};
-                    # An uncomposed existing type is an incomplete declaration
-                    # (a stub, or one whose body failed to compile); the new one
-                    # replaces it rather than colliding.
-                    $resolver.add-sorry: $resolver.build-exception:
-                        'X::Redeclaration', :symbol($final)
-                      unless $existing =:= $type-object
-                          || nqp::istype($existing.HOW, Metamodel::PackageHOW)
-                          || (nqp::can($existing.HOW, 'is_composed')
-                              && !$existing.HOW.is_composed($existing));
-                }
+                my $value := nqp::atkey(
+                  $resolver.IMPL-STASH-HASH($target),$final
+                );
+
+                # An uncomposed existing type is an incomplete declaration
+                # (a stub, or one whose body failed to compile); the new one
+                # replaces it rather than colliding.
+                $resolver.add-sorry(
+                  $resolver.build-exception('X::Redeclaration',
+                    :symbol($final)
+                  )
+                ) unless nqp::isnull($value)
+                  || nqp::eqaddr($value,$type-object)
+                  || nqp::istype($value.HOW,Metamodel::PackageHOW)
+                  || (nqp::can($value.HOW, 'is_composed')
+                       && !$value.HOW.is_composed($value)
+                     );
             }
+
             # Upgrade what the name resolved to before this declaration
             # to a top level GLOBALish entry, as the multi-part branch
             # below does for a resolved leading part. `use` merges
@@ -2475,27 +2480,41 @@ role RakuAST::PackageInstaller {
             # resolve without it. This runs after the collision check
             # above: when the current package is the global one, the
             # upgrade writes the very stash that check reads.
-            my $setting := $resolver.setting;
-            if !nqp::isnull($setting) && $setting {
-                my $replaces-global-entry := $scope eq 'our'
-                    && nqp::eqaddr($current-package, $resolver.get-global);
-                my $pre-existing := $generated && nqp::istype($generated, RakuAST::CompileTimeValue)
-                    ?? $generated
-                    !! $lexical;
-                if nqp::isconcrete($pre-existing) && nqp::istype($pre-existing, RakuAST::CompileTimeValue) {
+            if (my $setting := $resolver.setting) {
+                my int $replaces-global-entry := $scope eq 'our'
+                  && nqp::eqaddr($current-package, $resolver.get-global);
+                my $pre-existing := $generated
+                  && nqp::istype($generated,RakuAST::CompileTimeValue)
+                  ?? $generated
+                  !! $lexical;
+
+                if nqp::isconcrete($pre-existing)
+                  && nqp::istype($pre-existing,RakuAST::CompileTimeValue) {
+
                     $pre-existing := $replaces-global-entry
-                        ?? $resolver.resolve-shadowed-lexical-constant($final)
-                        !! $resolver.resolve-shadowed-lexical-constant-in-scopes($final)
-                        if nqp::eqaddr($pre-existing.compile-time-value, $type-object);
-                    if nqp::isconcrete($pre-existing)
-                        && !nqp::eqaddr($pre-existing.compile-time-value, $type-object)
-                        && ($replaces-global-entry
-                            || nqp::istype($pre-existing, RakuAST::Declaration::Import)
-                            || !nqp::istype($pre-existing, RakuAST::Declaration::External)) {
-                        self.IMPL-STASH-BIND(
-                          $resolver.get-global, $final, $pre-existing.compile-time-value
-                        );
-                    }
+                      ?? $resolver.resolve-shadowed-lexical-constant($final)
+                      !! $resolver.resolve-shadowed-lexical-constant-in-scopes(
+                           $final
+                    ) if nqp::eqaddr(
+                           $pre-existing.compile-time-value,$type-object
+                         );
+
+                    self.IMPL-STASH-BIND(
+                      $resolver.get-global,
+                      $final,
+                      $pre-existing.compile-time-value
+                    ) if nqp::isconcrete($pre-existing)
+                      && nqp::not_i(nqp::eqaddr(
+                           $pre-existing.compile-time-value,$type-object
+                         ))
+                      && ($replaces-global-entry
+                           || nqp::istype(
+                                $pre-existing,RakuAST::Declaration::Import
+                              )
+                           || nqp::not_i(nqp::istype(
+                                $pre-existing,RakuAST::Declaration::External
+                              ))
+                         );
                 }
             }
         }

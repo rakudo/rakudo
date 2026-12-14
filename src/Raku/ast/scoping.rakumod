@@ -2317,15 +2317,20 @@ role RakuAST::ImplicitLookups {
 
     # Take over the implicit lookups of another node.
     method IMPL-SET-IMPLICIT-LOOKUPS(List $lookups) {
-        nqp::bindattr(self, RakuAST::ImplicitLookups, '$!implicit-lookups-cache', $lookups);
+        nqp::bindattr(self,RakuAST::ImplicitLookups,
+          '$!implicit-lookups-cache',$lookups
+        )
     }
 
     # Drive the implicit lookups to their begin time.
-    method implicit-lookups-to-begin-time(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method implicit-lookups-to-begin-time(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # We use null to pad out lookup lists so that they always
+        # have the same number of elements regardless of whether
+        # some lookups can only be conditionally included in the list
         for self.get-implicit-lookups {
-            # We use null to pad out lookup lists so that they always
-            # have the same number of elements regardless of whether
-            # some lookups can only be conditionally included in the list
             $_.to-begin-time($resolver, $context) unless nqp::isnull($_);
         }
     }

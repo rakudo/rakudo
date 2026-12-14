@@ -2368,22 +2368,26 @@ role RakuAST::PackageInstaller {
     }
 
     method IMPL-INSTALL-PACKAGE(
-        RakuAST::Resolver $resolver,
-        str $scope,
-        RakuAST::Name $name,
-        Mu $current-package,
-        Mu :$meta-object
+        RakuAST::Resolver  $resolver,
+                      str  $scope,
+            RakuAST::Name  $name,
+                       Mu  $current-package,
+                       Mu :$meta-object
     ) {
         # Anonymous declarations install no symbol, whether the name itself
         # is anonymous or the declaration is `anon`-scoped.
         return Nil unless $name.is-installable;
         return Nil if $scope eq 'anon';
+
         my $orig-scope := $scope;
         my $target;
         my $final;
         my $lexical;
         my $lexical-stub;
-        my $type-object := nqp::eqaddr($meta-object, Mu) ?? self.stubbed-meta-object !! $meta-object;
+        my $type-object := nqp::eqaddr($meta-object,Mu)
+          ?? self.stubbed-meta-object
+          !! $meta-object;
+
         # When the setting resolves the parent of a multi-part install,
         # the declaration is a cross-compunit reload. Capture which
         # parent that was and treat the install collision as silent
@@ -2392,16 +2396,19 @@ role RakuAST::PackageInstaller {
         # created intermediate stub, which is ours.
         my $setting-resolved-target;
 
-        my $illegal-pseudo-package := $name.contains-pseudo-package-illegal-for-declaration;
-        $resolver.add-sorry: $resolver.build-exception:
-            'X::PseudoPackage::InDeclaration',
-                pseudo-package => $illegal-pseudo-package,
-                action => self.dba ~ ' name'
-            if $illegal-pseudo-package;
+        my $illegal-pseudo-package :=
+          $name.contains-pseudo-package-illegal-for-declaration;
+        $resolver.add-sorry(
+          $resolver.build-exception('X::PseudoPackage::InDeclaration',
+            :pseudo-package($illegal-pseudo-package),
+            :action(self.dba ~ ' name')
+          )
+        ) if $illegal-pseudo-package;
 
         if $name.is-identifier {
             $final := $name.canonicalize(:colonpairs(0));
             $lexical := $resolver.resolve-lexical-constant($final);
+
             # Capture a stub package an import already installed under this
             # name. Resolving the name here finds this declaration itself,
             # and the lexical merge below rebinds the import to this
@@ -2409,24 +2416,29 @@ role RakuAST::PackageInstaller {
             # do it before that merge. The stash upgrade further down needs
             # the stub itself so this package can adopt its WHO, which other
             # compilation units may already share and write to.
-            my $generated := $resolver.current-scope.find-generated-lexical($final);
+            my $generated :=
+              $resolver.current-scope.find-generated-lexical($final);
             $lexical-stub := $generated.compile-time-value
-                if $generated
-                && nqp::istype($generated, RakuAST::CompileTimeValue)
-                && nqp::istype($generated.compile-time-value.HOW, Metamodel::PackageHOW);
+              if $generated
+              && nqp::istype($generated,RakuAST::CompileTimeValue)
+              && nqp::istype(
+                   $generated.compile-time-value.HOW,Metamodel::PackageHOW
+                 );
+
             # `my package EXPORT` names a package the compunit already declares
             # implicitly. Reuse that lexical, pointing it at the new package,
             # rather than declaring a second of the same name and colliding.
-            if $scope eq 'my'
-              && nqp::istype($lexical, RakuAST::VarDeclaration::Implicit::Constant)
-              && nqp::istype($lexical.compile-time-value.HOW, Metamodel::PackageHOW) {
-                $lexical.set-value($type-object);
-            }
-            else {
-                $resolver.current-scope.merge-generated-lexical-declaration:
-                    :$resolver,
-                    self.IMPL-GENERATE-LEXICAL-DECLARATION($final, $meta-object);
-            }
+            $scope eq 'my'
+              && nqp::istype(
+                   $lexical,RakuAST::VarDeclaration::Implicit::Constant
+            ) && nqp::istype(
+                   $lexical.compile-time-value.HOW, Metamodel::PackageHOW
+            ) ?? $lexical.set-value($type-object)
+              !! $resolver.current-scope.merge-generated-lexical-declaration(
+                   :$resolver,
+                   self.IMPL-GENERATE-LEXICAL-DECLARATION($final, $meta-object)
+                 );
+
             # If `our`-scoped, also put it into the current package.
             if $scope eq 'our' {
                 $target := $current-package;

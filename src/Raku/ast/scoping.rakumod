@@ -2629,26 +2629,31 @@ role RakuAST::PackageInstaller {
             }
             else {
                 my $first-read := nqp::shift(@parts).name;
-                $target := Metamodel::PackageHOW.new_type(name => $first-read);
+                $target := Metamodel::PackageHOW.new_type(:name($first-read));
                 $target.HOW.compose($target);
-                $resolver.current-scope.merge-generated-lexical-declaration:
-                    :$resolver,
-                    RakuAST::Declaration::LexicalPackage.new:
-                        :lexical-name($first-read),
-                        :compile-time-value($target),
-                        :package(self);
-                if $scope eq 'our' {
-                    # The slot is empty: the partial resolution above covers
-                    # the lexical scopes, GLOBAL, and the enclosing package's
-                    # stash, and an occupied slot takes the resolved branch.
-                    self.IMPL-STASH-BIND($current-package, $first-read, $target);
-                }
-                $scope := 'our'; # Ensure we install the package into the generated stub
+                $resolver.current-scope.merge-generated-lexical-declaration(
+                  :$resolver,
+                  RakuAST::Declaration::LexicalPackage.new(
+                    :lexical-name($first-read),
+                    :compile-time-value($target),
+                    :package(self)
+                  )
+                );
+
+                # The slot is empty: the partial resolution above covers
+                # the lexical scopes, GLOBAL, and the enclosing package's
+                # stash, and an occupied slot takes the resolved branch.
+                self.IMPL-STASH-BIND($current-package, $first-read, $target)
+                  if $scope eq 'our';
+
+                # Ensure we install the package into the generated stub
+                $scope := 'our';
 
                 my $longname := $first-read;
                 for @parts {
                     $longname := $longname ~ '::' ~ $_.name;
-                    my $package := Metamodel::PackageHOW.new_type(name => $longname);
+                    my $package :=
+                      Metamodel::PackageHOW.new_type(:name($longname));
                     $package.HOW.compose($package);
                     self.IMPL-STASH-BIND($target, $_.name, $package);
                     $target := $package;
@@ -2662,14 +2667,14 @@ role RakuAST::PackageInstaller {
         # an augment body (augment opens a fresh lexical scope). A
         # prior `package` declarator is itself a silent-replace target,
         # so do not flag it here either.
-        if $orig-scope eq 'our' || $orig-scope eq 'unit' {
-            my $existed := $resolver.declare-our-package($target, $final, self);
-            $resolver.add-sorry($resolver.build-exception:
-                'X::Redeclaration', :symbol($name.canonicalize(:colonpairs(0))))
-              if $existed
-              && (!$name.is-identifier || $resolver.in-augment-scope)
-              && $existed.declarator ne 'package';
-        }
+        $resolver.add-sorry(
+          $resolver.build-exception('X::Redeclaration',
+            :symbol($name.canonicalize(:colonpairs(0)))
+          )
+        ) if ($orig-scope eq 'our' || $orig-scope eq 'unit')
+          && (my $existed := $resolver.declare-our-package($target,$final,self))
+          && (!$name.is-identifier || $resolver.in-augment-scope)
+          && $existed.declarator ne 'package';
 
         my %stash := $resolver.IMPL-STASH-HASH($target);
         # Upgrade a lexically imported package stub to package scope if it

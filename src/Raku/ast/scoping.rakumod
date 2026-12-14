@@ -2521,9 +2521,14 @@ role RakuAST::PackageInstaller {
         else {
             my @parts := nqp::clone(self.IMPL-UNWRAP-LIST($name.parts));
             $final := nqp::pop(@parts).name;
-            nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
-            my $first-read := @parts[0].name;
-            my $resolved := $resolver.partially-resolve-name-constant(RakuAST::Name.new(|@parts));
+            nqp::shift(@parts)
+              if nqp::istype(
+                   nqp::atpos(@parts,0),RakuAST::Name::Part::EmptyEdge
+                 );
+            my $first-read := nqp::atpos(@parts,0).name;
+            my $resolved := $resolver.partially-resolve-name-constant(
+              RakuAST::Name.new(|@parts)
+            );
 
             # In 6.e and later, detect when the resolved path would
             # install over the enclosing package (e.g. class Foo::Bar
@@ -2534,21 +2539,24 @@ role RakuAST::PackageInstaller {
             # silent-replace path below does the ModuleHOW steal_WHO
             # overwrite, matching the traditional grammar.
             if $resolved && self.IMPL-LANGUAGE-REVISION >= 3 {
-                my $check := self.IMPL-UNWRAP-LIST($resolved);
-                my $check-target := $check[0];
+                my $check           := self.IMPL-UNWRAP-LIST($resolved);
+                my $check-target    := nqp::atpos($check,0);
                 my $check-remaining := self.IMPL-UNWRAP-LIST($check[1]);
-                unless nqp::elems($check-remaining) {
-                    my %check-stash := $resolver.IMPL-STASH-HASH($check-target);
-                    if nqp::existskey(%check-stash, $final)
-                      && %check-stash{$final} =:= $current-package {
-                        $resolved := NQPMu;
-                    }
-                }
+
+                $resolved := NQPMu
+                  if nqp::not_i(nqp::elems($check-remaining))
+                  && nqp::eqaddr(
+                       nqp::atkey(
+                         $resolver.IMPL-STASH-HASH($check-target),$final
+                       ),
+                       $current-package
+                     );
             }
 
             if $resolved { # first parts of the name found
                 $resolved := self.IMPL-UNWRAP-LIST($resolved);
-                $target := $resolved[0];
+                $target := nqp::atpos($resolved,0);
+
                 # Capture the parent when the compilation unit's own scopes
                 # or the setting resolve the leading name part. The own
                 # scopes carry it for a class nested in a same-named unit
@@ -2558,42 +2566,63 @@ role RakuAST::PackageInstaller {
                 # caller's frame, such as an EVAL redeclaring a class its
                 # caller declared, is a plain redeclaration and must still
                 # reach the collision check.
-                if $resolved[2] eq 'lexical' {
-                    if nqp::isconcrete($resolver.resolve-lexical-constant-in-scopes($first-read)) {
+                my int $in-scopes;
+                if nqp::atpos($resolved,2) eq 'lexical' {
+                    if nqp::isconcrete(
+                         $resolver.resolve-lexical-constant-in-scopes(
+                           $first-read
+                         )
+                       ) {
+                        $in-scopes := 1;
                         $setting-resolved-target := $target;
                     }
                     else {
-                        my $lexical-first := $resolver.resolve-lexical-constant($first-read);
-                        my $in-setting := $resolver.resolve-lexical-constant-in-setting($first-read);
+                        my $lexical-first :=
+                          $resolver.resolve-lexical-constant($first-read);
+                        my $in-setting :=
+                          $resolver.resolve-lexical-constant-in-setting(
+                            $first-read
+                          );
+
                         $setting-resolved-target := $target
-                            if nqp::isconcrete($lexical-first)
-                            && nqp::isconcrete($in-setting)
-                            && nqp::eqaddr(
-                                $in-setting.compile-time-value,
-                                $lexical-first.compile-time-value);
+                          if nqp::isconcrete($lexical-first)
+                          && nqp::isconcrete($in-setting)
+                          && nqp::eqaddr(
+                               $lexical-first.compile-time-value,
+                               $in-setting.compile-time-value
+                             );
                     }
                 }
+
                 # Upgrade a lexically imported top level package to global.
                 # Only a name the compilation unit's own scopes carry
                 # qualifies, such as an import. A leading part resolved
                 # from the setting or outer context must not be published
                 # into this unit's GLOBALish, which every consumer merges
                 # in.
-                if $scope eq 'our' && nqp::elems(@parts) >= 1 && $resolved[2] eq 'lexical'
-                    && nqp::isconcrete($resolver.resolve-lexical-constant-in-scopes($first-read)) {
-                    ($resolver.get-global.WHO){$first-read} := $resolver.resolve-lexical($first-read).compile-time-value;
-                }
-                my $parts  := $resolved[1];
+                nqp::bindkey(
+                  $resolver.get-global.WHO,
+                  $first-read,
+                  $resolver.resolve-lexical($first-read).compile-time-value
+                ) if $scope eq 'our'
+                  && nqp::isge_i(nqp::elems(@parts),1)
+                  && $in-scopes;
+
+                my $parts  := nqp::atpos($resolved,1);
                 @parts := self.IMPL-UNWRAP-LIST($parts);
-                $scope := 'our'; # Ensure we install the package into the parent stash
+
+                # Ensure we install the package into the parent stash
+                $scope := 'our';
+
                 if nqp::elems(@parts) {
                     my $longname := $target.HOW.name($target);
 
                     for @parts {
                         $longname := $longname ~ '::' ~ $_.name;
-                        my $package := Metamodel::PackageHOW.new_type(name => $longname);
+                        my $package :=
+                          Metamodel::PackageHOW.new_type(name => $longname);
                         $package.HOW.compose($package);
-                        self.IMPL-STASH-BIND($target, $_.name, $package);
+                        self.IMPL-STASH-BIND($target,$_.name,$package);
                         $target := $package;
                     }
                 }

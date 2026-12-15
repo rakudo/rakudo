@@ -342,15 +342,19 @@ class RakuAST::Regex::Branching
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
         my $qast := QAST::Regex.new(:rxtype(self.IMPL-QAST-REGEX-TYPE));
+
         for $!branches {
             my $branch-qast := $_.IMPL-REGEX-QAST($context, %mods);
+
             # A branch that is a bare internal modifier compiles to Nil. The
             # parser refuses that from 6.e on, but earlier revisions and the
             # RakuAST API still build it. Emit an empty concat so the
             # alternation has a real QAST child for the NFA and capnames
             # helpers.
-            $branch-qast := QAST::Regex.new(:rxtype<concat>) unless $branch-qast;
-            $branch-qast.backtrack('r') if %mods<r> && !$branch-qast.backtrack;
+            $branch-qast := QAST::Regex.new(:rxtype<concat>)
+              unless $branch-qast;
+            $branch-qast.backtrack('r')
+              if nqp::atkey(%mods,'r') && !$branch-qast.backtrack;
             $qast.push($branch-qast);
         }
         $qast
@@ -410,8 +414,10 @@ class RakuAST::Regex::Sequence
             my $to;
             for @spanned {
                 if nqp::isconcrete($_) {
-                    $from := $_ unless nqp::isconcrete($from) && $from.from <= $_.from;
-                    $to   := $_ unless nqp::isconcrete($to) && $to.to >= $_.to;
+                    $from := $_
+                      unless nqp::isconcrete($from) && $from.from <= $_.from;
+                    $to   := $_
+                      unless nqp::isconcrete($to) && $to.to >= $_.to;
                 }
             }
             nqp::isconcrete($from)
@@ -422,12 +428,14 @@ class RakuAST::Regex::Sequence
         # Takes the whitespace wrapper of the last literal, if it had one.
         my sub handle-literals($whitespace) {
             my $literal := RakuAST::Regex::Literal.new(nqp::join('',@literals));
-            my $origin := span-of(@origins);
+            my $origin  := span-of(@origins);
             $literal.set-origin($origin) if nqp::isconcrete($origin);
+
             if $whitespace {
                 my $wrapper := RakuAST::Regex::WithWhitespace.new($literal);
                 my $wrapper-origin := span-of([$origin, $whitespace.origin]);
-                $wrapper.set-origin($wrapper-origin) if nqp::isconcrete($wrapper-origin);
+                $wrapper.set-origin($wrapper-origin)
+                  if nqp::isconcrete($wrapper-origin);
                 @terms.push($wrapper);
             }
             else {
@@ -438,13 +446,13 @@ class RakuAST::Regex::Sequence
         }
 
         for @atoms {
-            if nqp::istype($_, RakuAST::Regex::Literal) {
+            if nqp::istype($_,RakuAST::Regex::Literal) {
                 @literals.push($_.text);
                 @origins.push($_.origin);
             }
-            elsif nqp::istype($_, RakuAST::Regex::WithWhitespace) {
+            elsif nqp::istype($_,RakuAST::Regex::WithWhitespace) {
                 my $regex := $_.regex;
-                if nqp::istype($regex, RakuAST::Regex::Literal) && @literals {
+                if nqp::istype($regex,RakuAST::Regex::Literal) && @literals {
                     @literals.push($regex.text);
                     @origins.push($regex.origin);
                     handle-literals($_);
@@ -461,7 +469,7 @@ class RakuAST::Regex::Sequence
         }
         handle-literals(False) if @literals;
 
-        nqp::bindattr($obj, RakuAST::Regex::Sequence, '$!terms', @terms);
+        nqp::bindattr($obj,RakuAST::Regex::Sequence,'$!terms',@terms);
         $obj
     }
 
@@ -481,14 +489,15 @@ class RakuAST::Regex::Sequence
         my int $i;
         my int $n := nqp::elems($terms);
         while $i < $n {
-            my $term := nqp::atpos($terms, $i);
+            my $term := nqp::atpos($terms,$i);
             if $i + 1 < $n
-              && nqp::istype($term, RakuAST::Regex::CharClass::CarriageReturn)
-              && !$term.negated
-              && nqp::istype((my $next := nqp::atpos($terms, $i + 1)),
-                   RakuAST::Regex::CharClass::Newline)
-              && !$next.negated
-            {
+              && nqp::istype($term,RakuAST::Regex::CharClass::CarriageReturn)
+              && nqp::not_i($term.negated)
+              && nqp::istype(
+                   (my $next := nqp::atpos($terms,$i + 1)),
+                   RakuAST::Regex::CharClass::Newline
+                 )
+              && nqp::not_i($next.negated) {
                 @fused.push(RakuAST::Regex::Literal.new("\r\n"));
                 $i := $i + 2;
             }
@@ -504,48 +513,55 @@ class RakuAST::Regex::Sequence
         my str $collect-literals := '';
         my @terms;
         for self.IMPL-FUSE-CRLF($!terms) {
-            if nqp::istype($_, RakuAST::Regex::Literal) {
+            if nqp::istype($_,RakuAST::Regex::Literal) {
                 $collect-literals := $collect-literals ~ $_.text;
             }
             else {
                 if $collect-literals ne '' {
-                    @terms.push(self.IMPL-LIT($collect-literals, %mods));
+                    @terms.push(self.IMPL-LIT($collect-literals,%mods));
                     $collect-literals := '';
                 }
                 my $qast := $_.IMPL-REGEX-QAST($context, %mods);
                 if $qast {
-                    $qast.backtrack('r') if %mods<r> && !$qast.backtrack;
+                    $qast.backtrack('r')
+                      if nqp::atkey(%mods,'r')
+                      && !$qast.backtrack;
                     @terms.push($qast);
                 }
             }
         }
-        if $collect-literals ne '' {
-            @terms.push(self.IMPL-LIT($collect-literals, %mods));
-        }
+        @terms.push(self.IMPL-LIT($collect-literals,%mods))
+          if $collect-literals ne '';
 
         # One more round of literal collection after we generated QAST as
         # not only RakuAST::Regex::Literal nodes can create literals
         my $concat := QAST::Regex.new(:rxtype<concat>);
         my $last-term;
+
         for @terms {
-            if nqp::istype($_, QAST::Regex) && $_.rxtype eq 'literal' && !nqp::istype($_[0], QAST::Node)
-                && $last-term && nqp::istype($last-term, QAST::Regex) && $last-term.rxtype eq 'literal' && !nqp::istype($last-term[0], QAST::Node)
-                && $_.subtype eq $last-term.subtype
-            {
-                $last-term[0] := $last-term[0] ~ $_[0];
-            }
-            else {
-                $last-term := $_;
-                $concat.push($_);
-            }
+            nqp::istype($_,QAST::Regex)
+              && $_.rxtype eq 'literal'
+              && nqp::not_i(nqp::istype(nqp::atpos($_,0),QAST::Node))
+              && $last-term
+              && nqp::istype($last-term,QAST::Regex)
+              && $last-term.rxtype eq 'literal'
+              && nqp::not_i(nqp::istype(nqp::atpos($last-term,0),QAST::Node))
+              && $_.subtype eq $last-term.subtype
+              ?? nqp::bindpos(
+                   $last-term,
+                   0,
+                   nqp::concat(nqp::atpos($last-term,0),nqp::atpos($_,0))
+                 )
+              !! $concat.push($last-term := $_)
         }
         $concat
     }
 
     method IMPL-LIT(str $text, %mods) {
-        self.IMPL-APPLY-LITERAL-MODS:
-            QAST::Regex.new( :rxtype<literal>, $text ),
-            %mods
+        self.IMPL-APPLY-LITERAL-MODS(
+          QAST::Regex.new(:rxtype<literal>, $text),
+          %mods
+        )
     }
 
     method visit-children(Code $visitor) {

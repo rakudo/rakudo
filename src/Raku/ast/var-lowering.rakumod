@@ -1064,7 +1064,7 @@ class RakuAST::IMPL::VarLowering {
         elsif nqp::isconcrete($decl.shape) {
             $declined := 'shaped';
         }
-        elsif nqp::elems($decl.IMPL-UNWRAP-LIST($decl.traits)) {
+        elsif $decl.num-traits {
             # A variable trait applies through a Variable meta-object
             # whose phaser helper looks the variable up by name in the
             # calling frame at run time (Variable.willdo), and a custom

@@ -33,7 +33,7 @@ class RakuAST::Expression
         nqp::bindattr(self, RakuAST::Expression, '$!thunks',
           $replaced.outer-most-thunk
         );
-        Nil
+        self
     }
 
     method apply-sink(Bool $is-sunk, Bool :$okifnil) {

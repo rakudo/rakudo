@@ -30,6 +30,8 @@ class RakuAST::Postfixish
         }
     }
 
+    method category() { 'postfix' }
+
     method IMPL-OPERATOR() {
         nqp::die('IMPL-OPERATOR not implemented on ' ~ self.HOW.name(self));
     }

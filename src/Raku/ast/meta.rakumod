@@ -53,7 +53,7 @@ role RakuAST::Meta
         nqp::bindattr(self, RakuAST::Meta, '$!cached-meta-object', Mu);
         nqp::bindattr(self, RakuAST::Meta, '$!meta-object-produced', False);
         if nqp::istype(self, RakuAST::TraitTarget) {
-            for self.IMPL-UNWRAP-LIST(self.traits) {
+            for self.IMPL-TRAITS {
                 $_.IMPL-CLEAR-APPLIED;
             }
         }

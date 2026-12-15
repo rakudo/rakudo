@@ -876,7 +876,7 @@ class RakuAST::Resolver {
             # BOOTException fallback below.
             if nqp::can($type.HOW,'is_composed')
               && $type.HOW.is_composed($type)
-              && (nqp::not_i(nqp::can($type.HOW, 'repr_composed'))
+              && (nqp::not_i(nqp::can($type.HOW,'repr_composed'))
                    || $type.HOW.repr_composed($type)
                  ) {
                 $type := $type.HOW.mixin($type, $XComp)
@@ -992,45 +992,52 @@ class RakuAST::Resolver {
         my int $num-sorries := nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST($sorries));
         my int $num-worries := nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST($worries));
 
-        if 1 < $num-sorries {
-            my $XPackageStubbed := self.resolve-name-constant-in-setting:
-                RakuAST::Name.from-identifier-parts('X', 'Package', 'Stubbed');
+        if $num-sorries > 1 {
+            my $XPackageStubbed := self.resolve-name-constant-in-setting(
+              RakuAST::Name.from-identifier-parts('X', 'Package', 'Stubbed')
+            );
+
             if $XPackageStubbed {
                 $XPackageStubbed := $XPackageStubbed.compile-time-value;
                 my @stubbed;
                 my @others;
                 for RakuAST::Node.IMPL-UNWRAP-LIST($sorries) {
-                    nqp::push(nqp::istype($_, $XPackageStubbed) ?? @stubbed !! @others, $_);
+                    nqp::push(nqp::istype($_,$XPackageStubbed)
+                      ?? @stubbed
+                      !! @others,
+                      $_
+                    );
                 }
                 if nqp::elems(@stubbed) {
                     my $stubbed := nqp::shift(@stubbed);
                     while nqp::elems(@stubbed) {
-                        $stubbed.packages.append: nqp::shift(@stubbed).packages;
+                        $stubbed.packages.append(nqp::shift(@stubbed).packages);
                     }
-                    nqp::push(@others, $stubbed);
+                    nqp::push(@others,$stubbed);
                 }
-                $sorries := RakuAST::Node.IMPL-WRAP-LIST(@others);
+                $sorries     := RakuAST::Node.IMPL-WRAP-LIST(@others);
                 $num-sorries := nqp::elems(@others);
             }
         }
 
-        if $panic && $num-sorries == 0 && $num-worries == 0 {
+        if $panic && nqp::not_i($num-sorries) && nqp::not_i($num-worries) {
             # There's just the panic, so return it without an enclosing group.
             $panic
         }
-        elsif !$panic && $num-sorries == 1 && $num-worries == 0 {
+        elsif !$panic && $num-sorries == 1 && nqp::not_i($num-worries) {
             # Only one sorry and no worries, so no need to wrap that either.
             RakuAST::Node.IMPL-UNWRAP-LIST($sorries)[0];
         }
         elsif $num-sorries || $num-worries {
             # Resolve the group exception type.
-            my $XCompGroup-res := self.resolve-name-constant-in-setting:
-                RakuAST::Name.from-identifier-parts('X', 'Comp', 'Group');
+            my $XCompGroup-res := self.resolve-name-constant-in-setting(
+              RakuAST::Name.from-identifier-parts('X', 'Comp', 'Group')
+            );
             if $XCompGroup-res {
                 my $XCompGroup := $XCompGroup-res.compile-time-value;
-                if !$panic && $num-sorries {
-                    $panic := nqp::pop(RakuAST::Node.IMPL-UNWRAP-LIST($sorries));
-                }
+                $panic := nqp::pop(RakuAST::Node.IMPL-UNWRAP-LIST($sorries))
+                  if !$panic && $num-sorries;
+
                 $panic
                   ?? $XCompGroup.new(:$panic, :$sorries, :$worries)
                   !! $XCompGroup.new(         :$sorries, :$worries)
@@ -1047,25 +1054,27 @@ class RakuAST::Resolver {
 
     # Returns True if there are any compilation errors (worries don't count).
     method has-compilation-errors() {
-        nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST(self.all-sorries)) ?? True !! False
+        nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST(self.all-sorries))
     }
 
     # Add a sorry check-time problem produced by the compiler.
     method add-sorry(Any $exception) {
-        nqp::push($!sorries, $exception);
+        nqp::push($!sorries,$exception);
         Nil
     }
-    method has-sorries(--> Bool) { nqp::elems($!sorries) > 0 }
+    method has-sorries(--> Bool) { nqp::elems($!sorries) }
 
     # Add a worry check-time problem produced by the compiler.
     method add-worry(Any $exception) {
-        my $worries := self.find-scope-property(-> $scope { $scope.tell-worries });
-        if !nqp::isconcrete($worries) || $worries {
-            nqp::push($!worries, $exception);
-        }
+        my $worries := self.find-scope-property(
+          -> $scope { $scope.tell-worries }
+        );
+        nqp::push($!worries,$exception)
+          if nqp::not_i(nqp::isconcrete($worries))
+          || $worries;
         Nil
     }
-    method has-worries(--> Bool) { nqp::elems($!worries) > 0 }
+    method has-worries(--> Bool) { nqp::elems($!worries) }
 
     # Panic with the specified exception. This immediately throws it,
     # incorporating any sorries and worries.
@@ -1119,64 +1128,90 @@ class RakuAST::Resolver {
             for $!nodes-unresolved-after-check-time -> $node {
                 if nqp::isnull($filename) {
                     $filename := $node.origin
-                        ?? $node.origin.source.original-file
-                        !! '<unknown file>';
+                      ?? $node.origin.source.original-file
+                      !! '<unknown file>';
                 }
-                my $problem := $node.undeclared-symbol-details();
-                if $problem {
-                    $problem.IMPL-REPORT($node, %types, %routines, @exceptions);
-                }
+                my $problem := $node.undeclared-symbol-details;
+                $problem.IMPL-REPORT($node, %types, %routines, @exceptions)
+                  if $problem;
             }
         }
+
         if %routines || %types {
             my %routine-suggestion;
             my %type-suggestion;
             my %post-types;
             for %routines {
-                my $name := $_.key;
+                my str $name := $_.key;
                 # no sigil or &
-                if nqp::eqat($name, '&', 0) || $name ge 'a' {
-                    my @suggestions := self.suggest-routines($name);
-                    %routine-suggestion{$name} := @suggestions;
+                if nqp::eqat($name,'&',0) || $name ge 'a' {
+                    nqp::bindkey(
+                      %routine-suggestion,
+                      $name,
+                      self.suggest-routines($name)
+                    );
                 }
                 else { # Unknown types may get parsed as routine names
-                    my @suggestions := self.suggest-typename($name);
-                    %type-suggestion{$name} := @suggestions;
+                    nqp::bindkey(
+                      %type-suggestion,
+                      $name,
+                      self.suggest-typename($name)
+                    );
                 }
 
-                my $constant := self.resolve-name(RakuAST::Name.from-identifier($name));
-                if nqp::istype($constant, RakuAST::CompileTimeValue) {
+                my $constant := self.resolve-name(
+                  RakuAST::Name.from-identifier($name)
+                );
+                if nqp::istype($constant,RakuAST::CompileTimeValue) {
                     # Name resolves, but is it an instance or a type object?
                     my $meta-object := $constant.compile-time-value;
-                    unless nqp::isnull($meta-object) || nqp::isconcrete_nd($meta-object) {
-                        %post-types{$name} := [] unless nqp::existskey(%post-types, $name);
-                        nqp::push(%post-types{$name}, $constant.origin ?? $constant.origin.from !! -1);
+                    unless nqp::isnull($meta-object)
+                      || nqp::isconcrete_nd($meta-object) {
+                        nqp::bindkey(%post-types,$name,[])
+                          unless nqp::existskey(%post-types,$name);
+                        nqp::push(
+                          nqp::atkey(%post-types,$name),
+                          $constant.origin ?? $constant.origin.from !! -1
+                        );
                     }
                 }
             }
             for %types {
-                my $name := $_.key;
-                my @suggestions := self.suggest-typename($name);
-                %type-suggestion{$name} := @suggestions;
+                my str $name := $_.key;
+                nqp::bindkey(
+                  %type-suggestion,
+                  $name,
+                  self.suggest-typename($name)
+                );
             }
 
-            if nqp::elems(%routines) == 0 && nqp::elems(%types) == 1 && nqp::elems(%post-types) == 0 {
+            if nqp::not_i(nqp::elems(%routines))
+              && nqp::elems(%types) == 1
+              && nqp::not_i(nqp::elems(%post-types)) {
                 for %types {
-                    @exceptions.push: self.build-exception: 'X::Undeclared',
+                    @exceptions.push(
+                      self.build-exception('X::Undeclared',
                         :$filename,
                         :what<Type>,
-                        :suggestions(nqp::hllizefor(%type-suggestion, 'Raku')),
-                        :symbol($_.key),
+                        :suggestions(nqp::hllizefor(%type-suggestion,'Raku')),
+                        :symbol($_.key)
+                      )
+                    );
                 }
             }
             else {
-                @exceptions.push: self.build-exception: 'X::Undeclared::Symbols',
+                @exceptions.push(
+                  self.build-exception('X::Undeclared::Symbols',
                     :$filename,
-                    :routine_suggestion(nqp::hllizefor(%routine-suggestion, 'Raku')),
-                    :type_suggestion(nqp::hllizefor(%type-suggestion, 'Raku')),
-                    :unk_types(nqp::hllizefor(%types, 'Raku')),
-                    :unk_routines(nqp::hllizefor(%routines, 'Raku')),
-                    :post_types(nqp::hllizefor(%post-types, 'Raku'));
+                    :routine_suggestion(
+                      nqp::hllizefor(%routine-suggestion,'Raku')
+                    ),
+                    :type_suggestion(nqp::hllizefor(%type-suggestion,'Raku')),
+                    :unk_types(nqp::hllizefor(%types,'Raku')),
+                    :unk_routines(nqp::hllizefor(%routines,'Raku')),
+                    :post_types(nqp::hllizefor(%post-types,'Raku'))
+                  )
+                );
             }
         }
         RakuAST::Node.IMPL-WRAP-LIST(@exceptions)

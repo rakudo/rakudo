@@ -261,7 +261,7 @@ class RakuAST::Resolver {
               !! Nil
         });
         unless $found {
-            my $unit := nqp::atkey($declarators, '');
+            my $unit := nqp::atkey($declarators,'');
             $found := nqp::list(nqp::atkey($unit,$declarator))
               if nqp::isconcrete($unit)
               && nqp::existskey($unit,$declarator);
@@ -415,7 +415,8 @@ class RakuAST::Resolver {
         self.IMPL-RESOLVE-NAME-CONSTANT($Rname, :$sigil, :$current-scope-only)
           // ($current-scope-only
                 || ($Rname.is-identifier
-                     && self.IMPL-HEREDOC-REFUSED($sigil ~ $Rname.canonicalize))
+                     && self.IMPL-HEREDOC-REFUSED($sigil ~ $Rname.canonicalize)
+                   )
                 ?? Nil
                 !! self.IMPL-RESOLVE-NAME-IN-PACKAGES($Rname, :$sigil))
     }
@@ -502,7 +503,8 @@ class RakuAST::Resolver {
         nqp::die('Empty name lookup not possible as a constant')
             if $constant.is-empty;
         my @parts := nqp::clone($constant.IMPL-UNWRAP-LIST($constant.parts));
-        nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
+        nqp::shift(@parts)
+          if nqp::istype(nqp::atpos(@parts,0),RakuAST::Name::Part::EmptyEdge);
 
         my $root := @parts.shift;
         # Only CORE, GLOBAL and EXPORT roots get special treatment here; any
@@ -510,33 +512,38 @@ class RakuAST::Resolver {
         # not final: the code generation of an unresolved name falls back to
         # a run time lookup, which is where pseudo-package roots and symbols
         # only present in GLOBAL's stash are found, as in the legacy frontend.
-        if nqp::istype($root, RakuAST::Name::Part::EmptyEdge) {
+        if nqp::istype($root,RakuAST::Name::Part::EmptyEdge) {
             return Nil;
         }
-        elsif nqp::istype($root, RakuAST::Name::Part::Expression) && !$root.has-compile-time-name {
+        elsif nqp::istype($root,RakuAST::Name::Part::Expression)
+          && !$root.has-compile-time-name {
             return Nil;
         }
 
         # Resolve the root part.
-        my $name     := $root.name;
+        my $name := $root.name;
         my str $setting-rev;
-        if ($name eq 'CORE') {
-            return Nil unless @parts;  # bare CORE has nothing to resolve
+        if $name eq 'CORE' {
+            # bare CORE has nothing to resolve
+            return Nil unless nqp::elems(@parts);
+
             $root := nqp::shift(@parts);
-            if nqp::istype($root, RakuAST::Name::Part::EmptyEdge) {
+            if nqp::istype($root,RakuAST::Name::Part::EmptyEdge) {
                 return Nil;
             }
-            elsif nqp::istype($root, RakuAST::Name::Part::Expression) && !$root.has-compile-time-name {
+            elsif nqp::istype($root,RakuAST::Name::Part::Expression)
+              && !$root.has-compile-time-name {
                 return Nil;
             }
             $name := $root.name;
             $setting := True;
-            if (nqp::chars($name) == 3 && nqp::index($name, 'v6') == 0) {
+            if nqp::chars($name) == 3 && nqp::eqat($name,'v6',0) {
                 $setting-rev := $name;
                 $root := nqp::shift(@parts);
                 $name := $root.name;
             }
         }
+
         my $resolved := $name eq 'GLOBAL'
           ?? self.global-package()
           !! $name eq 'EXPORT'
@@ -553,14 +560,15 @@ class RakuAST::Resolver {
         # Other parts to resolve.
         if @parts {
             # Chase down through the packages until we find something.
-            while @parts {
+            while nqp::elems(@parts) {
                 my $part := @parts.shift;
                 $name    := nqp::istype($part,RakuAST::Name::Part::Simple)
                   ?? $part.name
                   !! '';
 
                 # Add any sigil for last iteration
-                $name := $sigil ~ $name ~ $constant.colonpair-suffix unless @parts;
+                $name := $sigil ~ $name ~ $constant.colonpair-suffix
+                  unless @parts;
 
                 # Lookup in the current symbol's stash
                 my $next := nqp::atkey(self.IMPL-STASH-HASH($symbol),$name);
@@ -579,21 +587,13 @@ class RakuAST::Resolver {
 
             # Wrap it.
             $resolved := RakuAST::Declaration::ResolvedConstant.new(
-              compile-time-value => $symbol
+              :compile-time-value($symbol)
             );
         }
 
         $partial
-            ?? (
-                $symbol,
-                nqp::stmts(
-                    (my $list := nqp::create(List)),
-                    nqp::bindattr($list, List, '$!reified', nqp::create(IterationBuffer)),
-                    $list
-                ),
-                'lexical'
-            )
-            !! $resolved
+          ?? ($symbol, [], 'lexical')
+          !! $resolved
     }
 
     # Resolve a RakuAST::Name to a constant.
@@ -629,17 +629,17 @@ class RakuAST::Resolver {
 
             # found it!
             if nqp::existskey($context,$name) {
-                my $prim-spec := nqp::lexprimspec($context,$name);
+                my $primspec := nqp::lexprimspec($context,$name);
                 # A native holds no object. A null value says so, where an
                 # unset one would read as the NQPMu type object.
-                if $prim-spec {
+                if $primspec {
                     # Compiled code reaches a native only along its own outer
                     # chain, which leads from the frame of a begin-time effect
                     # to the setting rather than here.
                     return Nil if $walked-past-begin-time;
                     return RakuAST::Declaration::External.new(
                       :lexical-name($name),
-                      :native-type(PRIMSPEC-TO-TYPE[$prim-spec]),
+                      :native-type(nqp::atpos(PRIMSPEC-TO-TYPE,$primspec)),
                       :maybe-compile-time-value(nqp::null())
                     );
                 }
@@ -709,7 +709,8 @@ class RakuAST::Resolver {
           && nqp::existskey($context, '!BEGIN_TIME_MARKER') {
             my $marker := nqp::atkey($context, '!BEGIN_TIME_MARKER');
             for $!begin-time-outers {
-                return nqp::atpos($_, 1) if nqp::eqaddr(nqp::atpos($_, 0), $marker);
+                return nqp::atpos($_,1)
+                  if nqp::eqaddr(nqp::atpos($_,0),$marker);
             }
         }
         nqp::null()
@@ -717,7 +718,10 @@ class RakuAST::Resolver {
 
     # The context to walk to from the given one when looking for a lexical.
     method IMPL-OUTER-OF(Mu $context) {
-        nqp::ifnull(self.IMPL-BEGIN-TIME-JUMP($context), nqp::ctxouter($context))
+        nqp::ifnull(
+          self.IMPL-BEGIN-TIME-JUMP($context),
+          nqp::ctxouter($context)
+        )
     }
 
     method outer-context() { $!outer }
@@ -739,7 +743,8 @@ class RakuAST::Resolver {
         my $found := self.resolve-lexical-in-outer($name);
         nqp::istype($found, RakuAST::CompileTimeValue)
           ?? $found
-          !! nqp::isconcrete($found) && !nqp::isnull($found.maybe-compile-time-value)
+          !! nqp::isconcrete($found)
+               && nqp::not_i(nqp::isnull($found.maybe-compile-time-value))
             ?? RakuAST::Declaration::External::Constant.new(
                  :lexical-name($name),
                  :compile-time-value($found.maybe-compile-time-value))
@@ -750,10 +755,13 @@ class RakuAST::Resolver {
     # compile-time value.
     method resolve-lexical-constant-in-setting(Str $name, str :$setting-rev) {
         if $setting-rev {
+            my str $rev := nqp::substr($setting-rev, 2, 1);
             my $setting := $!setting;
-            my $rev := nqp::substr($setting-rev, 2, 1);
             until nqp::isnull($setting) {
-                nqp::existskey(nqp::ctxlexpad($setting), 'CORE-SETTING-REV') && nqp::ctxlexpad($setting)<CORE-SETTING-REV> eq $rev
+                nqp::existskey(nqp::ctxlexpad($setting),'CORE-SETTING-REV')
+                  && nqp::atkey(
+                       nqp::ctxlexpad($setting),'CORE-SETTING-REV'
+                     ) eq $rev
                   ?? (return self.external-constant($setting, $name))
                   !! ($setting := nqp::ctxouter($setting));
             }
@@ -761,8 +769,8 @@ class RakuAST::Resolver {
         }
         else {
             $!setting
-                ?? self.resolve-lexical-constant-in-context($!setting, $name)
-                !! self.resolve-lexical-constant($name) # Compiling CORE.setting
+              ?? self.resolve-lexical-constant-in-context($!setting, $name)
+              !! self.resolve-lexical-constant($name) # Compiling CORE.setting
         }
     }
 
@@ -810,25 +818,18 @@ class RakuAST::Resolver {
         return False if $Rname.is-indirect-lookup;
 
         my $constant := self.resolve-name($Rname);
-        my $meta-object;
-        if nqp::istype($constant, RakuAST::CompileTimeValue) {
-            $meta-object := $constant.compile-time-value;
-        }
-        # A lexical from the outer context of an EVAL or REPL line is not
-        # assumed constant, so check the value it holds now.
-        elsif nqp::istype($constant, RakuAST::Declaration::External) {
-            $meta-object := $constant.maybe-compile-time-value;
-        }
-        else {
-            # Name doesn't resolve to a constant or an outer lexical, so
-            # can't be a type.
-            return False;
-        }
+        my $meta-object := nqp::istype($constant,RakuAST::CompileTimeValue)
+          ?? $constant.compile-time-value
+          # A lexical from the outer context of an EVAL or REPL line is not
+          # assumed constant, so check the value it holds now.
+          !! nqp::istype($constant,RakuAST::Declaration::External)
+            ?? $constant.maybe-compile-time-value
+            !! nqp::null;
 
-        # Name resolves, but is it an instance or a type object?
-        nqp::isnull($meta-object) || nqp::isconcrete_nd($meta-object)
-            ?? False
-            !! True
+        # Did the name resolve and is it a type object
+        nqp::not_i(
+          nqp::isnull($meta-object) || nqp::isconcrete_nd($meta-object)
+        )
     }
 
     # Check if a name resolves to a lexical from the outer context of an

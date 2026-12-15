@@ -3397,9 +3397,8 @@ class RakuAST::Node {
             && ($junction-qast.op eq 'call' || $junction-qast.op eq 'callstatic')
             && ($junction-qast.name eq '&infix:<|>' || $junction-qast.name eq '&infix:<&>') {
             $conjunctive := $junction-qast.name eq '&infix:<&>';
-            my int $n := nqp::elems($junction-qast.list);
-            return nqp::null if $n < 2;
-
+            my int $n := $junction-qast.elems;
+            return nqp::null() if $n < 2;
             my int $i := -1;
             while ++$i < $n {
                 my $child := nqp::atpos($junction-qast.list, $i);

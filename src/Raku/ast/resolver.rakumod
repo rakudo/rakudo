@@ -1338,24 +1338,27 @@ class RakuAST::Resolver {
     method suggest-lexicals(Str $name) {
         my @suggestions;
         my @candidates := [[], [], []];
-        my &inner-evaluator := self.make_levenshtein_evaluator($name, @candidates);
-        my %seen;
-        %seen{$name} := 1;
+        my &inner-evaluator :=
+          self.make_levenshtein_evaluator($name, @candidates);
+        my %seen := nqp::hash($name,1);
 
         self.walk-scopes(%seen, &inner-evaluator);
 
         self.levenshtein_candidate_heuristic(@candidates, @suggestions);
-        return @suggestions;
+        @suggestions
     }
 
     method suggest-routines(Str $name) {
-        my $with_sigil := nqp::eqat($name, '&', 0);
-        $name := '&' ~ $name unless $with_sigil;
+        unless (my str $sigil := nqp::substr($name,0,1)) eq '&' {
+            $sigil := '';
+            $name  := '&' ~ $name;
+        }
+
         my @suggestions;
         my @candidates := [[], [], []];
-        my &inner-evaluator := self.make_levenshtein_evaluator($name, @candidates);
-        my %seen;
-        %seen{$name} := 1;
+        my &inner-evaluator :=
+          self.make_levenshtein_evaluator($name, @candidates);
+        my %seen := nqp::hash($name,1);
 
         # RT 126264
         # Since there's no programmatic way to get a list of all phasers
@@ -1368,7 +1371,8 @@ class RakuAST::Resolver {
         self.walk-scopes(%seen, &inner-evaluator);
 
         self.levenshtein_candidate_heuristic(@candidates, @suggestions);
-        unless $with_sigil {
+
+        unless $sigil {
             my @no_sigils;  # can't do in-place $_ alteration
             for @suggestions {
                 my str $name := nqp::eqat($_,'&',0) ?? nqp::substr($_,1) !! $_;
@@ -1377,9 +1381,9 @@ class RakuAST::Resolver {
             @suggestions := @no_sigils;
         }
         if $name eq '&length' {
-            @suggestions.push: $with_sigil ?? '&elems'  !! 'elems';
-            @suggestions.push: $with_sigil ?? '&chars'  !! 'chars';
-            @suggestions.push: $with_sigil ?? '&codes'  !! 'codes';
+            @suggestions.push: $sigil ~ 'elems';
+            @suggestions.push: $sigil ~ 'chars';
+            @suggestions.push: $sigil ~ 'codes';
         }
         elsif $name eq '&bytes' {
             @suggestions.push: '.encode($encoding).bytes';
@@ -1411,25 +1415,26 @@ class RakuAST::Resolver {
           'string',    ('Str','str'),
         );
 
-        my %seen;
-        %seen{$name} := 1;
+        my %seen := nqp::hash($name,1);
         my @candidates := [[], [], []];
-        my &inner-evaluator := self.make_levenshtein_evaluator($name, @candidates);
+        my &inner-evaluator :=
+          self.make_levenshtein_evaluator($name, @candidates);
         my @suggestions;
 
-        if (my @alternates := nqp::atkey(NEWBIES, $name)) {
+        if (my @alternates := nqp::atkey(NEWBIES,$name)) {
             for @alternates {
-                nqp::push(@suggestions, $_);
+                nqp::push(@suggestions,$_);  # XXX splice?
             }
         }
 
         my &evaluator := -> $name {
+            my constant NO-INNER := nqp::hash(
+              '$', 0, '%', 0, '@', 0, '&', 0, ':', 0
+            );
+
             # only care about type objects
-            my $first := nqp::substr($name, 0, 1);
-            unless $first eq '$' || $first eq '%' || $first eq '@' || $first eq '&' || $first eq ':' {
-                #unless !$has_object || (nqp::isconcrete($object) && !nqp::istype($object.HOW, Metamodel::EnumHOW)) {
-                &inner-evaluator($name);
-            }
+            &inner-evaluator($name)
+              unless nqp::existskey(NO-INNER,nqp::substr($name,0,1));
         }
         self.walk-scopes(%seen, &evaluator);
 
@@ -1445,7 +1450,7 @@ class RakuAST::Resolver {
         until nqp::isnull($ctx) {
             for $ctx -> $name {
                 unless nqp::existskey($seen, $name) {
-                    $seen{$name} := 1;
+                    nqp::bindkey($seen,$name,1);
                     $inner-evaluator($name);
                 }
             }

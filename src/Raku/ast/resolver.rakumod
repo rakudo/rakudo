@@ -843,12 +843,10 @@ class RakuAST::Resolver {
     # Check if an identifier is known (declared) at all.
     method is-identifier-known(Str $identifier, :$exact) {
         nqp::isconcrete(self.resolve-lexical($identifier))
-          ?? True
+          ?? 1
           !! $exact
-            ?? False
+            ?? 0
             !! nqp::isconcrete(self.resolve-lexical('&' ~ $identifier))
-              ?? True
-              !! False
     }
 
     # Check if a name is known (declared) at all.
@@ -859,41 +857,49 @@ class RakuAST::Resolver {
 
     # Build an exception object for a check-time exception.
     method build-exception(Str $type-name, *%opts) {
-        my $name := RakuAST::Name.from-identifier-list(nqp::split('::', $type-name));
-        my $type-res := self.resolve-name-constant-in-setting($name);
-        my $XComp-res := self.resolve-name-constant-in-setting:
-            RakuAST::Name.from-identifier-parts('X', 'Comp');
+        my $name := RakuAST::Name.from-identifier-list(
+          nqp::split('::', $type-name)
+        );
+        my $type-res  := self.resolve-name-constant-in-setting($name);
+        my $XComp-res := self.resolve-name-constant-in-setting(
+          RakuAST::Name.from-identifier-parts('X', 'Comp')
+        );
+
         if $type-res && $XComp-res {
             # Successfully resolved. Maka sure it is an X::Comp.
-            my $type := $type-res.compile-time-value;
+            my $type  := $type-res.compile-time-value;
             my $XComp := $XComp-res.compile-time-value;
 
             # During CORE.setting compilation, the resolved type may be a
             # forward-declared stub that isn't composed yet. Mixing X::Comp
             # into an uncomposed type would fail, so bail out to the
             # BOOTException fallback below.
-            if nqp::can($type.HOW, 'is_composed') && $type.HOW.is_composed($type)
-              && (!nqp::can($type.HOW, 'repr_composed') || $type.HOW.repr_composed($type)) {
-                unless nqp::istype($type, $XComp) {
-                    $type := $type.HOW.mixin($type, $XComp);
-                }
+            if nqp::can($type.HOW,'is_composed')
+              && $type.HOW.is_composed($type)
+              && (nqp::not_i(nqp::can($type.HOW, 'repr_composed'))
+                   || $type.HOW.repr_composed($type)
+                 ) {
+                $type := $type.HOW.mixin($type, $XComp)
+                  unless nqp::istype($type,$XComp);
 
                 # Ensure that the options are Raku types.
                 for %opts -> $p {
                     if nqp::islist($p.value) {
                         my @a := [];
                         for $p.value {
-                            nqp::push(@a, nqp::hllizefor($_, 'Raku'));
+                            nqp::push(@a,nqp::hllizefor($_, 'Raku'));
                         }
-                        %opts{$p.key} := nqp::hllizefor(@a, 'Raku');
+                        nqp::bindkey(%opts,$p.key,nqp::hllizefor(@a, 'Raku'));
                     }
                     else {
-                        %opts{$p.key} := nqp::hllizefor($p.value, 'Raku');
+                        nqp::bindkey(
+                          %opts,$p.key,nqp::hllizefor($p.value,'Raku')
+                        );
                     }
                 }
 
                 # Construct the exception object and return it.
-                %opts<is-compile-time> := True;
+                nqp::bindkey(%opts,'is-compile-time',True);
                 return $type.new(|%opts);
             }
         }
@@ -904,21 +910,28 @@ class RakuAST::Resolver {
     }
 
     method convert-exception(Mu $ex) {
-        my $Exception := self.resolve-name-constant-in-setting(RakuAST::Name.from-identifier('Exception'));
+        my $Exception := self.resolve-name-constant-in-setting(
+          RakuAST::Name.from-identifier('Exception')
+        );
         nqp::rethrow($ex) unless $Exception;
+
         unless nqp::istype($ex, $Exception.compile-time-value) {
-            my $coercer := self.resolve-name-constant-in-setting(RakuAST::Name.from-identifier('&COMP_EXCEPTION'));
-            if $coercer {
-                $ex := $coercer.compile-time-value()($ex);
-            }
-            else {
-                nqp::rethrow($ex);
-            }
+            my $coercer := self.resolve-name-constant-in-setting(
+              RakuAST::Name.from-identifier('&COMP_EXCEPTION')
+            );
+            $coercer
+              ?? ($ex := $coercer.compile-time-value()($ex))
+              !! nqp::rethrow($ex);
         }
-        unless nqp::can($ex, 'SET_FILE_LINE') {
+
+        unless nqp::can($ex,'SET_FILE_LINE') {
             try {
-                my $XComp := self.resolve-name-constant-in-setting(RakuAST::Name.from-identifier-parts('X', 'Comp'));
-                $ex.HOW.mixin($ex, $XComp.compile-time-value).BUILD_LEAST_DERIVED(nqp::hash());
+                my $XComp := self.resolve-name-constant-in-setting(
+                  RakuAST::Name.from-identifier-parts('X', 'Comp')
+                );
+                $ex.HOW.mixin(
+                  $ex, $XComp.compile-time-value
+                ).BUILD_LEAST_DERIVED(nqp::hash);
             }
         }
         $ex
@@ -926,37 +939,46 @@ class RakuAST::Resolver {
 
     method convert-begin-time-exception(Mu $ex) {
         $ex := self.convert-exception($ex);
-        my $xcbt := self.resolve-name(RakuAST::Name.from-identifier-parts('X', 'Comp', 'BeginTime'));
-        $ex := $xcbt.compile-time-value.new(:exception($ex), :use-case('evaluating a BEGIN')) if $xcbt;
-        $ex
+
+        my $xcbt := self.resolve-name(
+          RakuAST::Name.from-identifier-parts('X', 'Comp', 'BeginTime')
+        );
+        $xcbt
+          ?? $xcbt.compile-time-value.new(
+               :exception($ex),
+               :use-case('evaluating a BEGIN')
+             )
+          !! $ex
     }
 
     # Add a node to the list of those with check-time problems.
     method add-node-with-check-time-problems(RakuAST::CheckTime $node) {
-        unless $!nodes-with-check-time-problems {
-            nqp::bindattr(self, RakuAST::Resolver, '$!nodes-with-check-time-problems', []);
-        }
+        my @nodes := $!nodes-with-check-time-problems
+          // nqp::bindattr(self,RakuAST::Resolver,
+               '$!nodes-with-check-time-problems',[]
+             );
+
         # A node's sorries and worries are gathered once per entry, so a node
         # more than one check reaches is listed once.
-        for $!nodes-with-check-time-problems {
-            return Nil if nqp::eqaddr($_, $node);
+        for @nodes {
+            return Nil if nqp::eqaddr($_,$node);
         }
-        nqp::push($!nodes-with-check-time-problems, $node);
+        nqp::push(@nodes,$node);
         Nil
     }
 
     # Add a node to the list of those unresolved at check time.
     method add-node-unresolved-after-check-time(RakuAST::Lookup $node) {
-        unless $!nodes-unresolved-after-check-time {
-            nqp::bindattr(self, RakuAST::Resolver, '$!nodes-unresolved-after-check-time', []);
-        }
-        nqp::push($!nodes-unresolved-after-check-time, $node);
+        my @nodes := $!nodes-unresolved-after-check-time
+          // nqp::bindattr(self,RakuAST::Resolver,
+               '$!nodes-unresolved-after-check-time',[]
+             );
+        nqp::push(@nodes,$node);
         Nil
     }
 
     method have-check-time-problems() {
-        ($!nodes-with-check-time-problems || $!nodes-unresolved-after-check-time)
-            ?? True !! False
+        $!nodes-with-check-time-problems || $!nodes-unresolved-after-check-time
     }
 
     # Produce an exception with any compile-time errors, optionally using the

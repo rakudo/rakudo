@@ -162,21 +162,19 @@ class RakuAST::Regex
     # zerowidth atom instead. The thunk's compiled body rides along on
     # the argument reference for LTM, so it is at hand here.
     method IMPL-SIMPLIFY-BEFORE-ASSERTIONS(Mu $node) {
-        my int $i;
+        my int $i := -1;
         my int $n := nqp::elems(@($node));
-        while $i < $n {
-            my $visit := nqp::atpos($node,$i);
-            if nqp::istype($visit,QAST::Regex) {
-                my $simple := self.IMPL-BEFORE-SIMPLE-ATOM($visit);
-                if nqp::isnull($simple) {
-                    self.IMPL-SIMPLIFY-BEFORE-ASSERTIONS($visit);
-                }
-                else {
-                    $node[$i] := $simple;
-                }
-            }
-            $i := $i + 1;
-        }
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::if(
+            nqp::istype((my $visit := nqp::atpos($node,$i)),QAST::Regex),
+            nqp::if(
+              nqp::isnull(my $simple := self.IMPL-BEFORE-SIMPLE-ATOM($visit)),
+              self.IMPL-SIMPLIFY-BEFORE-ASSERTIONS($visit),
+              nqp::bindpos($node,$i,$simple)
+            )
+          )
+        );
         Nil
     }
 
@@ -199,44 +197,65 @@ class RakuAST::Regex
     # must hold, so no anchor pairing preserves it and it stays a thunk.
     method IMPL-BEFORE-SIMPLE-ATOM(Mu $qast) {
         return nqp::null()
-            unless $qast.rxtype eq 'subrule'
-            && $qast.subtype eq 'zerowidth'
-            && nqp::elems(@($qast)) == 1
-            && nqp::istype($qast[0], QAST::NodeList)
-            && nqp::elems(@($qast[0])) == 2
-            && nqp::istype($qast[0][0], QAST::SVal)
-            && $qast[0][0].value eq 'before'
-            && nqp::istype($qast[0][1], QAST::Var)
-            && nqp::istype($qast[0][1].ann('orig_qast'), QAST::Regex);
-        my $atom := $qast[0][1].ann('orig_qast');
-        while $atom.rxtype eq 'concat' && nqp::elems(@($atom)) == 1
-            && nqp::istype($atom[0], QAST::Regex) {
-            $atom := $atom[0];
-        }
+          unless $qast.rxtype eq 'subrule'
+          && $qast.subtype eq 'zerowidth'
+          && nqp::iseq_i(nqp::elems($qast),1)
+          && nqp::istype((my $fst := nqp::atpos($qast,0)),QAST::NodeList)
+          && nqp::iseq_i(nqp::elems($fst),2)
+          && nqp::istype((my $fstfst := nqp::atpos($fst,0)),QAST::SVal)
+          && nqp::iseq_s($fstfst.value,'before')
+          && nqp::istype((my $fstsnd := nqp::atpos($fst,1)),QAST::Var)
+          && nqp::istype($fstsnd.ann('orig_qast'),QAST::Regex);
+
+        my $atom := $fstsnd.ann('orig_qast');
+        nqp::while(
+          nqp::iseq_s($atom.rxtype,'concat')
+            && nqp::iseq_i(nqp::elems($atom),1)
+            && nqp::istype((my $next := nqp::atpos($atom,0)),QAST::Regex),
+          $atom := $next
+        );
         return nqp::null() unless $atom.subtype eq '' && !$atom.negate;
+
         my str $rxtype := $atom.rxtype;
-        my int $negate := $qast.negate ?? 1 !! 0;
+        my int $negate := $qast.negate;
         if $rxtype eq 'literal' {
-            return nqp::null() if $negate;
-            QAST::Regex.new( :rxtype<literal>, :subtype<zerowidth>,
-                :node($atom.node), $atom[0] )
+            $negate
+              ?? nqp::null
+              !! QAST::Regex.new(:rxtype<literal>, :subtype<zerowidth>,
+                   :node($atom.node),
+                   nqp::atpos($atom,0)
+                 )
         }
         elsif $rxtype eq 'enumcharlist' {
-            QAST::Regex.new( :rxtype<enumcharlist>, :subtype<zerowidth>,
-                :node($atom.node), :$negate, $atom[0] )
+            QAST::Regex.new(:rxtype<enumcharlist>, :subtype<zerowidth>,
+              :node($atom.node), :$negate,
+              nqp::atpos($atom,0)
+            )
         }
         elsif $rxtype eq 'cclass' {
             $negate && $atom.name eq '.'
-                ?? QAST::Regex.new( :rxtype<anchor>, :subtype<eos>,
-                    :node($atom.node) )
-                !! self.IMPL-HOLD-AT-EOS($negate, QAST::Regex.new(
+              ?? QAST::Regex.new(:rxtype<anchor>, :subtype<eos>,
+                   :node($atom.node)
+                 )
+              !! self.IMPL-HOLD-AT-EOS(
+                   $negate,
+                   QAST::Regex.new(
                     :rxtype<cclass>, :subtype<zerowidth>,
-                    :node($atom.node), :$negate, :name($atom.name) ))
+                    :node($atom.node), :$negate, :name($atom.name)
+                   )
+                 )
         }
         elsif $rxtype eq 'charrange' {
-            self.IMPL-HOLD-AT-EOS($negate, QAST::Regex.new(
+            self.IMPL-HOLD-AT-EOS(
+              $negate,
+              QAST::Regex.new(
                 :rxtype<charrange>, :subtype<zerowidth>,
-                :node($atom.node), :$negate, $atom[0], $atom[1], $atom[2] ))
+                :node($atom.node), :$negate,
+                nqp::atpos($atom,0),
+                nqp::atpos($atom,1),
+                nqp::atpos($atom,2)
+              )
+            )
         }
         else {
             nqp::null()
@@ -249,10 +268,13 @@ class RakuAST::Regex
     # through: it fails at the end of the string either way.
     method IMPL-HOLD-AT-EOS(int $negate, Mu $qast) {
         $negate
-            ?? QAST::Regex.new( :rxtype<altseq>, :node($qast.node),
-                QAST::Regex.new( :rxtype<anchor>, :subtype<eos>, :node($qast.node) ),
-                $qast )
-            !! $qast
+          ?? QAST::Regex.new(:rxtype<altseq>, :node($qast.node),
+               QAST::Regex.new(:rxtype<anchor>, :subtype<eos>,
+                 :node($qast.node)
+               ),
+               $qast
+             )
+          !! $qast
     }
 
     method IMPL-REGEX-BLOCK-CALL(RakuAST::IMPL::QASTContext $context, RakuAST::Block $block) {

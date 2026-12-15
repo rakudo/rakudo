@@ -14,7 +14,9 @@ class RakuAST::Regex
     # branches and stay re-enterable for a further match themselves.
     method IMPL-APPLY-ATOM-RATCHET(Mu $qast, %mods) {
         $qast.backtrack('r')
-          if %mods<r> && nqp::istype($qast, QAST::Regex) && !$qast.backtrack;
+          if nqp::atkey(%mods,'r')
+          && nqp::istype($qast,QAST::Regex)
+          && !$qast.backtrack;
         $qast
     }
 
@@ -33,32 +35,40 @@ class RakuAST::Regex
         self.IMPL-APPLY-ATOM-RATCHET($regex-qast, %mods);
 
         # Store its captures and NFA.
-        $code-object.SET_CAPS(QRegex::P6Regex::Actions.capnames($regex-qast, 0));
-        QRegex::P6Regex::Actions.store_regex_caps($code-object, NQPMu, QRegex::P6Regex::Actions.capnames($regex-qast, 0));
-        QRegex::P6Regex::Actions.store_regex_nfa($code-object, NQPMu, QRegex::NFA.new.addnode($regex-qast));
+        $code-object.SET_CAPS(
+          QRegex::P6Regex::Actions.capnames($regex-qast, 0)
+        );
+        QRegex::P6Regex::Actions.store_regex_caps(
+          $code-object,
+          NQPMu,
+          QRegex::P6Regex::Actions.capnames($regex-qast, 0)
+        );
+        QRegex::P6Regex::Actions.store_regex_nfa(
+          $code-object, NQPMu, QRegex::NFA.new.addnode($regex-qast)
+        );
         self.IMPL-ALT-NFAS($code-object, $regex-qast, $context.sc-handle);
 
         # Wrap in scan/pass as appropriate.
         my $pass-qast := $name
-          ?? QAST::Regex.new(:rxtype('pass'), :$name)
-          !! QAST::Regex.new(:rxtype('pass'));
+          ?? QAST::Regex.new(:rxtype<pass>, :$name)
+          !! QAST::Regex.new(:rxtype<pass>);
+
         # A ratchet regex leaves no backtrack point, so its cursor keeps no
         # restart continuation and is not re-entered for a further match.
-        $pass-qast.backtrack('r') if %mods<r>;
-        my $wrap-qast := QAST::Regex.new(
-            :rxtype('concat'),
-            $regex-qast,
-            $pass-qast
+        $pass-qast.backtrack('r') if nqp::atkey(%mods,'r');
+        my $wrap-qast := QAST::Regex.new(:rxtype<concat>,
+          $regex-qast,
+          $pass-qast
         );
-        unless $no-scan {
-            $wrap-qast.unshift(QAST::Regex.new( :rxtype('scan') ));
-        }
+        $wrap-qast.unshift(QAST::Regex.new(:rxtype<scan>))
+          unless $no-scan;
 
         # The QAST regex optimizations run after the NFA is stored, so
         # LTM sees the original shape. The level is pinned: this
         # frontend has no regex optimization switch.
         {
             self.IMPL-SIMPLIFY-BEFORE-ASSERTIONS($wrap-qast);
+
             # The optimizer relocates a stubbed assertion block into
             # the block passed here. That path needs an assertion argument
             # held as an inline block, which this frontend never emits:
@@ -66,10 +76,11 @@ class RakuAST::Regex
             # and anything relocated into it after all would vanish from
             # the compiled output, so that is a loud death instead.
             my $parking := QAST::Block.new(QAST::Stmts.new);
-            $wrap-qast := QRegex::Optimizer.new.optimize($wrap-qast,
-                $parking, :optimize(2));
+            $wrap-qast := QRegex::Optimizer.new.optimize(
+              $wrap-qast, $parking, :optimize(2)
+            );
             nqp::die('Regex optimizer relocated a block it should not see')
-                if $parking[0].elems;
+              if nqp::atpos($parking,0).elems;
         }
         $wrap-qast
     }
@@ -90,34 +101,56 @@ class RakuAST::Regex
         unless $prefix {
             my $origin := self.origin;
             $prefix := nqp::isconcrete($origin)
-                ?? ~$origin.from
-                !! QAST::Node.unique('anon_');
-            nqp::bindattr_s(self, RakuAST::Regex, '$!alt-nfa-prefix', $prefix);
+              ?? ~$origin.from
+              !! QAST::Node.unique('anon_');
+            nqp::bindattr_s(self,RakuAST::Regex,'$!alt-nfa-prefix',$prefix);
         }
         my @counter := nqp::list_i(0);
         self.IMPL-ALT-NFAS-WALK($code-object, $ast, $suffix, $prefix, @counter);
         Nil
     }
 
-    method IMPL-ALT-NFAS-WALK(Mu $code-object, Mu $ast, str $suffix, str $prefix, Mu @counter) {
+    method IMPL-ALT-NFAS-WALK(
+      Mu  $code-object,
+      Mu  $ast,
+      str $suffix,
+      str $prefix,
+      Mu  @counter
+    ) {
+        my constant RXTYPES := nqp::hash(
+          'subcapture', 0, 'quant', 0,
+          'concat',     1, 'altseq', 1, 'conj', 1, 'conjseq', 1
+        );
+
         my str $rxtype := $ast.rxtype;
         if $rxtype eq 'alt' {
             my @alternatives;
             for $ast.list {
-                self.IMPL-ALT-NFAS-WALK($code-object, $_, $suffix, $prefix, @counter);
+                self.IMPL-ALT-NFAS-WALK(
+                  $code-object, $_, $suffix, $prefix, @counter
+                );
                 nqp::push(@alternatives, QRegex::NFA.new.addnode($_));
             }
-            my int $i := nqp::atpos_i(@counter, 0);
-            nqp::bindpos_i(@counter, 0, $i + 1);
+
+            my int $i := nqp::atpos_i(@counter,0);
+            nqp::bindpos_i(@counter,0,$i + 1);
             $ast.name('alt_nfa_' ~ $prefix ~ '_' ~ $i ~ '_' ~ $suffix);
-            QRegex::P6Regex::Actions.store_regex_alt_nfa($code-object, $ast.name, @alternatives);
+            QRegex::P6Regex::Actions.store_regex_alt_nfa(
+              $code-object, $ast.name, @alternatives
+            );
         }
-        elsif $rxtype eq 'subcapture' || $rxtype eq 'quant' {
-            self.IMPL-ALT-NFAS-WALK($code-object, $ast[0], $suffix, $prefix, @counter);
-        }
-        elsif $rxtype eq 'concat' || $rxtype eq 'altseq' || $rxtype eq 'conj' || $rxtype eq 'conjseq' {
-            for $ast.list {
-                self.IMPL-ALT-NFAS-WALK($code-object, $_, $suffix, $prefix, @counter);
+        elsif nqp::not_i(nqp::isnull(my $type := nqp::atkey(RXTYPES,$rxtype))) {
+            if $type {
+                for $ast.list {
+                    self.IMPL-ALT-NFAS-WALK(
+                      $code-object, $_, $suffix, $prefix, @counter
+                    );
+                }
+            }
+            else {
+                self.IMPL-ALT-NFAS-WALK(
+                  $code-object, nqp::atpos($ast,0), $suffix, $prefix, @counter
+                );
             }
         }
         Nil
@@ -132,8 +165,8 @@ class RakuAST::Regex
         my int $i;
         my int $n := nqp::elems(@($node));
         while $i < $n {
-            my $visit := $node[$i];
-            if nqp::istype($visit, QAST::Regex) {
+            my $visit := nqp::atpos($node,$i);
+            if nqp::istype($visit,QAST::Regex) {
                 my $simple := self.IMPL-BEFORE-SIMPLE-ATOM($visit);
                 if nqp::isnull($simple) {
                     self.IMPL-SIMPLIFY-BEFORE-ASSERTIONS($visit);

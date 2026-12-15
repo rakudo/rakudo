@@ -13,10 +13,20 @@
 #
 
 trigger:
-- main
+  branches:
+    include:
+    - main
+  paths:
+    exclude:
+    - docs/**
 
 pr:
-- main
+  branches:
+    include:
+    - main
+  paths:
+    exclude:
+    - docs/**
 
 variables:
   system.debug: 'true'

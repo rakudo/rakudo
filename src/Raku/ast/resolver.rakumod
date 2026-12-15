@@ -126,6 +126,8 @@ class RakuAST::Resolver {
           !! NQPMu
     }
 
+    method IMPL-PACKAGES() { $!packages }
+
     # The outermost package body between the current scope and the one that
     # declares the name, or among all active scopes when none does, leaving
     # out the body of the declaring package. With $wrapped each entry wraps
@@ -1512,6 +1514,7 @@ class RakuAST::Resolver::EVAL
         $clone
     }
 
+    method IMPL-SCOPES() { $!scopes }
     method IMPL-PACKAGE-BODY-AROUND(Str $name) {
         self.IMPL-PACKAGE-BODY-AROUND-IN($!scopes, $name, 0)
     }
@@ -1849,76 +1852,107 @@ class RakuAST::Resolver::Compile
     has Mu $!after-heredoc-bodies;
 
     # Create a resolver from given arguments
-    method new(Mu :$setting!, Mu :$outer!, Mu :$global!, Mu :$scopes, Mu :$attach-targets) {
+    method new(
+      Mu :$setting!,
+      Mu :$outer!,
+      Mu :$global!,
+      Mu :$scopes,
+      Mu :$attach-targets
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!setting', $setting);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!outer', $outer);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!attach-targets', $attach-targets // nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!global', $global);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!packages', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!our-package-decl-map', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!compunit-role-groups', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!exporthow', nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!setting',$setting);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!outer',$outer);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!attach-targets',$attach-targets // nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!global',$global);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!packages',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!our-package-decl-map', nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!compunit-role-groups',nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,'$!exporthow',nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!sorries',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!worries',[]);
 
-        nqp::bindattr($obj, RakuAST::Resolver::Compile, '$!scopes',
-          $scopes // []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!sorries', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!worries', []);
+        nqp::bindattr($obj,RakuAST::Resolver::Compile,'$!scopes',$scopes // []);
         $obj
     }
 
     # Create a resolver from a context and existing global. Used when we are
     # compiling a textual EVAL.
-    method from-context(Mu :$context!, Mu :$global!, RakuAST::Resolver :$resolver) {
+    method from-context(
+                     Mu :$context!,
+                     Mu :$global!,
+      RakuAST::Resolver :$resolver
+    ) {
         my $setting := $resolver
-            ?? nqp::getattr($resolver, RakuAST::Resolver, '$!setting')
-            !! self.IMPL-SETTING-FROM-CONTEXT($context);
+          ?? nqp::getattr($resolver,RakuAST::Resolver,'$!setting')
+          !! self.IMPL-SETTING-FROM-CONTEXT($context);
+
         # The cloned scopes of an enclosing compilation are consulted
         # first, but lexicals living in an already-running caller frame
         # (like $/ and $!) are only reachable through the runtime context
         # chain, which also ends in the setting.
         my $obj := self.new(
-            :$setting,
-            :outer($context),
-            :$global,
-            :scopes($resolver ?? nqp::clone(nqp::getattr($resolver, RakuAST::Resolver::Compile, '$!scopes')) !! Mu),
-            :attach-targets($resolver ?? $resolver.IMPL-CLONE-ATTACH-TARGETS !! Mu),
+          :$setting,
+          :outer($context),
+          :$global,
+          :scopes(
+             $resolver ?? nqp::clone($resolver.IMPL-SCOPES) !! Mu
+          ),
+          :attach-targets(
+            $resolver ?? $resolver.IMPL-CLONE-ATTACH-TARGETS !! Mu
+          ),
         );
-        nqp::bindattr($obj, RakuAST::Resolver, '$!enclosing-export-package',
-          $resolver.export-package) if $resolver;
+
         # The EVAL is in the package its context declares, and otherwise in
         # the package of the enclosing compilation, which a setting context
         # cannot name.
         if $resolver {
+            nqp::bindattr($obj,RakuAST::Resolver,
+              '$!enclosing-export-package',$resolver.export-package
+            );
+
             my $package := $obj.resolve-lexical-constant-in-outer('$?PACKAGE');
-            nqp::bindattr($obj, RakuAST::Resolver, '$!packages', $package
-                ?? [RakuAST::Declaration::External::Package.new(
-                      lexical-name => '$?PACKAGE',
-                      compile-time-value => $package.compile-time-value
-                    )]
-                !! nqp::clone(nqp::getattr($resolver, RakuAST::Resolver, '$!packages')));
+            nqp::bindattr($obj,RakuAST::Resolver,'$!packages',$package
+              ?? [RakuAST::Declaration::External::Package.new(
+                    :lexical-name('$?PACKAGE'),
+                    :compile-time-value($package.compile-time-value)
+                 )]
+              !! nqp::clone($resolver.IMPL-PACKAGES)
+            );
         }
         $obj
     }
+
+    method IMPL-SCOPES() { $!scopes }
 
     # An EVAL nested in a compilation running a begin-time effect walks out
     # of the frames of that compilation into the context the compilation is
     # compiled in. Only a nested EVAL binds what it finds there into its code.
     method IMPL-WALK-PAST-BEGIN-TIME() {
         my $state := nqp::getlexdyn('$*BEGIN-TIME-LOOKUP');
+
         unless nqp::isnull($state) {
-            my $compiling := nqp::atpos($state, 0);
+            my $compiling := nqp::atpos($state,0);
             my @outers    := nqp::clone($compiling.IMPL-BEGIN-TIME-OUTERS);
-            nqp::unshift(@outers,
-              nqp::list(nqp::atpos($state, 1), $compiling.outer-context));
-            nqp::bindattr(self, RakuAST::Resolver, '$!begin-time-outers', @outers);
+            nqp::unshift(
+              @outers,
+              nqp::list(
+                nqp::atpos($state,1),$compiling.outer-context
+              )
+            );
+            nqp::bindattr(self,RakuAST::Resolver,'$!begin-time-outers',@outers);
         }
         Nil
     }
 
     method clone() {
-        my $clone := nqp::findmethod(RakuAST::Resolver, 'clone')(self);
-        nqp::bindattr($clone, RakuAST::Resolver::Compile, '$!scopes', nqp::clone($!scopes));
+        my $clone := nqp::findmethod(RakuAST::Resolver,'clone')(self);
+        nqp::bindattr($clone,RakuAST::Resolver::Compile,
+          '$!scopes',nqp::clone($!scopes)
+        );
         $clone
     }
 
@@ -1929,8 +1963,10 @@ class RakuAST::Resolver::Compile
     # Create a resolver for a fresh compilation unit of the specified language
     # version.
     method from-setting(Str :$setting-name!) {
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
-        my $setting := $setting-name eq 'NULL.c' ?? nqp::null !! $loader.load_setting($setting-name);
+        my $setting := $setting-name eq 'NULL.c'
+          ?? nqp::null
+          !! nqp::gethllsym('Raku','ModuleLoader').load_setting($setting-name);
+
         # We can't actually have the global yet, since the resolver is
         # needed in order to look up the package meta-object used to
         # create it. Thus it's set later.
@@ -1938,25 +1974,27 @@ class RakuAST::Resolver::Compile
     }
 
     method set-setting(Str :$setting-name!) {
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
-        my $setting := $loader.load_setting($setting-name);
-        nqp::bindattr(self, RakuAST::Resolver, '$!setting', $setting);
-        nqp::bindattr(self, RakuAST::Resolver, '$!outer', $setting);
+        my $setting :=
+          nqp::gethllsym('Raku','ModuleLoader').load_setting($setting-name);
+        nqp::bindattr(self,RakuAST::Resolver,'$!setting',$setting);
+        nqp::bindattr(self,RakuAST::Resolver,'$!outer',$setting);
     }
 
     # Pushes an active lexical scope to be considered in lookup. Used only in
     # batch resolve mode.
     method push-scope(RakuAST::LexicalScope $scope) {
-        nqp::push($!scopes, RakuAST::Resolver::Compile::Scope.new(:$scope, :batch-mode));
-        if nqp::istype($scope, RakuAST::AttachTarget) {
-            self.push-attach-target($scope);
-        }
+        nqp::push(
+          $!scopes,
+          RakuAST::Resolver::Compile::Scope.new(:$scope, :batch-mode)
+        );
+        self.push-attach-target($scope)
+          if nqp::istype($scope,RakuAST::AttachTarget);
         Nil
     }
 
     # Gets the current RakuAST::LexicalScope we are in during resolution.
     method current-scope() {
-        nqp::atpos($!scopes,nqp::elems($!scopes) - 1).scope
+        nqp::atpos($!scopes,-1).scope
     }
     method outer-scope() {
         nqp::atpos($!scopes,nqp::elems($!scopes) - 2).scope
@@ -1965,11 +2003,11 @@ class RakuAST::Resolver::Compile
     # Pops the top active lexical scope. Used only in batch resolve mode.
     method pop-scope() {
         my $scope := nqp::pop($!scopes);
-        $scope.batch-mode ||
-            nqp::die('pop-scope should only be used on batch mode scopes');
-        if nqp::istype($scope.scope, RakuAST::AttachTarget) {
-            self.pop-attach-target($scope.scope);
-        }
+        $scope.batch-mode
+          || nqp::die('pop-scope should only be used on batch mode scopes');
+
+        self.pop-attach-target($scope.scope)
+          if nqp::istype($scope.scope,RakuAST::AttachTarget);
         Nil
     }
 

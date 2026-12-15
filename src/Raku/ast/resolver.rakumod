@@ -1471,33 +1471,44 @@ class RakuAST::Resolver::EVAL
 
     method new(Mu :$global!, Mu :$context!, Mu :$setting, Mu :$outer-resolver) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!outer', $context);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!setting',
-            nqp::defined($setting)
-              ?? $setting
-              !! self.IMPL-SETTING-FROM-CONTEXT($context));
-        nqp::bindattr($obj, RakuAST::Resolver, '$!global', $global);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!attach-targets', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!our-package-decl-map', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!compunit-role-groups', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!sorries', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!worries', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!exporthow', nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!outer',$context);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!setting',nqp::defined($setting)
+          ?? $setting
+          !! self.IMPL-SETTING-FROM-CONTEXT($context)
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,'$!global',$global);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!attach-targets',nqp::hash);
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!our-package-decl-map',nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!compunit-role-groups', nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,'$!sorries',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!worries',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!exporthow',nqp::hash);
+
         my $cur-package := $obj.resolve-lexical-constant-in-outer('$?PACKAGE');
-        nqp::bindattr($obj, RakuAST::Resolver, '$!packages',
+        nqp::bindattr($obj,RakuAST::Resolver,'$!packages',
             $cur-package
               ?? [$cur-package]
               !! nqp::isconcrete($outer-resolver)
-                ?? nqp::clone(nqp::getattr($outer-resolver, RakuAST::Resolver, '$!packages'))
-                !! []);
-        nqp::bindattr($obj, RakuAST::Resolver::EVAL, '$!scopes', []);
+                ?? nqp::clone(
+                    nqp::getattr($outer-resolver,RakuAST::Resolver,'$!packages')
+                   )
+                !! []
+        );
+
+        nqp::bindattr($obj,RakuAST::Resolver::EVAL,'$!scopes',[]);
         $obj
     }
 
     # Return a clone, with a clone of all scopes
     method clone() {
-        my $clone := nqp::findmethod(RakuAST::Resolver, 'clone')(self);
-        nqp::bindattr($clone, RakuAST::Resolver::EVAL, '$!scopes', nqp::clone($!scopes));
+        my $clone := nqp::findmethod(RakuAST::Resolver,'clone')(self);
+        nqp::bindattr($clone,RakuAST::Resolver::EVAL,
+          '$!scopes', nqp::clone($!scopes)
+        );
         $clone
     }
 
@@ -1510,41 +1521,38 @@ class RakuAST::Resolver::EVAL
         my @scopes := $!scopes;
         my int $i := nqp::elems(@scopes);
         while $i-- {
-            for @scopes[$i].lexical-declarations {
-                my $name := $_.lexical-name;
-                next if nqp::existskey($seen, $name)
-                  || @scopes[$i].IMPL-HIDES-META-NAME($name);
-                $seen{$name} := 1;
-                $inner-evaluator($name);
+            for nqp::atpos(@scopes,$i).lexical-declarations {
+                my str $name := $_.lexical-name;
+                unless nqp::existskey($seen,$name)
+                  || nqp::atpos(@scopes,$i).IMPL-HIDES-META-NAME($name) {
+                    nqp::bindkey($seen,$name,0);
+                    $inner-evaluator($name);
+                }
             }
         }
 
-        nqp::findmethod(RakuAST::Resolver, 'walk-scopes')(
-          self, $seen, $inner-evaluator);
+        nqp::findmethod(RakuAST::Resolver,'walk-scopes')(
+          self, $seen, $inner-evaluator
+        );
     }
 
     # Pushes an active lexical scope to be considered in lookup.
     method push-scope(RakuAST::LexicalScope $scope) {
         $!scopes.push($scope);
-        if nqp::istype($scope, RakuAST::AttachTarget) {
-            self.push-attach-target($scope);
-        }
+        self.push-attach-target($scope)
+          if nqp::istype($scope,RakuAST::AttachTarget);
         Nil
     }
 
     # Gets the current RakuAST::LexicalScope we are in during resolution.
-    method current-scope() {
-        nqp::atpos($!scopes,nqp::elems($!scopes) - 1)
-    }
-    method outer-scope() {
-        nqp::atpos($!scopes,nqp::elems($!scopes) - 2)
-    }
+    method current-scope() { nqp::atpos($!scopes,-1) }
+    method outer-scope()   { nqp::atpos($!scopes,nqp::elems($!scopes) - 2) }
 
     # Pops the top active lexical scope.
     method pop-scope() {
         my $scope := $!scopes.pop;
         self.pop-attach-target($scope)
-          if nqp::istype($scope, RakuAST::AttachTarget);
+          if nqp::istype($scope,RakuAST::AttachTarget);
         Nil
     }
 
@@ -1660,20 +1668,24 @@ class RakuAST::Resolver::EVAL
     # that a same-named declaration in the current scope shadows.
     method resolve-shadowed-lexical-constant-in-scopes(Str $name) {
         if $name eq 'GLOBAL' {
-            return self.global-package;
+            self.global-package;
         }
-        my @scopes := $!scopes;
-        my int $i  := nqp::elems(@scopes);
-        if $i > 1 {
-            $i := $i - 1;
-            while $i-- {
-                my $found := @scopes[$i].find-lexical($name);
-                if nqp::isconcrete($found) {
-                    return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+        else {
+            my @scopes := $!scopes;
+            my int $i  := nqp::elems(@scopes);
+            if $i > 1 {
+                $i := $i - 1;
+                while $i-- {
+                    my $found := nqp::atpos(@scopes,$i).find-lexical($name);
+                    if nqp::isconcrete($found) {
+                        return nqp::istype($found,RakuAST::CompileTimeValue)
+                          ?? $found
+                          !! Nil;
+                    }
                 }
             }
+            Nil
         }
-        Nil
     }
 
     # Resolves a name to the lexical constant it refers to in the
@@ -1682,23 +1694,27 @@ class RakuAST::Resolver::EVAL
     # scope shadows. The fallback chain matches resolve-lexical-constant
     # below.
     method resolve-shadowed-lexical-constant(Str $name) {
-        if $name eq 'GLOBAL' {
-            return self.global-package;
-        }
+        return self.global-package
+          if $name eq 'GLOBAL';
+
         my @scopes := $!scopes;
         my int $i  := nqp::elems(@scopes);
         if $i > 1 {
             $i := $i - 1;
             while $i-- {
-                my $found := @scopes[$i].find-lexical($name);
+                my $found := nqp::atpos(@scopes,$i).find-lexical($name);
                 if nqp::isconcrete($found) {
-                    return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+                    return nqp::istype($found,RakuAST::CompileTimeValue)
+                      ?? $found
+                      !! Nil;
                 }
             }
         }
+
         my $found := self.resolve-lexical-constant-in-outer($name);
         return $found if nqp::isconcrete($found);
-        my $setting := nqp::getattr(self, RakuAST::Resolver, '$!setting');
+
+        my $setting := nqp::getattr(self,RakuAST::Resolver,'$!setting');
         nqp::isnull($setting) || !$setting
           ?? Nil
           !! self.IMPL-RESOLVE-LEXICAL-IN-SETTING($setting, $name)
@@ -1711,9 +1727,11 @@ class RakuAST::Resolver::EVAL
         my @scopes := $!scopes;
         my int $i  := nqp::elems(@scopes);
         while $i-- {
-            my $found := @scopes[$i].find-lexical($name);
+            my $found := nqp::atpos(@scopes,$i).find-lexical($name);
             if nqp::isconcrete($found) {
-                return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+                return nqp::istype($found,RakuAST::CompileTimeValue)
+                  ?? $found
+                  !! Nil;
             }
         }
         self.IMPL-BEGIN-TIME-CONSTANT-IN-OUTER($name)
@@ -1725,7 +1743,7 @@ class RakuAST::Resolver::EVAL
         my @scopes := $!scopes;
         my int $i  := nqp::elems(@scopes);
         while $i-- {
-            my $found := @scopes[$i].find-lexical($name);
+            my $found := nqp::atpos(@scopes,$i).find-lexical($name);
             return $found if nqp::isconcrete($found);
         }
         Nil
@@ -1736,17 +1754,21 @@ class RakuAST::Resolver::EVAL
     # not consulted.
     method resolve-lexical-constant-in-scopes(Str $name) {
         if $name eq 'GLOBAL' {
-            return self.global-package;
+            self.global-package
         }
-        my @scopes := $!scopes;
-        my int $i  := nqp::elems(@scopes);
-        while $i-- {
-            my $found := @scopes[$i].find-lexical($name);
-            if nqp::isconcrete($found) {
-                return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+        else {
+            my @scopes := $!scopes;
+            my int $i  := nqp::elems(@scopes);
+            while $i-- {
+                my $found := nqp::atpos(@scopes,$i).find-lexical($name);
+                if nqp::isconcrete($found) {
+                    return nqp::istype($found,RakuAST::CompileTimeValue)
+                      ?? $found
+                      !! Nil;
+                }
             }
+            Nil
         }
-        Nil
     }
 
     # Resolves a name to its lexical declaration if that declaration has a
@@ -1757,16 +1779,17 @@ class RakuAST::Resolver::EVAL
 
         # No need to look further
         if $name eq 'GLOBAL' {
-            self.global-package;
+            self.global-package
         }
 
         # If it's in the current scope only, just look at the top one, if any
         elsif $current-scope-only {
             my @scopes := $!scopes;
             my $found := nqp::elems(@scopes)
-                ?? @scopes[nqp::elems(@scopes) - 1].find-lexical($name)
+                ?? nqp::atpos(@scopes,-1).find-lexical($name)
                 !! Nil;
-            nqp::isconcrete($found) && nqp::istype($found, RakuAST::CompileTimeValue)
+            nqp::isconcrete($found)
+              && nqp::istype($found,RakuAST::CompileTimeValue)
               ?? $found
               !! Nil
         }
@@ -1776,9 +1799,11 @@ class RakuAST::Resolver::EVAL
             my @scopes := $!scopes;
             my int $i  := nqp::elems(@scopes);
             while $i-- {
-                my $found := @scopes[$i].find-lexical($name);
+                my $found := nqp::atpos(@scopes,$i).find-lexical($name);
                 if nqp::isconcrete($found) {
-                    return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+                    return nqp::istype($found,RakuAST::CompileTimeValue)
+                      ?? $found
+                      !! Nil;
                 }
             }
 
@@ -1790,6 +1815,7 @@ class RakuAST::Resolver::EVAL
             # dynamically-compiled Code bodies.
             my $found := self.resolve-lexical-constant-in-outer($name);
             return $found if nqp::isconcrete($found);
+
             my $setting := nqp::getattr(self, RakuAST::Resolver, '$!setting');
             nqp::isnull($setting) || !$setting
               ?? Nil

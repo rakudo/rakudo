@@ -149,7 +149,7 @@ subtest 'A regex declaration takes a regex or an only star as body' => {
     throws-like { $regex.replace-body(RakuAST::Parameter.new) },
       X::TypeCheck::Binding::Parameter,
       'replacing the body with a parameter node throws',
-      symbol => '$new-body';
+      symbol => '$body';
     ok $regex.body ~~ RakuAST::OnlyStar,
       'the declaration keeps its body after the failed call';
 }

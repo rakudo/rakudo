@@ -277,18 +277,18 @@ class RakuAST::Regex
           !! $qast
     }
 
-    method IMPL-REGEX-BLOCK-CALL(RakuAST::IMPL::QASTContext $context, RakuAST::Block $block) {
+    method IMPL-REGEX-BLOCK-CALL(
+      RakuAST::IMPL::QASTContext $context,
+                  RakuAST::Block $block
+    ) {
         QAST::Stmts.new(
-            QAST::Op.new(
-                :op('p6store'),
-                QAST::Var.new( :name('$/'), :scope<lexical> ),
-                QAST::Op.new(
-                    QAST::Var.new( :name('$¢'), :scope<lexical> ),
-                    :name('MATCH'),
-                    :op('callmethod')
-                )
-            ),
-            $block.IMPL-TO-QAST($context, :immediate)
+          QAST::Op.new(:op<p6store>,
+            QAST::Var.new(:name('$/'), :scope<lexical>),
+            QAST::Op.new(:op<callmethod>, :name('MATCH'),
+              QAST::Var.new(:name('$¢'), :scope<lexical>),
+            )
+          ),
+          $block.IMPL-TO-QAST($context, :immediate)
         )
     }
 
@@ -298,25 +298,23 @@ class RakuAST::Regex
     method IMPL-CAPTURE-TARGET() { self }
 
     method IMPL-APPLY-LITERAL-MODS(Mu $qast, %mods) {
-        if %mods<i> && %mods<m> {
-            $qast.subtype('ignorecase+ignoremark')
-        }
-        elsif %mods<i> {
-            $qast.subtype('ignorecase')
-        }
-        elsif %mods<m> {
-            $qast.subtype('ignoremark')
-        }
+        my str $subtype := nqp::atkey(%mods,'i')
+          ?? nqp::atkey(%mods,'m')
+            ?? 'ignorecase+ignoremark'
+            !! 'ignorecase'
+          !! nqp::atkey(%mods,'m')
+            ?? 'ignoremark'
+            !! '';
+    
+        $qast.subtype($subtype) if $subtype;
         $qast
     }
 
     method IMPL-SUBRULE-ALIAS(Mu $qast, str $name) {
-        if $qast.name gt '' {
-            $qast.name($name ~ '=' ~ $qast.name);
-        }
-        else {
-            $qast.name($name);
-        }
+        $qast.name($qast.name gt ''
+          ?? $name ~ '=' ~ $qast.name
+          !! $name
+        );
         $qast.subtype('capture');
         $qast
     }

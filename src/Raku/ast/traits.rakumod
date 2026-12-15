@@ -1,40 +1,39 @@
 # Done by everything that can have traits applied to it.
 role RakuAST::TraitTarget {
-    has Mu $!traits;
+    has Mu   $!traits;
     has List $!trait-sorries;
     has List $!trait-worries;
 
     # Set the list of traits on this declaration.
     method set-traits(List $traits) {
         my @traits;
-        if $traits {
-            for self.IMPL-UNWRAP-LIST($traits) {
-                unless nqp::istype($_, RakuAST::Trait) {
-                    nqp::die('The traits list can only contain RakuAST::Trait objects');
-                }
-                nqp::push(@traits, $_);
+
+        if nqp::isconcrete($traits) {
+            for (@traits := self.IMPL-UNWRAP-LIST($traits)) {
+                nqp::die(
+                  'The traits list can only contain RakuAST::Trait objects, found: '
+                    ~ $_.HOW.name($_)
+                ) unless nqp::istype($_,RakuAST::Trait);
             }
         }
-        nqp::bindattr(self, RakuAST::TraitTarget, '$!traits', @traits);
+
+        nqp::bindattr(self,RakuAST::TraitTarget,'$!traits',@traits);
         Nil
     }
 
     # Add a trait to this declaration.
     method add-trait(RakuAST::Trait $trait) {
-        my $traits := $!traits;
-        unless nqp::islist($traits) {
-            $traits := [];
-            nqp::bindattr(self, RakuAST::TraitTarget, '$!traits', $traits);
-        }
-        nqp::push($traits, $trait);
+        nqp::push(self.IMPL-TRAITS,$trait);
         Nil
     }
 
-    # Get the list of traits on this declaration.
-    method traits() {
-        my $traits := $!traits;
-        self.IMPL-WRAP-LIST(nqp::islist($traits) ?? $traits !! [])
+    # Returns the number of traits (can be used as a bool)
+    method num-traits() {
+        nqp::islist($!traits) && nqp::elems($!traits)
     }
+
+    # Get the list of traits on this declaration.
+    method traits() { self.IMPL-WRAP-LIST(self.IMPL-TRAITS) }
 
     method add-trait-sorries() {
         if $!trait-sorries {
@@ -46,57 +45,82 @@ role RakuAST::TraitTarget {
     }
 
     # Apply all traits (and already applied will not be applied again).
-    method apply-traits(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context, RakuAST::TraitTarget $target, *%named) {
+    method apply-traits(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+            RakuAST::TraitTarget  $target,
+                                 *%named
+    ) {
         if $!traits {
+            my constant ONCE-TRAITS := nqp::hash(
+              'tighter',  0,  'looser', 0,  'equiv', 0,  'rw',   0,  'default', 0,
+              'readonly', 0,  'raw',    0,  'assoc', 0,  'pure', 0,  'export',  0,
+              'item', 0
+            );
             # The parser leaves the dynamic $*PACKAGE bound to the package's
             # AST node, whose .HOW is not the metaclass the type is composed
             # with. Bind it to the package type object so a trait that mixes
             # into $*PACKAGE.HOW reaches the composed metaclass.
             my $*PACKAGE := nqp::istype(self, RakuAST::Package)
-                ?? self.compile-time-value
-                !! $resolver.current-package;
-            my constant is-traits-to-warn-on-duplicate := nqp::hash(
-                'tighter',  1,  'looser', 1,  'equiv', 1,  'rw',   1,  'default', 1,
-                'readonly', 1,  'raw',    1,  'assoc', 1,  'pure', 1,  'export',  1,
-                'item', 1
-            );
+              ?? self.compile-time-value
+              !! $resolver.current-package;
             my %seen;
+
             for $!traits {
                 $_.apply($resolver, $context, $target, |%named) unless $_.applied;
                 CATCH {
-                    nqp::bindattr(self, RakuAST::TraitTarget, '$!trait-sorries', []) unless nqp::isconcrete($!trait-sorries);
+                    nqp::bindattr(self,RakuAST::TraitTarget,'$!trait-sorries', [])
+                      unless nqp::isconcrete($!trait-sorries);
                     my $ex := nqp::getpayload($_);
                     if $ex {
                         my $XUndeclaredSymbols := $resolver.resolve-name-constant-in-setting(
-                            RakuAST::Name.from-identifier-parts('X', 'Inheritance', 'UnknownParent'));
-                        if nqp::istype($ex, $XUndeclaredSymbols.compile-time-value) {
+                          RakuAST::Name.from-identifier-parts('X', 'Inheritance', 'UnknownParent')
+                        );
+                        if nqp::istype($ex,$XUndeclaredSymbols.compile-time-value) {
                             for $resolver.suggest-typename($ex.parent) {
                                 $ex.suggestions.push($_)
                             }
                         }
                     }
                     else {
-                        $ex := $resolver.build-exception: 'X::AdHoc', :payload(nqp::getmessage($_))
-                            unless nqp::isconcrete($ex);
+                        $ex := $resolver.build-exception('X::AdHoc',
+                          :payload(nqp::getmessage($_))
+                        ) unless nqp::isconcrete($ex);
                     }
-                    nqp::push($!trait-sorries, $ex);
+                    nqp::push($!trait-sorries,$ex);
                     $resolver.note-deferred-begin-sorry;
                 }
+
                 CONTROL {
                     if nqp::getextype($_) == nqp::const::CONTROL_WARN {
-                        nqp::bindattr(self, RakuAST::TraitTarget, '$!trait-worries', []) unless nqp::isconcrete($!trait-worries);
+                        nqp::bindattr(self,RakuAST::TraitTarget,'$!trait-worries',[])
+                          unless nqp::isconcrete($!trait-worries);
                         my $ex := nqp::getpayload($_);
-                        $ex := $resolver.build-exception: 'X::AdHoc', :payload(nqp::getmessage($_))
-                            unless nqp::isconcrete($ex);
+                        $ex := $resolver.build-exception('X::AdHoc',
+                          :payload(nqp::getmessage($_))
+                        ) unless nqp::isconcrete($ex);
                         nqp::push($!trait-worries, $ex);
                         nqp::resume($_);
                     }
                     nqp::rethrow($_);
                 }
                 my $name := (try $_.name.canonicalize) // '';
-                if is-traits-to-warn-on-duplicate{$name} && %seen{$name}++ {
-                    nqp::bindattr(self, RakuAST::TraitTarget, '$!trait-worries', []) unless nqp::isconcrete($!trait-worries);
-                    nqp::push($!trait-worries, $resolver.build-exception('X::AdHoc', :payload("Duplicate '" ~ $_.IMPL-TRAIT-NAME() ~ " $name' trait")));
+                if nqp::existskey(ONCE-TRAITS,$name) {
+                    if nqp::existskey(%seen,$name) {
+                        nqp::bindattr(self,RakuAST::TraitTarget,'$!trait-worries',[])
+                          unless nqp::isconcrete($!trait-worries);
+                        nqp::push(
+                          $!trait-worries,
+                          $resolver.build-exception('X::AdHoc',
+                            :payload("Duplicate '" ~ $_.IMPL-TRAIT-NAME() ~ " $name' trait")
+                          )
+                        );
+                    }
+
+                    # Mark as seen
+                    else {
+                        nqp::bindkey(%seen,$name,0);
+                    }
                 }
             }
         }
@@ -105,11 +129,16 @@ role RakuAST::TraitTarget {
 
     # Apply the visitor to each trait on this declaration.
     method visit-traits(Code $visitor) {
-        if $!traits {
-            for $!traits {
-                $visitor($_);
-            }
+        for self.IMPL-TRAITS {
+            $visitor($_);
         }
+    }
+
+    # Return a native list with all traits (possibly 0)
+    method IMPL-TRAITS() {
+        nqp::islist($!traits)
+          ?? $!traits
+          !! nqp::bindattr(self,RakuAST::TraitTarget,'$!traits',[])
     }
 }
 

@@ -616,11 +616,14 @@ class RakuAST::Regex::Sym
 
     method new(RakuAST::ColonPair $colonpair) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Sym, '$!colonpair', $colonpair);
+        nqp::bindattr($obj,RakuAST::Regex::Sym,'$!colonpair',$colonpair);
         $obj
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Force the sym value now, BEGIN-evaluating it if it is not a simple
         # compile-time value, so code generation has it. A value that cannot be
         # produced even at BEGIN time throws here, as it does on legacy.
@@ -628,12 +631,12 @@ class RakuAST::Regex::Sym
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        self.IMPL-APPLY-LITERAL-MODS:
-            QAST::Regex.new(
-                :rxtype<literal>,
-                nqp::unbox_s(~$!colonpair.IMPL-INTERPRETED-VALUE-OR-NIL)
-            ),
-            %mods
+        self.IMPL-APPLY-LITERAL-MODS(
+          QAST::Regex.new(:rxtype<literal>,
+            nqp::unbox_s(~$!colonpair.IMPL-INTERPRETED-VALUE-OR-NIL)
+          ),
+          %mods
+        )
     }
 
     method visit-children(Code $visitor) {
@@ -651,50 +654,49 @@ class RakuAST::Regex::Quote
 
     method new(RakuAST::QuotedString $quoted) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Quote, '$!quoted', $quoted);
+        nqp::bindattr($obj,RakuAST::Regex::Quote,'$!quoted',$quoted);
         $obj
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
         my $literal-value := $!quoted.literal-value;
         if nqp::isconcrete($literal-value) {
-            if nqp::istype($literal-value, Str) {
+            if nqp::istype($literal-value,Str) {
                 # Really simple string; just match it.
-                self.IMPL-APPLY-LITERAL-MODS:
-                    QAST::Regex.new( :rxtype<literal>, $literal-value ),
-                    %mods
+                self.IMPL-APPLY-LITERAL-MODS(
+                  QAST::Regex.new(:rxtype<literal>, $literal-value),
+                  %mods
+                )
             }
             elsif nqp::istype($literal-value, List) {
                 # Quote words alternation.
-                my $alt := QAST::Regex.new( :rxtype<alt> );
+                my $alt := QAST::Regex.new(:rxtype<alt>);
                 for self.IMPL-UNWRAP-LIST($literal-value) {
-                    $alt.push: self.IMPL-APPLY-LITERAL-MODS:
-                        QAST::Regex.new( :rxtype<literal>, $_ ),
+                    $alt.push(
+                      self.IMPL-APPLY-LITERAL-MODS(
+                        QAST::Regex.new(:rxtype<literal>, $_),
                         %mods
+                      )
+                    )
                 }
                 $alt
             }
             else {
-                nqp::die('Unexpected quoted string literal value type in regex quote; got ' ~
-                    $literal-value.HOW.name($literal-value));
+                nqp::die('Unexpected quoted string literal value type in regex quote; got ' ~ $literal-value.HOW.name($literal-value));
             }
         }
         else {
-            if self.IMPL-UNWRAP-LIST($!quoted.processors) {
-                # Somehow, overly complex quote words construct. Weird.
-                nqp::die('Unsupported quoted string literal in regex quote');
-            }
-            else {
-                # Complex string that needs interpolation.
-                QAST::Regex.new(
-                    :rxtype<subrule>, :subtype<method>,
-                    QAST::NodeList.new(
-                        QAST::SVal.new( :value('!LITERAL') ),
-                        $!quoted.IMPL-TO-QAST($context),
-                        QAST::IVal.new( :value(%mods<i> ?? 1 !! 0) )
-                    )
-                )
-            }
+            self.IMPL-UNWRAP-LIST($!quoted.processors)
+              # Somehow, overly complex quote words construct. Weird.
+              ?? nqp::die('Unsupported quoted string literal in regex quote')
+              # Complex string that needs interpolation.
+              !! QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+                   QAST::NodeList.new(
+                     QAST::SVal.new(:value<!LITERAL>),
+                     $!quoted.IMPL-TO-QAST($context),
+                     QAST::IVal.new(:value(nqp::atkey(%mods,'i') ?? 1 !! 0))
+                   )
+                 )
         }
     }
 
@@ -711,7 +713,7 @@ class RakuAST::Regex::Group
 
     method new(RakuAST::Regex $regex) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Group, '$!regex', $regex);
+        nqp::bindattr($obj,RakuAST::Regex::Group,'$!regex',$regex);
         $obj
     }
 
@@ -732,8 +734,8 @@ class RakuAST::Regex::Nested
 
     method new(RakuAST::Regex $goal, RakuAST::Regex $expr) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Nested, '$!goal', $goal);
-        nqp::bindattr($obj, RakuAST::Regex::Nested, '$!expr', $expr);
+        nqp::bindattr($obj,RakuAST::Regex::Nested,'$!goal',$goal);
+        nqp::bindattr($obj,RakuAST::Regex::Nested,'$!expr',$expr);
         $obj
     }
 

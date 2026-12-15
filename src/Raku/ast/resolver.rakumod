@@ -2585,32 +2585,40 @@ class RakuAST::Resolver::Compile::Scope
 
     method new(RakuAST::LexicalScope :$scope!, int :$batch-mode) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Resolver::Compile::Scope, '$!scope', $scope);
-        nqp::bindattr_i($obj, RakuAST::Resolver::Compile::Scope, '$!batch-mode', $batch-mode);
-        unless $batch-mode {
-            nqp::bindattr($obj, RakuAST::Resolver::Compile::Scope, '$!live-decl-map', {});
-        }
+        nqp::bindattr($obj,RakuAST::Resolver::Compile::Scope,'$!scope',$scope);
+        nqp::bindattr_i($obj,RakuAST::Resolver::Compile::Scope,
+          '$!batch-mode',$batch-mode
+        );
+        nqp::bindattr($obj,RakuAST::Resolver::Compile::Scope,
+          '$!live-decl-map',nqp::hash
+        ) unless $batch-mode;
         $obj
     }
 
-    method batch-mode() {
-        $!batch-mode ?? True !! False
-    }
+    method batch-mode() { $!batch-mode }
 
     # A copy of the scope holding only the declarations made so far. A scope
     # in batch mode is returned as it is.
     method IMPL-SNAPSHOT() {
-        return self if $!batch-mode;
-        my $snapshot := nqp::clone(self);
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!live-decl-map', nqp::clone($!live-decl-map));
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!snapshot-of', self);
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!declared-through', nqp::hash());
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!declared-by-bodies', Mu);
-        $snapshot
+        if $!batch-mode {
+            self
+        }
+        else {
+            my $snapshot := nqp::clone(self);
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!live-decl-map',nqp::clone($!live-decl-map)
+            );
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!snapshot-of',self
+            );
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!declared-through',nqp::hash
+            );
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!declared-by-bodies',Mu
+            );
+            $snapshot
+        }
     }
 
     # Declares on behalf of a heredoc body parsed in a snapshot of this scope.
@@ -2619,23 +2627,27 @@ class RakuAST::Resolver::Compile::Scope
         nqp::bindattr(self, RakuAST::Resolver::Compile::Scope,
           '$!declared-by-bodies', nqp::hash())
           unless nqp::isconcrete($!declared-by-bodies);
-        nqp::bindkey($!declared-by-bodies, $decl.lexical-name, $decl);
+        nqp::bindkey($!declared-by-bodies,$decl.lexical-name,$decl);
         $existed
     }
 
     # Takes in what earlier heredoc bodies declared through snapshots of the
     # same scope, as a body that starts later on the line runs after them.
     method IMPL-TAKE-BODY-DECLARATIONS() {
-        return Nil unless nqp::isconcrete($!snapshot-of);
-        $!snapshot-of.IMPL-TAKE-BODY-DECLARATIONS;
-        my $declared := nqp::getattr($!snapshot-of,
-          RakuAST::Resolver::Compile::Scope, '$!declared-by-bodies');
-        if nqp::isconcrete($declared) {
-            for $declared {
-                my str $name := $_.key;
-                unless nqp::existskey($!live-decl-map, $name) {
-                    $!live-decl-map{$name} := $_.value;
-                    nqp::bindkey($!declared-through, $name, 1);
+        if nqp::isconcrete($!snapshot-of) {
+            $!snapshot-of.IMPL-TAKE-BODY-DECLARATIONS;
+            my $declared := nqp::getattr(
+              $!snapshot-of,
+              RakuAST::Resolver::Compile::Scope,
+              '$!declared-by-bodies'
+            );
+            if nqp::isconcrete($declared) {
+                for $declared {
+                    my str $name := $_.key;
+                    unless nqp::existskey($!live-decl-map,$name) {
+                        nqp::bindkey($!live-decl-map,$name,$_.value);
+                        nqp::bindkey($!declared-through,$name,0);
+                    }
                 }
             }
         }
@@ -2644,24 +2656,26 @@ class RakuAST::Resolver::Compile::Scope
 
     # For a snapshot, a declaration its scope made after the snapshot.
     method IMPL-FIND-LATER-LEXICAL(Str $name) {
-        nqp::isconcrete($!snapshot-of) ?? $!snapshot-of.find-lexical($name) !! Nil
+        nqp::isconcrete($!snapshot-of)
+          ?? $!snapshot-of.find-lexical($name)
+          !! Nil
     }
 
     method IMPL-DECLARED-THROUGH(Str $name) {
         nqp::isconcrete($!declared-through)
-          && nqp::existskey($!declared-through, $name)
+          && nqp::existskey($!declared-through,$name)
     }
 
     method find-lexical(Str $name) {
-        if $!batch-mode {
-            $!scope.find-lexical($name) // Nil
-        }
-        elsif $!scope.IMPL-HIDES-META-NAME($name) {
-            Nil
-        }
-        else {
-            $!live-decl-map{$name} // $!scope.find-generated-lexical($name) // Nil
-        }
+        my $scope := $!scope;
+        $!batch-mode
+          ?? ($scope.find-lexical($name) // Nil)
+          !! $scope.IMPL-HIDES-META-NAME($name)
+            ??  Nil
+            !! nqp::ifnull(
+                 nqp::atkey($!live-decl-map,$name),
+                 $scope.find-generated-lexical($name) // Nil
+               )
     }
 
     method lexical-declarations() {
@@ -2669,7 +2683,7 @@ class RakuAST::Resolver::Compile::Scope
         my @declarations := $!scope.IMPL-UNWRAP-LIST($declarations);
         unless $!batch-mode {
             for $!live-decl-map {
-                nqp::push(@declarations, $_.value);
+                nqp::push(@declarations,$_.value);
             }
         }
         @declarations
@@ -2678,14 +2692,16 @@ class RakuAST::Resolver::Compile::Scope
     method declare-lexical(RakuAST::Node $decl) {
         nqp::die('Should not be calling declare-lexical in batch mode')
           if $!batch-mode;
-        my $name    := $decl.lexical-name;
-        my $existed := nqp::atkey($!live-decl-map, $name);
-        $!live-decl-map{$decl.lexical-name} := $decl;
+
+        my str $name := $decl.lexical-name;
+        my $existed  := nqp::atkey($!live-decl-map,$name);
+        nqp::bindkey($!live-decl-map,$name,$decl);
+
         if nqp::isconcrete($!snapshot-of) {
             # The original scope may hold a declaration made after the snapshot.
             my $original := $!snapshot-of.IMPL-DECLARE-FROM-BODY($decl);
             $existed := $original if nqp::isnull($existed);
-            nqp::bindkey($!declared-through, $name, 1);
+            nqp::bindkey($!declared-through,$name,0);
         }
         $existed
     }
@@ -2693,11 +2709,12 @@ class RakuAST::Resolver::Compile::Scope
     method create-implicits() {
         nqp::die('Should not be calling create-implicits in batch mode')
           if $!batch-mode;
-        if nqp::istype($!scope, RakuAST::ImplicitDeclarations) {
-            for $!scope.IMPL-UNWRAP-LIST($!scope.get-implicit-declarations) -> $decl {
-                if $decl.is-lexical {
-                    $!live-decl-map{$decl.lexical-name} := $decl;
-                }
+
+        my $scope := $!scope;
+        if nqp::istype($scope,RakuAST::ImplicitDeclarations) {
+            for $scope.IMPL-UNWRAP-LIST($scope.get-implicit-declarations) {
+                nqp::bindkey($!live-decl-map,$_.lexical-name,$_)
+                  if $_.is-lexical;
             }
         }
         Nil

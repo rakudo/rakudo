@@ -89,7 +89,7 @@ class RakuAST::Nqp
         # just assume that they should all be unboxed; most situations
         # will see the dispatch op generated anyway.
         my int $i;
-        my int $n := nqp::elems($call.list);
+        my int $n := $call.elems;
         while $i < $n {
             my $arg := $call[$i];
             if nqp::istype($arg, QAST::Want)

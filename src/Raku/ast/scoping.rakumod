@@ -171,7 +171,7 @@ role RakuAST::LexicalScope
         }
 
         my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
-        $stmts.push($nested-blocks) if nqp::elems($nested-blocks.list);
+        $stmts.push($nested-blocks) if $nested-blocks.elems;
 
         # If there's handler block declarations, add those.
         if $!catch-handlers {
@@ -1742,7 +1742,7 @@ role RakuAST::Lookup {
                     }
                 }
                 elsif !$past-flat && self.IMPL-ARG-IS-SLOT($arg) {
-                    nqp::push(@reads, $arg.list[nqp::elems($arg.list) - 1]);
+                    nqp::push(@reads, $arg.list[$arg.elems - 1]);
                     $first-read := $child if $first-read < 0;
                 }
                 elsif !$past-flat
@@ -1780,7 +1780,7 @@ role RakuAST::Lookup {
             my $left := $call.list[$start];
             if nqp::istype($left, QAST::Op)
                 && ($left.op eq 'chain' || $left.op eq 'chainstatic') {
-                self.IMPL-RESTORE-REF($left.list[nqp::elems($left.list) - 1]);
+                self.IMPL-RESTORE-REF($left.list[$left.elems - 1]);
             }
         }
         elsif !$chained && $first-read >= 0 {
@@ -2176,7 +2176,7 @@ role RakuAST::Lookup {
                 if $ps {
                     my str $want := $ps == 1 ?? 'Ii' !! $ps == 2 ?? 'Nn' !! 'Ss';
                     my int $j := 1;
-                    my int $alts := nqp::elems($arg.list);
+                    my int $alts := $arg.elems;
                     while $j < $alts {
                         if nqp::atpos($arg.list, $j) eq $want {
                             $arg := nqp::atpos($arg.list, $j + 1);

@@ -69,7 +69,7 @@ class RakuAST::Regex
             $wrap-qast := QRegex::Optimizer.new.optimize($wrap-qast,
                 $parking, :optimize(2));
             nqp::die('Regex optimizer relocated a block it should not see')
-                if nqp::elems($parking[0].list);
+                if $parking[0].elems;
         }
         $wrap-qast
     }

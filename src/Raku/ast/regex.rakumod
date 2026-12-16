@@ -1680,20 +1680,23 @@ class RakuAST::Regex::Assertion::Named
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
+        my $name := $!name; 
+
         # A call like <foo> will look for <&foo> and only then do <.foo>
         # (but in both cases it captures).
-        if $!capturing && $!name.is-identifier {
-            [RakuAST::Var::Lexical.new('&' ~ $!name.canonicalize)]
+        if $!capturing && $name.is-identifier {
+            [RakuAST::Var::Lexical.new('&' ~ $name.canonicalize)]
         }
-        elsif $!name.is-identifier || $!name.is-indirect-lookup && !$!name.is-multi-part {
+        elsif $name.is-identifier || $name.is-indirect-lookup
+          && $name.is-multi-part {
             []
         }
         else {
-            my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
+            my @parts := $name.IMPL-UNWRAP-LIST($name.parts);
             [
-              RakuAST::Type::Simple.new(RakuAST::Name.new(
-                |nqp::slice(@parts, 0, nqp::elems(@parts) - 2)
-              ))
+              RakuAST::Type::Simple.new(
+                RakuAST::Name.new(|nqp::slice(@parts,0,nqp::elems(@parts) - 2))
+              )
             ]
         }
     }
@@ -1705,55 +1708,66 @@ class RakuAST::Regex::Assertion::Named
     method IMPL-REGEX-QAST-CALL(RakuAST::IMPL::QASTContext $context) {
         my $longname := $!name;
         if $longname.is-identifier {
-            my $name := $longname.canonicalize;
-            if $name eq 'sym' {
-                nqp::die('Can only use <sym> token in a proto regex');
+            my str $name := $longname.canonicalize;
+            nqp::die('Can only use <sym> token in a proto regex')
+              if $name eq 'sym';
+
+            my $lookups := self.get-implicit-lookups;
+            my $qast;
+            if $!capturing
+              && nqp::elems($lookups)
+              && (my $lookup := nqp::atpos($lookups,0)).is-resolved
+              && nqp::istype(
+                   (my $resolution := $lookup.resolution),
+                   RakuAST::CompileTimeValue
+                 )
+              && nqp::istype($resolution.compile-time-value,Regex) {
+                my $var-qast := $lookup.IMPL-TO-QAST($context);
+                $var-qast.annotate('coderef', $resolution.compile-time-value);
+                $qast := QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+                  QAST::NodeList.new($var-qast)
+                );
             }
+
             else {
-                my $lookups := self.get-implicit-lookups;
-                my $qast;
-                if $!capturing
-                    && nqp::elems($lookups) && (my $lookup := $lookups[0]).is-resolved
-                    && nqp::istype((my $resolution := $lookup.resolution), RakuAST::CompileTimeValue)
-                    && nqp::istype($resolution.compile-time-value, Regex)
-                {
-                    my $var-qast := $lookups[0].IMPL-TO-QAST($context);
-                    $var-qast.annotate('coderef', $resolution.compile-time-value);
-                    $qast := QAST::Regex.new: :rxtype<subrule>,:subtype<method>,
-                        QAST::NodeList.new: $var-qast;
-                }
-                else {
-                    $qast := QAST::Regex.new: :rxtype<subrule>,
-                        QAST::NodeList.new(QAST::SVal.new( :value($name) ));
-                }
-                if $!capturing {
-                    $qast.subtype('capture');
-                    $qast.name($name);
-                }
-                $qast
+                $qast := QAST::Regex.new(:rxtype<subrule>,
+                  QAST::NodeList.new(QAST::SVal.new(:value($name)))
+                );
             }
+
+            if $!capturing {
+                $qast.subtype('capture');
+                $qast.name($name);
+            }
+            $qast
         }
         elsif $longname.is-indirect-lookup && !$longname.is-multi-part {
-            QAST::Regex.new: :rxtype<subrule>, :subtype<method>,
-                QAST::NodeList.new:
-                    QAST::SVal.new( :value('INDMETHOD') ),
-                    $longname.indirect-lookup-part().IMPL-QAST-INDIRECT-LOOKUP-PART($context, Mu, 0)
+            QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+              QAST::NodeList.new(
+                QAST::SVal.new(:value<INDMETHOD>),
+                $longname.indirect-lookup-part.IMPL-QAST-INDIRECT-LOOKUP-PART(
+                  $context, Mu, 0
+                )
+              )
+            )
         }
         else {
             my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
             my @pairs := $!name.IMPL-UNWRAP-LIST($!name.colonpairs);
-            my $sub := @parts[nqp::elems(@parts) - 1];
+            my $sub      := nqp::atpos(@parts,-1);
             my $sub-name := RakuAST::Name.new($sub);
             $sub-name.set-colonpairs(@pairs);
 
             my $lookups := self.get-implicit-lookups;
-            my $package := $lookups[0].meta-object;
+            my $package := nqp::atpos($lookups,0).meta-object;
             $context.ensure-sc($package);
-            my $qast := QAST::Regex.new: :rxtype<subrule>,:subtype<method>,
-                QAST::NodeList.new:
-                    QAST::SVal.new( :value('OTHERGRAMMAR') ),
-                    QAST::WVal.new( :value($package) ),
-                    QAST::SVal.new( :value($sub-name.canonicalize) ) ;
+            my $qast := QAST::Regex.new(:rxtype<subrule>,:subtype<method>,
+              QAST::NodeList.new(
+                QAST::SVal.new(:value<OTHERGRAMMAR>),
+                QAST::WVal.new(:value($package)),
+                QAST::SVal.new(:value($sub-name.canonicalize))
+              )
+            );
             if $!capturing {
                 $qast.subtype('capture');
                 $qast.name($!name.canonicalize);
@@ -1762,9 +1776,7 @@ class RakuAST::Regex::Assertion::Named
         }
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!name);
-    }
+    method visit-children(Code $visitor) { $visitor($!name) }
 }
 
 # A named rule called with args.
@@ -1773,18 +1785,24 @@ class RakuAST::Regex::Assertion::Named::Args
 {
     has RakuAST::ArgList $.args;
 
-    method new(RakuAST::Name :$name!, Bool :$capturing, RakuAST::ArgList :$args!) {
+    method new(
+         RakuAST::Name :$name!,
+      RakuAST::ArgList :$args!,
+                  Bool :$capturing
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named, '$!capturing',
-            $capturing ?? True !! False);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named::Args, '$!args', $args);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,'$!name', $name);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,
+          '$!capturing',$capturing ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named::Args,
+          '$!args',$args
+        );
         $obj
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
         my $call := self.IMPL-REGEX-QAST-CALL($context);
-        $!args.IMPL-ADD-QAST-ARGS($context, $call[0]);
+        $!args.IMPL-ADD-QAST-ARGS($context, nqp::atpos($call,0));
         $call
     }
 
@@ -1803,31 +1821,37 @@ class RakuAST::Regex::Assertion::Named::RegexArg
 
     # Used during compilation
     has str $!unique-name;
-    has Mu $!body-qast;
+    has Mu  $!body-qast;
 
-    method new(RakuAST::Name :$name!, Bool :$capturing, RakuAST::Regex :$regex-arg!) {
+    method new(
+       RakuAST::Name :$name!,
+      RakuAST::Regex :$regex-arg!,
+                Bool :$capturing
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named, '$!capturing',
-            $capturing ?? True !! False);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named::RegexArg,
-            '$!regex-arg', $regex-arg);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,'$!name', $name);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,
+          '$!capturing',$capturing ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named::RegexArg,
+          '$!regex-arg',$regex-arg
+        );
         $obj
     }
 
     method IMPL-UNIQUE-NAME() {
-        my str $unique-name := $!unique-name;
-        unless $unique-name {
-            nqp::bindattr_s(self, RakuAST::Regex::Assertion::Named::RegexArg, '$!unique-name',
-                ($unique-name := QAST::Node.unique('!__REGEX_ARG_')));
-        }
-        $unique-name
+        (my str $unique-name := $!unique-name)
+          ?? $unique-name
+          !! nqp::bindattr_s(self,RakuAST::Regex::Assertion::Named::RegexArg,
+               '$!unique-name',QAST::Node.unique('!__REGEX_ARG_')
+             )
     }
 
     method IMPL-THUNKED-REGEX-QAST(RakuAST::IMPL::QASTContext $context) {
-        $!regex-arg.IMPL-REGEX-TOP-LEVEL-QAST($context, self.meta-object, nqp::hash(),
-            :body-qast($!body-qast // nqp::die('Misordered regex compilation')),
-            :no-scan);
+        $!regex-arg.IMPL-REGEX-TOP-LEVEL-QAST(
+          $context, self.meta-object, nqp::hash,
+          :body-qast($!body-qast // nqp::die('Misordered regex compilation')),
+          :no-scan
+        )
     }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
@@ -1835,66 +1859,71 @@ class RakuAST::Regex::Assertion::Named::RegexArg
         # in the lexpad; we'll look it up when we need it. This means we can
         # avoid closure-cloning it per time we enter it, which may help if we
         # are scanning or it's in a quantified thing.
-        my str $name := self.IMPL-UNIQUE-NAME;
-        my $block := self.IMPL-QAST-FORM-BLOCK($context, :blocktype('declaration_static'));
+        my $block := self.IMPL-QAST-FORM-BLOCK(
+          $context, :blocktype<declaration_static>
+        );
         self.IMPL-LINK-META-OBJECT($context, $block);
         QAST::Stmts.new(
-            $block,
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :decl<var>, :scope<lexical>, :$name ),
-                self.IMPL-CLOSURE-QAST($context)
-            )
+          $block,
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name(self.IMPL-UNIQUE-NAME),
+              :scope<lexical>, :decl<var>
+            ),
+            self.IMPL-CLOSURE-QAST($context)
+          )
         )
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
         my $body-qast := $!regex-arg.IMPL-REGEX-QAST($context, %mods);
-        $body-qast := self.IMPL-FLIP-QAST($body-qast) if self.name.canonicalize eq 'after';
+        $body-qast := self.IMPL-FLIP-QAST($body-qast)
+          if self.name.canonicalize eq 'after';
+
         $!regex-arg.IMPL-APPLY-ATOM-RATCHET($body-qast, %mods);
-        nqp::bindattr(self, RakuAST::Regex::Assertion::Named::RegexArg, '$!body-qast', $body-qast);
-        my $qast := self.IMPL-REGEX-QAST-CALL($context);
-        my str $name := self.IMPL-UNIQUE-NAME;
-        my $arg-qast := QAST::Var.new( :$name, :scope('lexical') );
+        nqp::bindattr(self,RakuAST::Regex::Assertion::Named::RegexArg,
+          '$!body-qast',$body-qast
+        );
+
+        my $qast     := self.IMPL-REGEX-QAST-CALL($context);
+        my $arg-qast :=
+          QAST::Var.new(:name(self.IMPL-UNIQUE-NAME), :scope<lexical>);
+
         # QRegex::NFA reads this annotation to inline a <before ...>
         # argument's regex into the caller's declarative prefix for LTM.
         $arg-qast.annotate('orig_qast', $body-qast);
-        $qast[0].push($arg-qast);
+        nqp::atpos($qast,0).push($arg-qast);
         $qast
     }
 
     method IMPL-FLIP-QAST($qast) {
-        return $qast unless nqp::istype($qast, QAST::Regex);
-        if $qast.rxtype eq 'literal' {
-            $qast[0] := nqp::flip($qast[0]);
-        }
-        elsif $qast.rxtype eq 'concat' {
-            my @tmp;
-            while nqp::elems(@($qast)) { @tmp.push(@($qast).shift) }
-            while @tmp { @($qast).push(self.IMPL-FLIP-QAST(@tmp.pop)) }
-        }
-        elsif $qast.rxtype eq 'anchor' {
-            if $qast.subtype eq 'rwb' {
-                $qast.subtype("lwb");
+        unless nqp::not_i(nqp::istype($qast,QAST::Regex)) {
+            my str $rxtype := $qast.rxtype;
+            if $rxtype eq 'literal' {
+                nqp::bindpos($qast,0,nqp::flip(nqp::atpos($qast,0)));
             }
-            elsif $qast.subtype eq 'lwb' {
-                $qast.subtype("rwb");
+            elsif $qast.rxtype eq 'concat' {
+                my @tmp;
+                nqp::while(
+                  nqp::elems($qast),
+                  @tmp.push($qast.shift)
+                );
+                nqp::while(
+                  nqp::elems(@tmp),
+                  $qast.push(self.IMPL-FLIP-QAST(@tmp.pop))
+                );
             }
-            elsif $qast.subtype eq 'bol' {
-                $qast.subtype("eol");
+            elsif $rxtype eq 'anchor' {
+                my constant SWAPS := nqp::hash(
+                  'rwb', 'lwb', 'lwb', 'rwb', 'bol', 'eol',
+                  'eol', 'bol', 'bos', 'eos', 'eos', 'bos'
+                );
+                if (my $swapped := nqp::atkey(SWAPS,$qast.subtype)) {
+                    $qast.subtype($swapped);
+                }
             }
-            elsif $qast.subtype eq 'eol' {
-                $qast.subtype("bol");
+            else {
+                for @($qast) { self.IMPL-FLIP-QAST($_) }
             }
-            elsif $qast.subtype eq 'bos' {
-                $qast.subtype("eos");
-            }
-            elsif $qast.subtype eq 'eos' {
-                $qast.subtype("bos");
-            }
-        }
-        else {
-            for @($qast) { self.IMPL-FLIP-QAST($_) }
         }
         $qast
     }

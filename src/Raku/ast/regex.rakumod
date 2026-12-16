@@ -1601,52 +1601,57 @@ class RakuAST::Regex::Assertion
 {
     has int $!allow-eval;
 
-    method IMPL-INTERPOLATE-ASSERTION(RakuAST::IMPL::QASTContext $context, %mods,
-            Mu $expression-qast, Bool $sequential, Mu $PseudoStash) {
-        QAST::Regex.new:
-            :rxtype<subrule>, :subtype<method>,
-            QAST::NodeList.new:
-                QAST::SVal.new( :value('INTERPOLATE_ASSERTION') ),
-                $expression-qast,
-                QAST::IVal.new( :value((%mods<i> ?? 1 !! 0) + (%mods<m> ?? 2 !! 0)) ),
-                QAST::IVal.new( :value($!allow-eval) ),
-                QAST::IVal.new( :value($sequential ?? 1 !! 0) ),
-                QAST::IVal.new( :value(1) ),
-                QAST::Op.new(
-                    :op<callmethod>, :name<new>,
-                    $PseudoStash.IMPL-TO-QAST($context)
-                )
+    method IMPL-INTERPOLATE-ASSERTION(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                              Mu $expression-qast,
+                            Bool $sequential,
+                              Mu $PseudoStash
+    ) {
+        QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+          QAST::NodeList.new(
+            QAST::SVal.new(:value<INTERPOLATE_ASSERTION>),
+            $expression-qast,
+            QAST::IVal.new(:value((nqp::atkey(%mods,'i') ?? 1 !! 0)
+                                    + (nqp::atkey(%mods,'m') ?? 2 !! 0)
+                                 )
+            ),
+            QAST::IVal.new(:value($!allow-eval)),
+            QAST::IVal.new(:value($sequential ?? 1 !! 0)),
+            QAST::IVal.new(:value(1)),
+            QAST::Op.new(:op<callmethod>, :name<new>,
+              $PseudoStash.IMPL-TO-QAST($context)
+            )
+          )
+        )
+    }
+}
+
+# An assertion that always passes or always fails.
+class RakuAST::Regex::Assertion::PassFail
+  is RakuAST::Regex::Assertion
+{
+    method new() { nqp::create(self) }
+
+    method quantifiable() { False }
+
+    method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
+        QAST::Regex.new(:rxtype<anchor>, :subtype(self.IMPL-SUBTYPE))
     }
 }
 
 # An assertion that always passes.
 class RakuAST::Regex::Assertion::Pass
-  is RakuAST::Regex::Assertion
+  is RakuAST::Regex::Assertion::PassFail
 {
-    method new() {
-        nqp::create(self)
-    }
-
-    method quantifiable() { False }
-
-    method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new( :rxtype<anchor>, :subtype<pass> )
-    }
+    method IMPL-SUBTYPE() { 'pass' }
 }
 
 # An assertion that always fails.
 class RakuAST::Regex::Assertion::Fail
-  is RakuAST::Regex::Assertion
+  is RakuAST::Regex::Assertion::PassFail
 {
-    method new() {
-        nqp::create(self)
-    }
-
-    method quantifiable() { False }
-
-    method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new( :rxtype<anchor>, :subtype<fail> )
-    }
+    method IMPL-SUBTYPE() { 'fail' }
 }
 
 # A named assertion, which may or may not capture. Models `<foo>` and
@@ -1657,13 +1662,14 @@ class RakuAST::Regex::Assertion::Named
   does RakuAST::ImplicitLookups
 {
     has RakuAST::Name $.name;
-    has Bool $.capturing;
+    has Bool          $.capturing;
 
     method new(RakuAST::Name :$name!, Bool :$capturing) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::Regex::Assertion::Named, '$!capturing',
-            $capturing ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,'$!name', $name);
+        nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,
+          '$!capturing',$capturing ?? True !! False
+        );
         $obj
     }
 

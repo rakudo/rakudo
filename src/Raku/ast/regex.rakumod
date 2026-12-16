@@ -1029,8 +1029,9 @@ class RakuAST::Regex::CharClass::Negatable
 
     method new(Bool :$negated) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::CharClass::Negatable, '$!negated',
-            $negated ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Regex::CharClass::Negatable,
+          '$!negated',$negated ?? True !! False
+        );
         $obj
     }
 }
@@ -1042,8 +1043,15 @@ role RakuAST::Regex::CharClassEnumerationElement {
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) { '' }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
-        nqp::die("Missing IMPL-CCLASS-ENUM-QAST implementation on " ~ self.HOW.name(self));
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
+        nqp::die(
+          "Missing IMPL-CCLASS-ENUM-QAST implementation on "
+            ~ self.HOW.name(self)
+        );
     }
 
     method IMPL-MAYBE-NEGATE(Mu $qast, Bool $negate) {
@@ -1067,13 +1075,18 @@ class RakuAST::Regex::CharClass::BackSpace
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated), "\b"
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          "\b"
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) { self.negated ?? "" !! "\b" }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1084,10 +1097,14 @@ class RakuAST::Regex::CharClass::Digit
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new( :rxtype<cclass>, :name<d>, :negate(self.negated) )
+        QAST::Regex.new(:rxtype<cclass>, :name<d>, :negate(self.negated))
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1098,13 +1115,18 @@ class RakuAST::Regex::CharClass::Escape
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated), "\c[27]"
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          "\c[27]"
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) { self.negated ?? "" !! "\c[27]" }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1115,13 +1137,18 @@ class RakuAST::Regex::CharClass::FormFeed
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated), "\c[12]"
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          "\c[12]"
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) { self.negated ?? "" !! "\c[12]" }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1136,16 +1163,20 @@ class RakuAST::Regex::CharClass::HorizontalSpace
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated),
-            self.IMPL-HSPACE-CHARS
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          self.IMPL-HSPACE-CHARS
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) {
         self.negated ?? "" !! self.IMPL-HSPACE-CHARS
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1156,10 +1187,14 @@ class RakuAST::Regex::CharClass::Newline
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new( :rxtype<cclass>, :name<n>, :negate(self.negated) )
+        QAST::Regex.new(:rxtype<cclass>, :name<n>, :negate(self.negated))
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1170,13 +1205,18 @@ class RakuAST::Regex::CharClass::CarriageReturn
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated), "\r"
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          "\r"
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) { self.negated ?? "" !! "\r" }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1187,10 +1227,14 @@ class RakuAST::Regex::CharClass::Space
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new( :rxtype<cclass>, :name<s>, :negate(self.negated) )
+        QAST::Regex.new(:rxtype<cclass>, :name<s>, :negate(self.negated))
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1201,13 +1245,18 @@ class RakuAST::Regex::CharClass::Tab
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated), "\t"
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          "\t"
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) { self.negated ?? "" !! "\t" }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1223,21 +1272,26 @@ class RakuAST::Regex::CharClass::VerticalSpace
     method IMPL-VSPACE-CHARS() { "\x[0a,0b,0c,0d,85,2028,2029]" }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new:
-            :rxtype('enumcharlist'), :negate(self.negated),
-            self.IMPL-VSPACE-CHARS ~ "\r\n"
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          self.IMPL-VSPACE-CHARS ~ "\r\n"
+        )
     }
 
     method IMPL-CCLASS-ENUM-CHARS(%mods) {
         self.negated ?? "" !! self.IMPL-VSPACE-CHARS
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-MAYBE-NEGATE(
-            QAST::Regex.new(
-                :rxtype('enumcharlist'), :negate(self.negated),
-                self.IMPL-VSPACE-CHARS),
-            $negate)
+          QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+            self.IMPL-VSPACE-CHARS
+          ),
+          $negate
+        )
     }
 }
 
@@ -1247,10 +1301,14 @@ class RakuAST::Regex::CharClass::Word
   does RakuAST::Regex::CharClassEnumerationElement
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new( :rxtype<cclass>, :name<w>, :negate(self.negated) )
+        QAST::Regex.new(:rxtype<cclass>, :name<w>, :negate(self.negated))
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+        ) {
         self.IMPL-MAYBE-NEGATE(self.IMPL-REGEX-QAST($context, %mods), $negate)
     }
 }
@@ -1268,12 +1326,14 @@ class RakuAST::Regex::CharClass::Specified
 
     method new(Bool :$negated, str :$characters!, Int :$codepoint) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::CharClass::Negatable, '$!negated',
-            $negated ?? True !! False);
-        nqp::bindattr_s($obj, RakuAST::Regex::CharClass::Specified, '$!characters',
-            $characters);
-        nqp::bindattr($obj, RakuAST::Regex::CharClass::Specified, '$!codepoint',
-            $codepoint // Int);
+        nqp::bindattr($obj,RakuAST::Regex::CharClass::Negatable,
+          '$!negated',$negated ?? True !! False);
+        nqp::bindattr_s($obj,RakuAST::Regex::CharClass::Specified,
+          '$!characters',$characters
+        );
+        nqp::bindattr($obj,RakuAST::Regex::CharClass::Specified,
+          '$!codepoint',$codepoint // Int
+        );
         $obj
     }
 
@@ -1285,27 +1345,36 @@ class RakuAST::Regex::CharClass::Specified
         self.negated || nqp::chars($!characters) != 1 ?? "" !! $!characters
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
         self.IMPL-QAST($context, %mods, self.negated ?? !$negate !! $negate)
     }
 
-    method IMPL-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negated) {
+    method IMPL-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negated
+    ) {
         if $negated {
             # Negated, it is treated like a "long character". Quoting S05:
-            # > A consequence of this is that the negated form advances by a single
-            # > position (matching as . does) when the long character doesn't match
-            # > as a whole
-            # Rakudo got this wrong pre-RakuAST; hopefully it's rare enough of a
-            # construct that we can get away with doing it right here.
-            QAST::Regex.new(
-                :rxtype<concat>,
-                QAST::Regex.new( :rxtype<literal>, :subtype<zerowidth>, :negate, $!characters ),
-                QAST::Regex.new( :rxtype<cclass>, :name<.> )
+            # > A consequence of this is that the negated form advances by
+            # > a single position (matching as . does) when the long character
+            # > doesn't match as a whole
+            # Rakudo got this wrong pre-RakuAST; hopefully it's rare enough
+            # of a construct that we can get away with doing it right here.
+            QAST::Regex.new(:rxtype<concat>,
+              QAST::Regex.new(:rxtype<literal>, :subtype<zerowidth>,
+                :negate, $!characters
+              ),
+              QAST::Regex.new(:rxtype<cclass>, :name<.>)
             )
         }
         else {
             # Non-negated, match the character(s)
-            QAST::Regex.new( :rxtype<literal>, $!characters )
+            QAST::Regex.new(:rxtype<literal>, $!characters)
         }
     }
 }

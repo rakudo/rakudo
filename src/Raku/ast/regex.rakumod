@@ -1396,9 +1396,12 @@ class RakuAST::Regex::BackReference
   is RakuAST::Regex::Atom
 {
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new: :rxtype<subrule>, :subtype<method>, QAST::NodeList.new:
-            QAST::SVal.new( :value('!BACKREF') ),
-            QAST::SVal.new( :value(self.IMPL-CAPTURE-NAME) )
+        QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+          QAST::NodeList.new(
+            QAST::SVal.new(:value<!BACKREF>),
+            QAST::SVal.new(:value(self.IMPL-CAPTURE-NAME))
+          )
+        )
     }
 
     method IMPL-CAPTURE-NAME() {
@@ -1429,7 +1432,9 @@ class RakuAST::Regex::BackReference::Named
 
     method new(str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Regex::BackReference::Named, '$!name', $name);
+        nqp::bindattr_s($obj,RakuAST::Regex::BackReference::Named,
+          '$!name',$name
+        );
         $obj
     }
 
@@ -1445,18 +1450,17 @@ class RakuAST::Regex::Statement
 
     method new(RakuAST::Statement $statement) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Statement, '$!statement', $statement);
+        nqp::bindattr($obj,RakuAST::Regex::Statement,'$!statement',$statement);
         $obj
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        QAST::Regex.new: :rxtype<qastnode>, :subtype<declarative>,
-            $!statement.IMPL-TO-QAST($context)
+        QAST::Regex.new(:rxtype<qastnode>, :subtype<declarative>,
+          $!statement.IMPL-TO-QAST($context)
+        )
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!statement);
-    }
+    method visit-children(Code $visitor) { $visitor($!statement) }
 }
 
 # A block of code embedded in a regex, executed only for its side-effects.
@@ -1468,31 +1472,33 @@ class RakuAST::Regex::Block
 
     method new(RakuAST::Block $block) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Block, '$!block', $block);
+        nqp::bindattr($obj,RakuAST::Regex::Block,'$!block',$block);
         $obj
     }
 
     method quantifiable() { False }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         $!block.body.statement-list.visit-children(-> $statement {
-            if nqp::istype($statement, RakuAST::Statement::Expression) {
-                if nqp::istype($statement.expression, RakuAST::Var::Attribute) {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Attribute::Regex', :symbol($statement.expression.name);
-                }
-            }
+            self.add-sorry(
+              $resolver.build-exception('X::Attribute::Regex',
+                :symbol($statement.expression.name)
+              )
+            ) if nqp::istype($statement,RakuAST::Statement::Expression)
+                && nqp::istype($statement.expression,RakuAST::Var::Attribute)
         });
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
-        my $block-call := self.IMPL-REGEX-BLOCK-CALL($context, $!block);
-        QAST::Regex.new( $block-call, :rxtype<qastnode> )
+        QAST::Regex.new(:rxtype<qastnode>,
+          self.IMPL-REGEX-BLOCK-CALL($context, $!block)
+        )
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!block);
-    }
+    method visit-children(Code $visitor) { $visitor($!block) }
 }
 
 # An interpolation of a variable into a regex. While this is typically a
@@ -1504,13 +1510,14 @@ class RakuAST::Regex::Interpolation
   does RakuAST::CheckTime
 {
     has RakuAST::Expression $.var;
-    has Bool $.sequential;
+    has Bool                $.sequential;
 
     method new(RakuAST::Expression :$var, Bool :$sequential) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::Interpolation, '$!var', $var);
-        nqp::bindattr($obj, RakuAST::Regex::Interpolation, '$!sequential',
-            $sequential ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Regex::Interpolation,'$!var', $var);
+        nqp::bindattr($obj,RakuAST::Regex::Interpolation,
+          '$!sequential',$sequential ?? True !! False
+        );
         $obj
     }
 
@@ -1520,62 +1527,71 @@ class RakuAST::Regex::Interpolation
         ]
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype($!var, RakuAST::Var::Attribute) {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Attribute::Regex', :symbol($!var.name);
-        }
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.add-sorry(
+          $resolver.build-exception('X::Attribute::Regex',
+            :symbol($!var.name)
+          )
+        ) if nqp::istype($!var,RakuAST::Var::Attribute);
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
+        my $var := $!var;
+
         # Look for fast paths.
-        if nqp::istype($!var, RakuAST::Lookup) && $!var.is-resolved {
-            my $resolution := $!var.resolution;
-            if nqp::istype($resolution, RakuAST::VarDeclaration::Constant) {
+        if nqp::istype($var,RakuAST::Lookup) && $var.is-resolved {
+            my $resolution := $var.resolution;
+
+            if nqp::istype($resolution,RakuAST::VarDeclaration::Constant) {
                 my $value := $resolution.compile-time-value;
+
                 # Only a string constant becomes a regex literal. A constant
                 # that is not a string (e.g. a list) interpolates at runtime
                 # via the slow path below.
-                if nqp::istype($value, Str) {
-                    return self.IMPL-APPLY-LITERAL-MODS:
-                        QAST::Regex.new( :rxtype<literal>, nqp::unbox_s($value) ),
-                        %mods
-                }
+                return self.IMPL-APPLY-LITERAL-MODS(
+                  QAST::Regex.new(:rxtype<literal>, nqp::unbox_s($value)),
+                  %mods
+                ) if nqp::istype($value,Str);
             }
-            if !%mods<m> && nqp::istype($resolution, RakuAST::VarDeclaration::Simple) &&
-                    $resolution.sigil eq '$' {
+            if !nqp::atkey(%mods,'m')
+              && nqp::istype($resolution,RakuAST::VarDeclaration::Simple)
+              && $resolution.sigil eq '$' {
                 my $type := $resolution.type;
-                if $type && $type.is-known-to-be(Str) {
-                    # Certainly a string.
-                    return QAST::Regex.new:
-                        :rxtype<subrule>, :subtype<method>,
-                        QAST::NodeList.new:
-                            QAST::SVal.new( :value('!LITERAL') ),
-                            $!var.IMPL-TO-QAST($context),
-                            QAST::IVal.new( :value(%mods<i> ?? 1 !! 0) )
-                }
+
+                # Certainly a string.
+                return QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+                  QAST::NodeList.new(
+                    QAST::SVal.new(:value<!LITERAL>),
+                    $var.IMPL-TO-QAST($context),
+                    QAST::IVal.new(:value(nqp::atkey(%mods,'i') ?? 1 !! 0))
+                  )
+                ) if $type && $type.is-known-to-be(Str);
             }
         }
 
         # Fallback to slow path.
-        QAST::Regex.new:
-            :rxtype<subrule>, :subtype<method>,
-            QAST::NodeList.new:
-                QAST::SVal.new( :value('INTERPOLATE') ),
-                $!var.IMPL-TO-QAST($context),
-                QAST::IVal.new( :value((%mods<i> ?? 1 !! 0) + (%mods<m> ?? 2 !! 0)) ),
-                QAST::IVal.new( :value(0) ),
-                QAST::IVal.new( :value($!sequential ?? 1 !! 0) ),
-                QAST::IVal.new( :value(0) ),
-                QAST::Op.new(
-                    :op<callmethod>, :name<new>,
-                   self.get-implicit-lookups[0].IMPL-TO-QAST($context)
-                )
+        QAST::Regex.new(:rxtype<subrule>, :subtype<method>,
+          QAST::NodeList.new(
+            QAST::SVal.new(:value<INTERPOLATE>),
+            $var.IMPL-TO-QAST($context),
+            QAST::IVal.new(:value((nqp::atkey(%mods,'i') ?? 1 !! 0)
+                                    + (nqp::atkey(%mods,'m') ?? 2 !! 0)
+                                 )
+            ),
+            QAST::IVal.new(:value(0)),
+            QAST::IVal.new(:value($!sequential ?? 1 !! 0)),
+            QAST::IVal.new(:value(0)),
+            QAST::Op.new(:op<callmethod>, :name<new>,
+              nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
+            )
+          )
+        )
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!var);
-    }
+    method visit-children(Code $visitor) { $visitor($!var) }
 }
 
 # The base of all regex assertions (things of the form `<...>`, such as subrule

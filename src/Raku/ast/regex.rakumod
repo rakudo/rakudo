@@ -298,15 +298,9 @@ class RakuAST::Regex
     method IMPL-CAPTURE-TARGET() { self }
 
     method IMPL-APPLY-LITERAL-MODS(Mu $qast, %mods) {
-        my str $subtype := nqp::atkey(%mods,'i')
-          ?? nqp::atkey(%mods,'m')
-            ?? 'ignorecase+ignoremark'
-            !! 'ignorecase'
-          !! nqp::atkey(%mods,'m')
-            ?? 'ignoremark'
-            !! '';
-    
-        $qast.subtype($subtype) if $subtype;
+        if (my str $subtype := self.IMPL-CASE-MARK(%mods)) {
+            $qast.subtype($subtype);
+        }
         $qast
     }
 
@@ -2498,8 +2492,8 @@ class RakuAST::Regex::CharClassElement::Enumeration
     }
 }
 
-# A single character in a character class enumeration (for example, the "a" in
-# `<[a]>`).
+# A single character in a character class enumeration (for example,
+# the "a" in `<[a]>`).
 class RakuAST::Regex::CharClassEnumerationElement::Character
   is RakuAST::Node
   does RakuAST::Regex::CharClassEnumerationElement
@@ -2508,8 +2502,10 @@ class RakuAST::Regex::CharClassEnumerationElement::Character
 
     method new(str $character) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Regex::CharClassEnumerationElement::Character,
-            '$!character', $character);
+        nqp::bindattr_s($obj,
+          RakuAST::Regex::CharClassEnumerationElement::Character,
+          '$!character',$character
+        );
         $obj
     }
 
@@ -2529,29 +2525,36 @@ class RakuAST::Regex::CharClassEnumerationElement::Range
 
     method new(int :$from!, int :$to!) {
         my $obj := nqp::create(self);
-        nqp::bindattr_i($obj, RakuAST::Regex::CharClassEnumerationElement::Range,
-            '$!from', $from);
-        nqp::bindattr_i($obj, RakuAST::Regex::CharClassEnumerationElement::Range,
-            '$!to', $to);
+        nqp::bindattr_i($obj,RakuAST::Regex::CharClassEnumerationElement::Range,
+          '$!from',$from
+        );
+        nqp::bindattr_i($obj,RakuAST::Regex::CharClassEnumerationElement::Range,
+          '$!to', $to
+        );
         $obj
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if $!from > $!to {
-            self.add-sorry:
-              $resolver.build-exception: 'X::AdHoc',
-                payload => "Illegal reversed character range";
-        }
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.add-sorry(
+          $resolver.build-exception('X::AdHoc',
+            :payload("Illegal reversed character range")
+          )
+        ) if $!from > $!to;
     }
 
-    method IMPL-CCLASS-ENUM-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $negate) {
-        QAST::Regex.new:
-            :rxtype<charrange>, :$negate,
-            %mods<m>
-                ?? (%mods<i> ?? 'ignorecase+ignoremark' !! 'ignoremark')
-                !! (%mods<i> ?? 'ignorecase' !! ''),
-            QAST::IVal.new( :value($!from) ),
-            QAST::IVal.new( :value($!to) )
+    method IMPL-CCLASS-ENUM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $negate
+    ) {
+        QAST::Regex.new(:rxtype<charrange>, :$negate,
+          self.IMPL-CASE-MARK(%mods),
+          QAST::IVal.new(:value($!from)),
+          QAST::IVal.new(:value($!to))
+        )
     }
 }
 

@@ -299,7 +299,7 @@ augment class Rakudo::Internals {
             nogo       => @pc-constant-name.map( -> \constant, \adverb {
                 adverb if nqp::bitand_i(constant,$bitmap);
             } ).list
-          ),
+          ).throw,
           nqp::if(
             $index,
             $index,           # All adverbs accounted for have a dispatch index
@@ -309,7 +309,7 @@ augment class Rakudo::Internals {
                 nogo => @pc-constant-name.map( -> \constant, \adverb {
                     adverb if nqp::bitand_i(constant,$bitmap)
                 } ).list
-              ),
+              ).throw,
               0               # Had valid adverbs, no special handling required
             )
           )
@@ -402,7 +402,7 @@ augment class Rakudo::Internals {
             nogo       => @pc-constant-name.map( -> \constant, \adverb {
                 adverb if nqp::bitand_i(constant,$bitmap);
             } ).list
-          ),
+          ).throw,
           nqp::if(
             $index,
             $index,           # All adverbs accounted for have a dispatch index
@@ -412,7 +412,7 @@ augment class Rakudo::Internals {
                 nogo => @pc-constant-name.map( -> \constant, \adverb {
                     adverb if nqp::bitand_i(constant,$bitmap)
                 } ).list
-              ),
+              ).throw,
               0               # Had valid adverbs, no special handling required
             )
           )
@@ -442,7 +442,7 @@ augment class Rakudo::Internals {
     method FAIL_X_ADVERB(X::Adverb:D $x-adverb, str $what, \from) {
         $x-adverb.what   = $what;
         $x-adverb.source = try { from.VAR.name } // from.^name;
-        $x-adverb.Failure
+        $x-adverb.throw
     }
 
     my constant $access-slice-dispatch = nqp::list(

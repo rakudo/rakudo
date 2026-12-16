@@ -118,7 +118,7 @@ multi sub postcircumfix:<{ }>( \SELF, Mu \key, *%_ ) {
       :source((try SELF.VAR.name) // SELF.^name),
       :unexpected(%_.keys),
       :@nogo,
-    ).Failure
+    ).throw
 }
 
 # %h<a b c>

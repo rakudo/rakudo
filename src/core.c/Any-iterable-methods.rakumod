@@ -496,7 +496,7 @@ Consider using a block if any of these are necessary for your mapping code."
                               :$what,
                               :source(try { self.VAR.name } // self.WHAT.raku),
                               :unexpected(%a.keys)
-                            ).Failure
+                            ).throw
                           )
                         )
                       )
@@ -509,7 +509,7 @@ Consider using a block if any of these are necessary for your mapping code."
                 :source(try { self.VAR.name } // self.WHAT.raku),
                 :nogo(%a.keys.grep: /k|v|p/),
                 :unexpected(%a.keys.grep: { !.match(/k|v|p/) } )
-              ).Failure
+              ).throw
             ),
             value                                       # no adverb
           )

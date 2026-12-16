@@ -5400,7 +5400,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "a native str array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -5801,7 +5801,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "a native num array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -6202,7 +6202,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "a native int array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -6603,7 +6603,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "a native uint array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -6838,7 +6838,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "native shaped1 str array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -6978,7 +6978,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "native shaped1 int array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -7118,7 +7118,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "native shaped1 uint array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }
@@ -7258,7 +7258,7 @@ multi sub postcircumfix:<[ ]>(
                  what   => "slice",
                  source => "native shaped1 num array",
                  nogo   => ('exists', |%_.keys).sort
-               ).Failure
+               ).throw
         !! $value
       !! $value
 }

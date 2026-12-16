@@ -486,11 +486,11 @@ multi sub postcircumfix:<[; ]>(\initial-SELF, @indices, *%_) is raw {
                      nqp::push(target,non-assignable(SELF.AT-POS(key)))
                        if SELF.EXISTS-POS(key);
                  }
-            !! return X::Adverb.new(
+            !! X::Adverb.new(
                  :what<slice>,
                  :source(try { initial-SELF.VAR.name } // initial-SELF.^name),
                  :nogo(nqp::split(':',nqp::substr($adverbs,1)))
-               ).Failure;
+               ).throw;
 
             my sub PROCESS-POS-recursively(\SELF, \idx) {
                 my int $done;

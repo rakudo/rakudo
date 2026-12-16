@@ -2365,11 +2365,12 @@ class RakuAST::Regex::CharClassElement::Enumeration
 
     method new(List :$elements!, Bool :$negated) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Regex::CharClassElement, '$!negated',
-            $negated ?? True !! False);
-        my @elements := self.IMPL-UNWRAP-LIST($elements);
+        nqp::bindattr($obj,RakuAST::Regex::CharClassElement,
+          '$!negated',$negated ?? True !! False
+        );
         nqp::bindattr($obj, RakuAST::Regex::CharClassElement::Enumeration,
-          '$!elements', self.IMPL-UNWRAP-LIST($elements));
+          '$!elements',self.IMPL-UNWRAP-LIST($elements)
+        );
         $obj
     }
 
@@ -2377,69 +2378,78 @@ class RakuAST::Regex::CharClassElement::Enumeration
         self.IMPL-WRAP-LIST($!elements)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         if nqp::elems($!elements) {
             for $!elements {
-                unless nqp::istype($_,RakuAST::Regex::CharClassEnumerationElement) {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::AdHoc',
-                        payload => "Character classes can only be built with RakuAST::Regex::CharClassEnumerationElement objects,\n not with " ~ $_.HOW.name($_) ~ " elements";
-                }
+                self.add-sorry(
+                  $resolver.build-exception('X::AdHoc',
+                    :payload("Character classes can only be built with RakuAST::Regex::CharClassEnumerationElement objects,\n not with " ~ $_.HOW.name($_) ~ " elements")
+                  )
+                ) unless nqp::istype(
+                           $_,RakuAST::Regex::CharClassEnumerationElement
+                         );
             }
         }
         else {
-            self.add-worry:
-              $resolver.build-exception: 'X::AdHoc',
-                payload => "Character classes without elements will never match"
+            self.add-worry(
+              $resolver.build-exception('X::AdHoc',
+                :payload("Character classes without elements will never match")
+              )
+            )
         }
     }
 
-    method IMPL-CCLASS-QAST(RakuAST::IMPL::QASTContext $context, %mods, Bool $first) {
+    method IMPL-CCLASS-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                                 %mods,
+                            Bool $first
+    ) {
+        my $negated := self.negated;
+
         # Go through the elements, which either produce characters to go into an
         # enumeration or a QAST node.
         my str $enum := '';
         my @alts;
         for $!elements {
             my str $enum-contrib := $_.IMPL-CCLASS-ENUM-CHARS(%mods);
-            if $enum-contrib ne '' {
-                $enum := $enum ~ $enum-contrib;
-            }
-            else {
-                @alts.push($_.IMPL-CCLASS-ENUM-QAST($context, %mods, self.negated));
-            }
+            $enum-contrib
+              ?? ($enum := nqp::concat($enum,$enum-contrib))
+              !! @alts.push(
+                   $_.IMPL-CCLASS-ENUM-QAST($context, %mods, $negated)
+                 );
         }
 
         # If we collected characters, add the enumeration to the alternation
         # parts we'll compile into.
         if $enum {
-            $enum := self.IMPL-FOLD-ENUM($enum, %mods, @alts) if %mods<i> || %mods<m>;
-            @alts.push(self.IMPL-ENUMCHARLIST-QAST($enum, %mods)) if $enum;
+            $enum := self.IMPL-FOLD-ENUM($enum, %mods, @alts)
+              if nqp::atkey(%mods,'i') || nqp::atkey(%mods,'m');
+            @alts.push(self.IMPL-ENUMCHARLIST-QAST($enum, %mods))
+              if $enum;
         }
 
-        # A single alternation part can compile into just that.
-        if nqp::elems(@alts) == 1 {
-            @alts[0]
-        }
-
-        # An empty enumation always fails.
-        elsif nqp::elems(@alts) == 0 {
-            QAST::Regex.new( :rxtype<anchor>, :subtype<fail> )
-        }
-
-        else {
-            self.negated ??
-                QAST::Regex.new( :rxtype<concat>,
-                    QAST::Regex.new( :rxtype<conj>, :subtype<zerowidth>, |@alts ),
-                    QAST::Regex.new( :rxtype<cclass>, :name<.> ) ) !!
-                QAST::Regex.new( :rxtype<alt>, |@alts );
-        }
+        nqp::iseq_i(nqp::elems(@alts),1)
+          # A single alternation part can compile into just that.
+          ?? nqp::atpos(@alts,0)
+          !! nqp::elems(@alts)
+            ?? $negated
+              ?? QAST::Regex.new(:rxtype<concat>,
+                   QAST::Regex.new(:rxtype<conj>, :subtype<zerowidth>, |@alts),
+                   QAST::Regex.new(:rxtype<cclass>, :name<.>)
+                 )
+              !! QAST::Regex.new(:rxtype<alt>, |@alts)
+            # An empty enumation always fails.
+            !! QAST::Regex.new(:rxtype<anchor>, :subtype<fail>)
     }
 
     method IMPL-ENUMCHARLIST-QAST(str $chars, %mods) {
-        QAST::Regex.new:
-            :rxtype<enumcharlist>, :negate(self.negated),
-            :subtype(%mods<m> ?? 'ignoremark' !! ''),
-            $chars
+        QAST::Regex.new(:rxtype<enumcharlist>, :negate(self.negated),
+          :subtype(%mods<m> ?? 'ignoremark' !! ''),
+          $chars
+        )
     }
 
     # Folds the assembled entries for ignoremark and ignorecase. This happens

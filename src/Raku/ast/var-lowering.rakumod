@@ -898,8 +898,9 @@ class RakuAST::IMPL::VarLowering {
                 # under it flatten, and that decision stands since
                 # nothing withdraws an approval.
                 my int $approved := self.IMPL-IN-BEGIN-TIME-CACHED-CODE($frame)
-                    ?? 0
-                    !! self.IMPL-FLATTEN-VERDICT($frame);
+                  ?? 0
+                  !! self.IMPL-FLATTEN-VERDICT($frame);
+
                 $flattened := $approved;
                 if $approved {
                     $frame.node.IMPL-SET-FLATTEN-APPROVED();
@@ -914,7 +915,7 @@ class RakuAST::IMPL::VarLowering {
                             $where := ' at ' ~ $source.original-file
                                 ~ ':' ~ $source.original-line($origin.from);
                         }
-                        RakuAST::Noder.note(
+                        RakuAST::Node.note(
                           'lex2local: flatten ',
                           $frame.node.HOW.name($frame.node),
                           $where
@@ -927,8 +928,8 @@ class RakuAST::IMPL::VarLowering {
                 # declined body was a real frame boundary after all.
                 for $frame.deferred-uses -> $id {
                     $approved
-                        ?? self.IMPL-REGISTER-USE-ID($id)
-                        !! self.IMPL-MARK-CAPTURED-ID($id);
+                      ?? self.IMPL-REGISTER-USE-ID($id)
+                      !! self.IMPL-MARK-CAPTURED-ID($id);
                 }
             }
             self.IMPL-DECIDE-IMPLICITS($frame) unless $flattened;
@@ -946,19 +947,24 @@ class RakuAST::IMPL::VarLowering {
     # is a by-name use of the enclosing topic, so elimination cascades
     # outward only through scopes whose own topic went unused.
     method IMPL-DECIDE-IMPLICITS(Mu $frame) {
-        my int $poisoned := $frame.is-poisoned;
+        my int $poisoned  := $frame.is-poisoned;
         my str $slurpy-id := $frame.implicit-slurpy-id;
+
         if $slurpy-id && !$frame.slurpy-reachable {
             my $record := $frame.record-for-id($slurpy-id);
-            nqp::atkey($record, 'decl').IMPL-SET-UNUSED-SLURPY()
-                unless nqp::isnull($record) || nqp::existskey($record, 'used');
+            nqp::atkey($record,'decl').IMPL-SET-UNUSED-SLURPY
+              unless nqp::isnull($record) || nqp::existskey($record,'used');
         }
         my $it := nqp::iterator($frame.implicit-records);
         while $it {
-            my $record := nqp::iterval(nqp::shift($it));
-            my $decl := nqp::atkey($record, 'decl');
-            my int $used := nqp::existskey($record, 'used');
-            if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::BlockTopic) {
+            my $record    := nqp::iterval(nqp::shift($it));
+            my $decl      := nqp::atkey($record,'decl');
+            my int $used  := nqp::existskey($record,'used');
+            my int $clean := nqp::not_i($used) && nqp::not_i($poisoned);
+
+            if nqp::istype(
+                 $decl,RakuAST::VarDeclaration::Implicit::BlockTopic
+               ) {
                 if $decl.exception {
                     self.IMPL-MARK-MAGICAL-USED('$!');
                 }
@@ -969,7 +975,7 @@ class RakuAST::IMPL::VarLowering {
                     # parameter defaults from the enclosing topic.
                     self.IMPL-MARK-MAGICAL-USED('$_') unless $decl.required;
                 }
-                elsif !$used && !$poisoned && $!topic-not-dynamic {
+                elsif $clean && $!topic-not-dynamic {
                     # A non-parameter topic binds from the enclosing one
                     # whether or not it is marked required, so an unused
                     # one is dropped whole.
@@ -980,49 +986,58 @@ class RakuAST::IMPL::VarLowering {
                     self.IMPL-MARK-MAGICAL-USED('$_');
                 }
             }
-            elsif nqp::istype($decl, RakuAST::VarDeclaration::Implicit::BlockMatch) {
-                if $used || $poisoned {
-                    # A kept block match reads the enclosing $/ by name
-                    # at entry.
-                    self.IMPL-MARK-MAGICAL-USED('$/');
-                }
-                else {
-                    # Unlike a routine's $/, a block only sets its own
-                    # match variable up when the block itself mentions
-                    # it, so a callee reaching $/ by name sees the
-                    # nearest frame that kept one. Keeping it whenever
-                    # the frame makes a call would cost a container
-                    # clone and an initialization on almost every block
-                    # entry.
-                    $decl.IMPL-SET-UNUSED();
-                }
+
+            elsif nqp::istype(
+                    $decl,RakuAST::VarDeclaration::Implicit::BlockMatch
+                  ) {
+                $used || $poisoned
+                     # A kept block match reads the enclosing $/ by name
+                     # at entry.
+                  ?? self.IMPL-MARK-MAGICAL-USED('$/')
+                     # Unlike a routine's $/, a block only sets its own
+                     # match variable up when the block itself mentions
+                     # it, so a callee reaching $/ by name sees the
+                     # nearest frame that kept one. Keeping it whenever
+                     # the frame makes a call would cost a container
+                     # clone and an initialization on almost every block
+                     # entry.
+                  !! $decl.IMPL-SET-UNUSED;
             }
-            elsif nqp::istype($decl, RakuAST::VarDeclaration::Implicit::Special) {
+
+            elsif nqp::istype(
+                    $decl,RakuAST::VarDeclaration::Implicit::Special
+                  ) {
                 my str $name := $decl.name;
                 if $name eq '$_' {
-                    $decl.IMPL-SET-UNUSED()
-                        if !$used && !$poisoned && $!topic-not-dynamic;
+                    $decl.IMPL-SET-UNUSED if $clean && $!topic-not-dynamic;
                 }
                 elsif $name eq '$/' || $name eq '$!' {
                     # Contextual and dynamic in every language revision:
                     # a callee can reach them by name, so only a frame
                     # that makes no calls at all may drop an unused one,
                     # the same rule the legacy optimizer applies.
-                    $decl.IMPL-SET-UNUSED()
-                        if !$used && !$poisoned && !$frame.makes-calls;
+                    $decl.IMPL-SET-UNUSED
+                      if $clean && !$frame.makes-calls;
                 }
             }
-            elsif nqp::istype($decl, RakuAST::VarDeclaration::Implicit::Cursor) {
-                $decl.IMPL-SET-UNUSED() if !$used && !$poisoned;
+
+            elsif nqp::istype(
+                    $decl,RakuAST::VarDeclaration::Implicit::Cursor
+                  ) {
+                $decl.IMPL-SET-UNUSED if $clean;
             }
-            elsif nqp::istype($decl, RakuAST::VarDeclaration::Implicit::Routine) {
+
+            elsif nqp::istype(
+                    $decl,RakuAST::VarDeclaration::Implicit::Routine
+                  ) {
                 # The &?BLOCK subclass must keep its declaration: its
                 # reader always reads it by name and is not a Lookup,
                 # so no use of it can register here.
-                $decl.IMPL-SET-UNUSED()
-                    if !$used && !$poisoned
-                    && !nqp::istype($decl,
-                        RakuAST::VarDeclaration::Implicit::CurrentBlock);
+                $decl.IMPL-SET-UNUSED
+                  if $clean
+                  && nqp::not_i(nqp::istype(
+                       $decl,RakuAST::VarDeclaration::Implicit::CurrentBlock
+                     ));
             }
         }
         Nil

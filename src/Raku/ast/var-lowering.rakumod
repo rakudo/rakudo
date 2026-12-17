@@ -1105,13 +1105,14 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-MARK-CAPTURED-ID(str $id) {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $record := nqp::atpos($frames, $i).record-for-id($id);
-            unless nqp::isnull($record) {
-                nqp::bindkey($record, 'captured', 1);
-                return Nil;
-            }
-        }
+        nqp::while(
+          nqp::isge_i(--$i,0)
+            && nqp::isnull(
+                 my $record := nqp::atpos($frames,$i).record-for-id($id)
+               ),
+          nqp::null
+        );
+        nqp::bindkey($record,'captured',1) if nqp::isge_i($i,0);
         Nil
     }
 
@@ -1125,29 +1126,24 @@ class RakuAST::IMPL::VarLowering {
         my $target := $param.target;
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        my $scope-frame;
-        my int $scope-index := -1;
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            if $frame.is-scope {
-                $scope-frame := $frame;
-                $scope-index := $i;
-                last;
-            }
-        }
-        return Nil if $scope-index < 0;
 
-        my str $declined := '';
-        if $target.can-be-bound-to {
-            $declined := 'bindable';
-        }
-        elsif nqp::objprimspec($target.IMPL-OF-TYPE) {
-            $declined := 'native';
-        }
-        elsif $scope-index != nqp::elems($frames) - 1 {
-            $declined := 'thunked';
-        }
-        $scope-frame.register($target, $declined);
+        nqp::until(
+          nqp::islt_i(--$i,0)
+            || (my $frame := nqp::atpos($frames,$i)).is-scope,
+          nqp::null
+        );
+
+        $frame.register(
+          $target,
+          $target.can-be-bound-to
+            ?? 'bindable'
+            !! nqp::objprimspec($target.IMPL-OF-TYPE)
+              ?? 'native'
+              !! nqp::isne_i($i,nqp::elems($frames) - 1)
+                ?? 'thunked'
+                !! ''
+        ) if nqp::isge_i($i,0);
+
         Nil
     }
 
@@ -1155,21 +1151,30 @@ class RakuAST::IMPL::VarLowering {
     # hoisted declaration is the scope it was hoisted to. A redeclaration
     # of its name in that scope must not lower either.
     method IMPL-DECLARING-SCOPE-INDEX(Mu $decl) {
-        my $owner := $decl.hoisted-to;
+        my $owner         := $decl.hoisted-to;
+        my int $ownerless := nqp::not_i(nqp::isconcrete($owner));
+
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            if $frame.is-scope {
-                return $i unless nqp::isconcrete($owner);
-                return $i if nqp::eqaddr($frame.node, $owner);
-            }
+        nqp::until(
+          nqp::islt_i(--$i,0)
+            || (my $frame := nqp::atpos($frames,$i)).is-scope
+                  && ($ownerless || nqp::eqaddr($frame.node,$owner)),
+          nqp::null
+        );
+
+        if nqp::islt_i($i,0) {
+            nqp::isconcrete($owner) && !$!scoped
+              # A scoped walk stops at its root, so a declaration hoisted past
+              # the root stays a lexical for the unit's walk to decide.
+              ?? nqp::die('The scope holding '
+                             ~ $decl.lexical-name
+                             ~ ' is outside the lowering walk')
+              !! -1
         }
-        # A scoped walk stops at its root, so a declaration hoisted past
-        # the root stays a lexical for the unit's walk to decide.
-        nqp::die('The scope holding ' ~ $decl.lexical-name ~ ' is outside the lowering walk')
-          if nqp::isconcrete($owner) && !$!scoped;
-        -1
+        else {
+            $i
+        }
     }
 
     # Register a sigilless term declaration with its scope's frame. One

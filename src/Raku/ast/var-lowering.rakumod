@@ -470,10 +470,13 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-NOTE-FRAME-CALL() {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            $frame.note-call() if $frame.is-scope;
-        }
+        nqp::while(
+          nqp::isge_i(--$i,0),
+          nqp::if(
+            (my $frame := nqp::atpos($frames,$i)).is-scope,
+            $frame.note-call
+          )
+        );
         Nil
     }
 
@@ -483,16 +486,15 @@ class RakuAST::IMPL::VarLowering {
         # everything it does proves frame-independent, the loop emits its
         # statements inline and uses of enclosing lexicals from it do not
         # count as captures.
-        if nqp::istype($node, RakuAST::Statement::Loop) && $node.IMPL-DISCARD-RESULT {
-            my $body := $node.body;
-            if nqp::isconcrete($body) {
-                self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
-                $node.visit-children(-> $child {
-                    self.IMPL-WALK($child) unless nqp::eqaddr($child, $body);
-                });
-                self.IMPL-WALK-FLATTEN-CANDIDATE($body, :loop);
-                return Nil;
-            }
+        if nqp::istype($node,RakuAST::Statement::Loop)
+          && $node.IMPL-DISCARD-RESULT
+          && nqp::isconcrete(my $body := $node.body) {
+            self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
+            $node.visit-children(-> $child {
+                self.IMPL-WALK($child) unless nqp::eqaddr($child, $body);
+            });
+            self.IMPL-WALK-FLATTEN-CANDIDATE($body, :loop);
+            return Nil;
         }
 
         # A conditional statement's branch bodies flatten the same way,
@@ -500,7 +502,7 @@ class RakuAST::IMPL::VarLowering {
         # last statement just as the immediate block call did. A branch
         # that topicalizes, as with and orwith do, keeps its frame,
         # which its required topic enforces in the verdict.
-        if nqp::istype($node, RakuAST::Statement::IfWith) {
+        if nqp::istype($node,RakuAST::Statement::IfWith) {
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
             self.IMPL-WALK($node.condition);
             self.IMPL-WALK-FLATTEN-CANDIDATE($node.then);
@@ -508,12 +510,14 @@ class RakuAST::IMPL::VarLowering {
                 self.IMPL-WALK($_.condition);
                 self.IMPL-WALK-FLATTEN-CANDIDATE($_.then);
             }
+
             my $else := $node.else;
             self.IMPL-WALK-FLATTEN-CANDIDATE($else) if nqp::isconcrete($else);
+
             $node.visit-labels(-> $label { self.IMPL-WALK($label) });
             return Nil;
         }
-        if nqp::istype($node, RakuAST::Statement::Unless) {
+        if nqp::istype($node,RakuAST::Statement::Unless) {
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
             self.IMPL-WALK($node.condition);
             self.IMPL-WALK-FLATTEN-CANDIDATE($node.body);
@@ -527,7 +531,7 @@ class RakuAST::IMPL::VarLowering {
         # a plain body flattens when its topic goes unused, and a
         # pointy body with one plain parameter has the value bound to
         # the parameter's local instead.
-        if nqp::istype($node, RakuAST::Statement::For)
+        if nqp::istype($node,RakuAST::Statement::For)
             && self.IMPL-FOR-ITERATES-IN-PLACE($node) {
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
             self.IMPL-WALK($node.source);
@@ -535,15 +539,13 @@ class RakuAST::IMPL::VarLowering {
             $node.visit-labels(-> $label { self.IMPL-WALK($label) });
             return Nil;
         }
-        if nqp::istype($node, RakuAST::Statement::Given) {
+        if nqp::istype($node,RakuAST::Statement::Given) {
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
             self.IMPL-WALK($node.source);
-            if $node.IMPL-CAN-FLATTEN-BODY {
-                self.IMPL-WALK-FLATTEN-CANDIDATE($node.body, :arg);
-            }
-            else {
-                self.IMPL-WALK($node.body);
-            }
+            $node.IMPL-CAN-FLATTEN-BODY
+              ?? self.IMPL-WALK-FLATTEN-CANDIDATE($node.body, :arg)
+              !! self.IMPL-WALK($node.body);
+
             $node.visit-labels(-> $label { self.IMPL-WALK($label) });
             return Nil;
         }
@@ -553,16 +555,17 @@ class RakuAST::IMPL::VarLowering {
         # keeps the block a per-iteration frame, and a topicalizing
         # condition modifier passes the block an argument.
         if nqp::istype($node, RakuAST::Statement::Expression)
-            && !nqp::isconcrete($node.loop-modifier) {
+          && nqp::not_i(nqp::isconcrete($node.loop-modifier)) {
             my $expression := $node.expression;
             my $cond := $node.condition-modifier;
-            if nqp::eqaddr($expression.WHAT, RakuAST::Block)
-                && $expression.bare-block
-                && (!nqp::isconcrete($cond)
-                    || nqp::istype($cond, RakuAST::StatementModifier::IfUnless)) {
+            if nqp::eqaddr($expression.WHAT,RakuAST::Block)
+              && $expression.bare-block
+              && (nqp::not_i(nqp::isconcrete($cond))
+                   || nqp::istype($cond,RakuAST::StatementModifier::IfUnless)) {
                 self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
                 self.IMPL-WALK($cond) if nqp::isconcrete($cond);
                 self.IMPL-WALK-FLATTEN-CANDIDATE($expression);
+
                 $node.visit-labels(-> $label { self.IMPL-WALK($label) });
                 return Nil;
             }
@@ -578,60 +581,64 @@ class RakuAST::IMPL::VarLowering {
         # implicit slurpy hash matter. The first one parses to a slurpy
         # hash placeholder, and once that name is taken a later one is
         # an ordinary lookup, which counts the same way.
-        if nqp::istype($node, RakuAST::VarDeclaration::Placeholder::SlurpyHash)
-            || (nqp::istype($node, RakuAST::Var::Lexical)
-                && $node.name eq '%_') {
+        if nqp::istype($node,RakuAST::VarDeclaration::Placeholder::SlurpyHash)
+          || (nqp::istype($node,RakuAST::Var::Lexical)
+               && $node.name eq '%_') {
             my $frames := $!frames;
             my int $i  := nqp::elems($frames);
-            while --$i >= 0 {
-                my $frame := nqp::atpos($frames, $i);
-                if $frame.implicit-slurpy-id {
-                    my $record := $frame.record-for-id($frame.implicit-slurpy-id);
-                    nqp::bindkey($record, 'used', 1) unless nqp::isnull($record);
-                    last;
-                }
+            nqp::until(
+              nqp::islt_i(--$i,0)
+                || (my $frame := nqp::atpos($frames,$i)).implicit-slurpy-id,
+              nqp::null
+            );
+            if nqp::isge_i($i,0) {
+                my $record := $frame.record-for-id($frame.implicit-slurpy-id);
+                nqp::bindkey($record,'used',1) unless nqp::isnull($record);
             }
         }
 
         if nqp::istype($node, RakuAST::ParameterTarget::Var) {
             my $decl := $node.declaration;
             self.IMPL-REGISTER-DECL($decl, ~nqp::objectid($node))
-                if nqp::isconcrete($decl)
-                && nqp::istype($decl, RakuAST::VarDeclaration::Simple);
+              if nqp::isconcrete($decl)
+              && nqp::istype($decl,RakuAST::VarDeclaration::Simple);
         }
-        elsif nqp::istype($node, RakuAST::Parameter)
-            && nqp::istype($node.target, RakuAST::ParameterTarget::Term) {
+        elsif nqp::istype($node,RakuAST::Parameter)
+          && nqp::istype($node.target,RakuAST::ParameterTarget::Term) {
             self.IMPL-REGISTER-TERM-PARAM($node);
         }
-        elsif nqp::istype($node, RakuAST::VarDeclaration::Simple) {
+        elsif nqp::istype($node,RakuAST::VarDeclaration::Simple) {
+
             # A declaration that names the scope's own lexical rather than
             # making one is a use of that lexical.
             self.IMPL-MARK-MAGICAL-USED($node.name)
-                if $node.already-declared || $node.shares-implicit;
+              if $node.already-declared || $node.shares-implicit;
             self.IMPL-REGISTER-DECL($node)
-                unless nqp::getattr($node, RakuAST::VarDeclaration::Simple, '$!is-parameter');
+              unless nqp::getattr(
+                       $node,RakuAST::VarDeclaration::Simple,'$!is-parameter'
+                     );
         }
-        elsif nqp::istype($node, RakuAST::VarDeclaration::Term) {
+        elsif nqp::istype($node,RakuAST::VarDeclaration::Term) {
             self.IMPL-REGISTER-TERM-DECL($node);
         }
 
         # A list declaration bound with := goes through the runtime
         # signature binder, which writes into the frame's lexicals by
         # name.
-        if nqp::istype($node, RakuAST::VarDeclaration::Signature)
-            && nqp::isconcrete($node.initializer)
-            && $node.initializer.is-binding {
-            self.IMPL-POISON-CURRENT-SCOPE();
+        if nqp::istype($node,RakuAST::VarDeclaration::Signature)
+          && nqp::isconcrete($node.initializer)
+          && $node.initializer.is-binding {
+            self.IMPL-POISON-CURRENT-SCOPE;
         }
 
         # Feed stages are emitted inside blocks the tree does not show,
         # so anything a stage references stays a by-name lexical.
-        if nqp::istype($node, RakuAST::ApplyListInfix)
-            && nqp::istype($node.infix.IMPL-UNBRACKETED, RakuAST::Feed) {
+        if nqp::istype($node,RakuAST::ApplyListInfix)
+          && nqp::istype($node.infix.IMPL-UNBRACKETED,RakuAST::Feed) {
             $node.visit-children(-> $child {
                 self.IMPL-ENTER($child, 0);
                 self.IMPL-WALK($child);
-                self.IMPL-LEAVE();
+                self.IMPL-LEAVE;
             });
             return Nil;
         }
@@ -641,7 +648,7 @@ class RakuAST::IMPL::VarLowering {
         # addressable by name. The protected expression, the first
         # argument, runs in the current frame.
         if nqp::istype($node, RakuAST::Nqp)
-            && ($node.op eq 'handle' || $node.op eq 'handlepayload') {
+          && ($node.op eq 'handle' || $node.op eq 'handlepayload') {
             my int $first := 1;
             $node.visit-children(-> $child {
                 if $first {
@@ -662,16 +669,18 @@ class RakuAST::IMPL::VarLowering {
         # that same thunk, while the loop source stays outside. Mirror
         # that frame placement rather than walking the modifiers in the
         # statement's own frame.
-        if nqp::istype($node, RakuAST::Statement::Expression)
-            && nqp::isconcrete($node.loop-modifier) {
+        if nqp::istype($node,RakuAST::Statement::Expression)
+          && nqp::isconcrete($node.loop-modifier) {
             my $expression := $node.expression;
-            if nqp::istype($expression, RakuAST::Expression) && $expression.creates-block {
+            if nqp::istype($expression,RakuAST::Expression)
+              && $expression.creates-block {
                 self.IMPL-ENTER($node, 0);
                 self.IMPL-WALK($expression);
                 self.IMPL-WALK($node.condition-modifier)
-                    if nqp::isconcrete($node.condition-modifier);
+                  if nqp::isconcrete($node.condition-modifier);
                 self.IMPL-LEAVE();
                 self.IMPL-WALK($node.loop-modifier);
+
                 $node.visit-labels(-> $label { self.IMPL-WALK($label) });
                 return Nil;
             }
@@ -681,48 +690,64 @@ class RakuAST::IMPL::VarLowering {
         my int $suspended-begin-context;
         my int $early-formed;
         my int $resumed-begin-context;
-        if nqp::istype($node, RakuAST::MayCreateBlock) && $node.creates-block {
-            self.IMPL-ENTER($node, nqp::istype($node, RakuAST::LexicalScope) ?? 1 !! 0);
+        if nqp::istype($node,RakuAST::MayCreateBlock)
+          && $node.creates-block {
+            self.IMPL-ENTER($node, nqp::istype($node,RakuAST::LexicalScope));
+
             $pushed := 1;
             # A signature that needs the runtime binder binds by name
             # into the frame, so its lexicals must stay addressable.
-            nqp::atpos($!frames, nqp::elems($!frames) - 1).poison()
-                if nqp::istype($node, RakuAST::Code) && $node.custom-args;
+            nqp::atpos($!frames,-1).poison
+              if nqp::istype($node, RakuAST::Code) && $node.custom-args;
+
             self.IMPL-REGISTER-PRIME-PARAMS($node)
-                if nqp::istype($node, RakuAST::Expression);
+              if nqp::istype($node, RakuAST::Expression);
+
             if nqp::istype($node, RakuAST::Code) {
                 my int $formed-early := $node.IMPL-BEGIN-TIME-CACHED
-                    || $node.IMPL-DYNAMICALLY-COMPILED;
+                  || $node.IMPL-DYNAMICALLY-COMPILED;
+
                 # A code node an early compilation formed keeps every use
                 # under it escaping, and so does every block inside it,
                 # whether or not a code node above it lifted the rule.
-                if $formed-early && ($!begin-context || $!suspended-begin-context) {
+                if $formed-early
+                  && ($!begin-context || $!suspended-begin-context) {
                     $early-formed := 1;
                     nqp::bindattr_i(self, RakuAST::IMPL::VarLowering,
-                        '$!early-formed-depth', $!early-formed-depth + 1);
+                      '$!early-formed-depth',$!early-formed-depth + 1);
                     unless $!begin-context {
                         $resumed-begin-context := $!suspended-begin-context;
-                        nqp::bindattr_i(self, RakuAST::IMPL::VarLowering,
-                            '$!begin-context', $resumed-begin-context);
-                        nqp::bindattr_i(self, RakuAST::IMPL::VarLowering,
-                            '$!suspended-begin-context', 0);
+                        nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+                          '$!begin-context',$resumed-begin-context
+                        );
+                        nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+                          '$!suspended-begin-context',0
+                        );
                     }
                 }
+
                 # A code node in a BEGIN-time subtree that no early
                 # compilation formed has only the frame the unit emits,
                 # so its own declarations lower as usual.
-                elsif $!begin-context && !$formed-early && !$!early-formed-depth {
+                elsif $!begin-context
+                  && !$formed-early
+                  && !$!early-formed-depth {
                     $suspended-begin-context := $!begin-context;
-                    nqp::bindattr_i(self, RakuAST::IMPL::VarLowering, '$!begin-context', 0);
-                    nqp::bindattr_i(self, RakuAST::IMPL::VarLowering,
-                        '$!suspended-begin-context', $suspended-begin-context);
+                    nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+                      '$!begin-context',0
+                    );
+                    nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+                      '$!suspended-begin-context',$suspended-begin-context
+                    );
                 }
             }
+
             # A block's or routine's placeholder parameters live in a
             # signature only a pointy block visits as a child, so the walk
             # takes that signature first, ahead of the body.
-            if nqp::istype($node, RakuAST::Block) && !nqp::istype($node, RakuAST::PointyBlock)
-                || nqp::istype($node, RakuAST::Routine) {
+            if nqp::istype($node,RakuAST::Block)
+              && nqp::not_i(nqp::istype($node, RakuAST::PointyBlock))
+              || nqp::istype($node,RakuAST::Routine) {
                 my $placeholder-signature := $node.placeholder-signature;
                 self.IMPL-WALK($placeholder-signature) if $placeholder-signature;
             }
@@ -731,30 +756,37 @@ class RakuAST::IMPL::VarLowering {
         # Every occurrence of a placeholder name stands in the tree as
         # a declaration node, and each reads the parameter the block
         # generated for the name, so it counts as a use of that parameter.
-        if nqp::istype($node, RakuAST::VarDeclaration::Placeholder) {
+        if nqp::istype($node,RakuAST::VarDeclaration::Placeholder) {
             my $declaration := $node.IMPL-LOWERING-DECLARATION;
             self.IMPL-REGISTER-USE-ID(~nqp::objectid($declaration))
-                if nqp::isconcrete($declaration);
+              if nqp::isconcrete($declaration);
         }
 
-        if nqp::istype($node, RakuAST::Lookup) && $node.is-resolved {
+        if nqp::istype($node,RakuAST::Lookup)
+          && $node.is-resolved {
             self.IMPL-REGISTER-USE($node);
+
             # These resolutions compile to a read of the lexical self
             # by name: an attribute reached through its aliasing
             # declaration, and a self resolution the walk does not
             # track. An attribute declared in a `has (...)` list is
             # reached through the parameter target wrapping it.
             my $resolution := $node.resolution;
-            if nqp::istype($resolution, RakuAST::ParameterTarget::Var)
-                && nqp::isconcrete($resolution.declaration) {
-                $resolution := $resolution.declaration;
-            }
-            self.IMPL-MARK-SELF-USED-BY-NAME()
-                if nqp::istype($resolution, RakuAST::VarDeclaration::AttributeAlias)
-                || (nqp::istype($resolution, RakuAST::VarDeclaration::Simple)
-                    && $resolution.is-attribute)
-                || (nqp::istype($resolution, RakuAST::VarDeclaration::Implicit::Self)
-                    && !self.IMPL-SELF-RESOLUTION-TRACKED($resolution));
+            $resolution := $resolution.declaration
+              if nqp::istype($resolution,RakuAST::ParameterTarget::Var)
+              && nqp::isconcrete($resolution.declaration);
+
+            self.IMPL-MARK-SELF-USED-BY-NAME
+              if nqp::istype(
+                   $resolution,RakuAST::VarDeclaration::AttributeAlias
+                 )
+              || (nqp::istype($resolution, RakuAST::VarDeclaration::Simple)
+                    && $resolution.is-attribute
+                 )
+              || (nqp::istype(
+                   $resolution,RakuAST::VarDeclaration::Implicit::Self
+                 ) && !self.IMPL-SELF-RESOLUTION-TRACKED($resolution)
+                 );
         }
         self.IMPL-REGISTER-IMPLICIT-LOOKUPS($node);
         self.IMPL-CHECK-POISON($node);
@@ -762,17 +794,25 @@ class RakuAST::IMPL::VarLowering {
         $node.visit-children(-> $child { self.IMPL-WALK($child) });
 
         if $suspended-begin-context {
-            nqp::bindattr_i(self, RakuAST::IMPL::VarLowering, '$!begin-context',
-                $suspended-begin-context);
-            nqp::bindattr_i(self, RakuAST::IMPL::VarLowering, '$!suspended-begin-context', 0);
+            nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+              '$!begin-context',$suspended-begin-context
+            );
+            nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+              '$!suspended-begin-context',0
+            );
         }
+
         if $early-formed {
-            nqp::bindattr_i(self, RakuAST::IMPL::VarLowering,
-                '$!early-formed-depth', $!early-formed-depth - 1);
+            nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+              '$!early-formed-depth',$!early-formed-depth - 1
+            );
             if $resumed-begin-context {
-                nqp::bindattr_i(self, RakuAST::IMPL::VarLowering, '$!begin-context', 0);
+                nqp::bindattr_i(self,RakuAST::IMPL::VarLowering,
+                  '$!begin-context',0
+                );
                 nqp::bindattr_i(self, RakuAST::IMPL::VarLowering,
-                    '$!suspended-begin-context', $resumed-begin-context);
+                  '$!suspended-begin-context',$resumed-begin-context
+                );
             }
         }
         self.IMPL-LEAVE() if $pushed;
@@ -781,30 +821,35 @@ class RakuAST::IMPL::VarLowering {
 
     method IMPL-ENTER(RakuAST::Node $node, int $is-scope) {
         my $frame := RakuAST::IMPL::VarLoweringFrame.new($node, $is-scope);
-        nqp::push($!frames, $frame);
+        nqp::push($!frames,$frame);
+
         # Uses can resolve to a scope's implicit declarations, whose
         # identities decide whether the implicits go unused.
-        if $is-scope && nqp::istype($node, RakuAST::ImplicitDeclarations) {
-            for $node.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) {
-                if nqp::istype($_, RakuAST::VarDeclaration::Implicit) {
-                    $frame.register-implicit(~nqp::objectid($_), $_);
-                    # The invocant is bound once at frame entry and only
-                    # read after, so it is a lowering candidate like a
-                    # term parameter.
-                    $frame.register($_, '')
-                        if nqp::istype($_, RakuAST::VarDeclaration::Implicit::Self);
+        if $is-scope {
+            if nqp::istype($node,RakuAST::ImplicitDeclarations) {
+                for $node.get-implicit-declarations {
+                    if nqp::istype($_,RakuAST::VarDeclaration::Implicit) {
+                        $frame.register-implicit(~nqp::objectid($_), $_);
+                        # The invocant is bound once at frame entry and only
+                        # read after, so it is a lowering candidate like a
+                        # term parameter.
+                        $frame.register($_, '') if nqp::istype(
+                          $_,RakuAST::VarDeclaration::Implicit::Self
+                        );
+                    }
                 }
             }
-        }
-        if $is-scope && nqp::istype($node, RakuAST::Routine)
-            && nqp::isconcrete($node.signature) {
-            my $slurpy := nqp::getattr($node.signature, RakuAST::Signature,
-                '$!implicit-slurpy-hash');
-            $frame.set-implicit-slurpy-id(
-                ~nqp::objectid($slurpy.target.declaration))
-                if nqp::isconcrete($slurpy)
-                && nqp::isconcrete($slurpy.target)
-                && nqp::isconcrete($slurpy.target.declaration);
+            if nqp::istype($node,RakuAST::Routine)
+              && nqp::isconcrete($node.signature) {
+                my $slurpy := nqp::getattr(
+                  $node.signature,RakuAST::Signature,'$!implicit-slurpy-hash'
+                );
+                $frame.set-implicit-slurpy-id(
+                  ~nqp::objectid($slurpy.target.declaration)
+                ) if nqp::isconcrete($slurpy)
+                  && nqp::isconcrete($slurpy.target)
+                  && nqp::isconcrete($slurpy.target.declaration);
+            }
         }
         $frame
     }
@@ -814,15 +859,27 @@ class RakuAST::IMPL::VarLowering {
     # re-formation emits its cache verbatim, so an approval there never
     # reaches the emitted QAST.
     method IMPL-IN-BEGIN-TIME-CACHED-CODE($frame) {
-        return 1 if nqp::istype($frame.node, RakuAST::Code)
-            && $frame.node.IMPL-BEGIN-TIME-CACHED
-            && $frame.node.IMPL-REBUILD-ELIGIBLE;
-        for $!frames {
-            return 1 if nqp::istype($_.node, RakuAST::Code)
-                && $_.node.IMPL-BEGIN-TIME-CACHED
-                && $_.node.IMPL-REBUILD-ELIGIBLE;
+        if nqp::istype((my $node := $frame.node),RakuAST::Code)
+          && $node.IMPL-BEGIN-TIME-CACHED
+          && $node.IMPL-REBUILD-ELIGIBLE {
+            1
         }
-        0
+        else {
+            my $frames := $!frames;
+            my int $n := nqp::elems($frames);
+            my int $i := -1;
+            nqp::until(
+              nqp::iseq_i(++$i,$n)
+                || (nqp::istype(
+                     (my $node := nqp::atpos($frames,$i).node),
+                     RakuAST::Code
+                   ) && $node.IMPL-BEGIN-TIME-CACHED
+                     && $node.IMPL-REBUILD-ELIGIBLE
+                   ),
+              nqp::null
+            );
+            nqp::isne_i($i,$n)
+        }
     }
 
     method IMPL-LEAVE() {

@@ -1048,38 +1048,58 @@ class RakuAST::IMPL::VarLowering {
     # unused implicit topic only, and every declaration of its own a
     # lowered local.
     method IMPL-FLATTEN-VERDICT(Mu $frame) {
-        return 0 if $frame.is-poisoned
-            || $frame.flatten-blocked
-            || $frame.implicit-used;
+        if $frame.is-poisoned
+          || $frame.flatten-blocked
+          || $frame.implicit-used {
+            0
+        }
         # A loop body after a finished loop keeps its frame, which
         # specializes from its calls.
-        return 0 if $frame.is-flatten-loop-body
-            && self.IMPL-LOOP-FINISHED-IN-HOST();
-        my $block := $frame.node;
-        return 0 if $block.IMPL-HAS-CATCH-HANDLER || $block.IMPL-HAS-CONTROL-HANDLER;
-        return 0 if nqp::elems($block.IMPL-UNWRAP-LIST(
-            $block.generated-lexical-declarations()));
-        for $block.IMPL-UNWRAP-LIST($block.ast-lexical-declarations()) {
-            # The emission's own predicate is the deciding one: the
-            # analysis mark alone is not enough, since emission declines
-            # some marked declarations, natives among them, and such a
-            # declaration still needs the frame.
-            if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
-                || nqp::istype($_, RakuAST::VarDeclaration::Term))
-                && $_.IMPL-LOWERED-LOCAL-NAME {
+        elsif $frame.is-flatten-loop-body
+          && self.IMPL-LOOP-FINISHED-IN-HOST {
+            0
+        }
+        else {
+            my $block := $frame.node;
+            if $block.IMPL-HAS-CATCH-HANDLER
+              || $block.IMPL-HAS-CONTROL-HANDLER {
+                0
+            }
+            elsif nqp::elems($block.IMPL-UNWRAP-LIST(
+                    $block.generated-lexical-declarations
+                  )) {
+                0
             }
             else {
-                # Before 6.d the topic is dynamic, so a called routine can
-                # reach it by name with no use this analysis could see,
-                # and a body declaring one must stay a frame.
-                return 0 if nqp::isnull($frame.implicit-record-for-id(~nqp::objectid($_)))
-                    || !nqp::istype($_, RakuAST::VarDeclaration::Implicit::BlockTopic)
-                    || ($_.required && !$frame.flatten-arg)
-                    || !$!topic-not-dynamic
-                    || $_.exception;
+                for $block.ast-lexical-declarations {
+                    # The emission's own predicate is the deciding one: the
+                    # analysis mark alone is not enough, since emission declines
+                    # some marked declarations, natives among them, and such a
+                    # declaration still needs the frame.
+                    unless (nqp::istype($_,RakuAST::VarDeclaration::Simple)
+                             || nqp::istype($_,RakuAST::VarDeclaration::Term)
+                           )
+                       && $_.IMPL-LOWERED-LOCAL-NAME {
+                        # Before 6.d the topic is dynamic, so a called
+                        # routine can reach it by name with no use this
+                        # analysis could see, and a body declaring one
+                        # must stay a frame.
+                        return 0
+                          if nqp::isnull($frame.implicit-record-for-id(
+                               ~nqp::objectid($_)
+                             ))
+                            || nqp::not_i(nqp::istype(
+                                 $_,
+                                 RakuAST::VarDeclaration::Implicit::BlockTopic
+                               ))
+                            || ($_.required && !$frame.flatten-arg)
+                            || !$!topic-not-dynamic
+                            || $_.exception;
+                    }
+                }
+                1
             }
         }
-        1
     }
 
     method IMPL-MARK-CAPTURED-ID(str $id) {

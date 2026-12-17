@@ -1419,12 +1419,16 @@ class RakuAST::IMPL::VarLowering {
         my str $id := ~nqp::objectid($resolution);
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            return 1 unless nqp::isnull($frame.record-for-id($id));
-            return 1 unless nqp::isnull($frame.implicit-record-for-id($id));
-        }
-        0
+        nqp::while(
+          nqp::isge_i(--$i,0)
+            && nqp::isnull(
+                 (my $frame := nqp::atpos($frames,$i)).record-for-id($id)
+               )
+            && nqp::isnull($frame.implicit-record-for-id($id)),
+          nqp::null
+        );
+
+        nqp::isge_i($i,0)
     }
 
     # A use that compiles to a read of the lexical self by name keeps
@@ -1433,17 +1437,21 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-MARK-SELF-USED-BY-NAME() {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            if $frame.is-scope {
-                my $record := $frame.record-for-name('self');
-                unless nqp::isnull($record) {
-                    nqp::bindkey($record, 'used', 1);
-                    nqp::bindkey($record, 'declined', 'by-name')
-                        unless nqp::atkey($record, 'declined');
-                    return Nil;
-                }
-            }
+
+        nqp::until(
+          nqp::islt_i(--$i,0)
+            || ((my $frame := nqp::atpos($frames,$i)).is-scope
+                  && nqp::not_i(nqp::isnull(
+                       my $record := $frame.record-for-name('self')
+                     ))
+               ),
+          nqp::null
+        );
+
+        if nqp::isge_i($i,0) {
+            nqp::bindkey($record,'used',1);
+            nqp::bindkey($record,'declined','by-name')
+              unless nqp::atkey($record,'declined');
         }
         Nil
     }
@@ -1451,16 +1459,18 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-MARK-MAGICAL-USED(str $name) {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            if $frame.is-scope {
-                my $record := $frame.implicit-record-for-name($name);
-                unless nqp::isnull($record) {
-                    $frame.mark-implicit-used($record);
-                    return Nil;
-                }
-            }
-        }
+
+        nqp::until(
+          nqp::islt_i(--$i,0)
+            || ((my $frame := nqp::atpos($frames,$i)).is-scope
+                  && nqp::not_i(nqp::isnull(
+                       my $record := $frame.implicit-record-for-name($name)
+                     ))
+               ),
+          nqp::null
+        );
+
+        $frame.mark-implicit-used($record) if nqp::isge_i($i,0);
         Nil
     }
 
@@ -1471,22 +1481,26 @@ class RakuAST::IMPL::VarLowering {
     # an approved body dissolves into its parent's frame.
     method IMPL-REGISTER-USE(RakuAST::Node $node) {
         my $resolution := $node.resolution;
+
         # A lookup of a placeholder's name reads the parameter generated
         # for it, as the placeholder itself does.
-        if nqp::istype($resolution, RakuAST::VarDeclaration::Placeholder) {
+        if nqp::istype($resolution,RakuAST::VarDeclaration::Placeholder) {
             my $declaration := $resolution.IMPL-LOWERING-DECLARATION;
             $resolution := $declaration if nqp::isconcrete($declaration);
         }
-        self.IMPL-REGISTER-USE-ID(~nqp::objectid($resolution), $resolution);
+        self.IMPL-REGISTER-USE-ID(~nqp::objectid($resolution),$resolution);
     }
 
     # The name a use notes on each frame it reaches past. A callable is never
     # lowered, so its name is left out.
     method IMPL-NAME-REACHED-BY(Mu $resolution) {
-        return '' if nqp::istype($resolution, RakuAST::Code)
-          || !nqp::can($resolution, 'lexical-name');
-        my $name := $resolution.lexical-name;
-        nqp::isconcrete($name) && !nqp::eqat($name, '&', 0) ?? $name !! ''
+        nqp::istype($resolution,RakuAST::Code)
+          || nqp::not_i(nqp::can($resolution,'lexical-name'))
+          ?? ''
+          !! nqp::isconcrete(my $name := $resolution.lexical-name)
+               && nqp::not_i(nqp::eqat($name,'&',0))
+            ?? $name
+            !! ''
     }
 
     method IMPL-REGISTER-USE-ID(str $id, Mu $resolution?) {
@@ -1516,12 +1530,12 @@ class RakuAST::IMPL::VarLowering {
                         ?? nqp::atpos($frames, $top).add-deferred($id)
                         !! nqp::bindkey($record, 'captured', 1);
                 }
-                return Nil;
+                last;
             }
             my $implicit := $frame.implicit-record-for-id($id);
             unless nqp::isnull($implicit) {
                 $frame.mark-implicit-used($implicit);
-                return Nil;
+                last;
             }
             $name := self.IMPL-NAME-REACHED-BY($resolution)
               if $i == $top && nqp::isconcrete($resolution);
@@ -1535,18 +1549,18 @@ class RakuAST::IMPL::VarLowering {
     # those frames must stay addressable by name.
     method IMPL-CHECK-POISON(RakuAST::Node $node) {
         my constant POISON-CALLS := nqp::hash(
-            'EVAL', 1, 'EVALFILE', 1,
-            'callwith', 1, 'callsame', 1,
-            'nextwith', 1, 'nextsame', 1,
-            'samewith', 1,
-            'throws-like', 1, 'repl', 1,
+          'EVAL', 0, 'EVALFILE', 0,
+          'callwith', 0, 'callsame', 0,
+          'nextwith', 0, 'nextsame', 0,
+          'samewith', 0,
+          'throws-like', 0, 'repl', 0
         );
         my constant POISON-VARS := nqp::hash(
-            '&EVAL', 1, '&EVALFILE', 1,
-            '&callwith', 1, '&callsame', 1,
-            '&nextwith', 1, '&nextsame', 1,
-            '&samewith', 1,
-            '&throws-like', 1, '&repl', 1,
+          '&EVAL', 0, '&EVALFILE', 0,
+          '&callwith', 0, '&callsame', 0,
+          '&nextwith', 0, '&nextsame', 0,
+          '&samewith', 0,
+          '&throws-like', 0, '&repl', 0
         );
 
         if nqp::istype($node, RakuAST::Call::Name) {

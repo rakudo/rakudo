@@ -1373,32 +1373,41 @@ class RakuAST::IMPL::VarLowering {
     # compile-time resolution points at an outer declaration.
     method IMPL-CHECK-NAME-REACHERS(RakuAST::Node $node) {
         if nqp::istype($node, RakuAST::Var::Lexical) {
+            my constant MAGICALS := nqp::hash(
+             '$_', 0, '$/', 0, '$!', 0, '$¢', 0
+            );
+
             my str $name := $node.name;
             self.IMPL-MARK-MAGICAL-USED($name)
-                if $name eq '$_' || $name eq '$/' || $name eq '$!' || $name eq '$¢';
+              if nqp::existskey(MAGICALS,$name);
         }
-        elsif nqp::istype($node, RakuAST::Statement::When)
-            || nqp::istype($node, RakuAST::Statement::Default) {
+        elsif nqp::istype($node,RakuAST::Statement::When)
+          || nqp::istype($node,RakuAST::Statement::Default) {
             self.IMPL-MARK-MAGICAL-USED('$_');
         }
-        elsif nqp::istype($node, RakuAST::Statement::Expression) {
-            my $cond := $node.condition-modifier;
-            my $loop := $node.loop-modifier;
+        elsif nqp::istype($node,RakuAST::Statement::Expression) {
             self.IMPL-MARK-MAGICAL-USED('$_')
-                if (nqp::isconcrete($cond)
-                    && !nqp::istype($cond, RakuAST::StatementModifier::IfUnless))
-                || (nqp::isconcrete($loop)
-                    && !nqp::istype($loop, RakuAST::StatementModifier::WhileUntil));
+              if (nqp::isconcrete(my $cond := $node.condition-modifier)
+                   && nqp::not_i(nqp::istype(
+                        $cond,RakuAST::StatementModifier::IfUnless
+                      ))
+                 )
+                || (nqp::isconcrete(my $loop := $node.loop-modifier)
+                    && nqp::not_i(nqp::istype(
+                         $loop,RakuAST::StatementModifier::WhileUntil
+                       ))
+                   );
         }
-        elsif nqp::istype($node, RakuAST::ApplyInfix)
-            || nqp::istype($node, RakuAST::ApplyListInfix) {
+        elsif nqp::istype($node,RakuAST::ApplyInfix)
+          || nqp::istype($node,RakuAST::ApplyListInfix) {
+            my constant MAGICALS := nqp::hash(
+              '~~', 0, '!~~', 0, 'andthen', 0, 'orelse', 0, 'notandthen', 0
+            );
+
             my $infix := $node.infix.IMPL-UNBRACKETED;
-            if nqp::istype($infix, RakuAST::Infix) {
-                my str $op := $infix.operator;
-                self.IMPL-MARK-MAGICAL-USED('$_')
-                    if $op eq '~~' || $op eq '!~~'
-                    || $op eq 'andthen' || $op eq 'orelse' || $op eq 'notandthen';
-            }
+            self.IMPL-MARK-MAGICAL-USED('$_')
+              if nqp::istype($infix,RakuAST::Infix)
+              && nqp::existskey(MAGICALS,$infix.operator);
         }
         Nil
     }

@@ -1563,42 +1563,43 @@ class RakuAST::IMPL::VarLowering {
           '&throws-like', 0, '&repl', 0
         );
 
-        if nqp::istype($node, RakuAST::Call::Name) {
+        if nqp::istype($node,RakuAST::Call::Name) {
             my $name := $node.name;
-            if $name.is-pseudo-package || $name.is-indirect-lookup
-                || nqp::existskey(POISON-CALLS, $name.canonicalize) {
-                self.IMPL-POISON-ALL();
+            if $name.is-pseudo-package
+              || $name.is-indirect-lookup
+              || nqp::existskey(POISON-CALLS,$name.canonicalize) {
+                self.IMPL-POISON-ALL;
             }
         }
-        elsif nqp::istype($node, RakuAST::Var::Lexical) {
-            if $node.desigilname.is-indirect-lookup
-                || nqp::existskey(POISON-VARS, $node.name) {
-                self.IMPL-POISON-ALL();
+        elsif nqp::istype($node,RakuAST::Var::Lexical) {
+            if nqp::existskey(POISON-VARS,$node.name)
+              || $node.desigilname.is-indirect-lookup {
+                self.IMPL-POISON-ALL;
             }
         }
         elsif nqp::istype($node, RakuAST::Call::Method) {
             # A method named EVAL reaches enclosing lexicals the same way
             # the sub form does, for example a string or AST's .EVAL.
             my $name := $node.name;
-            if nqp::istype($name, RakuAST::Name)
-                && !$name.is-indirect-lookup
-                && nqp::existskey(POISON-CALLS, $name.canonicalize) {
-                self.IMPL-POISON-ALL();
+            if nqp::istype($name,RakuAST::Name)
+              && !$name.is-indirect-lookup
+              && nqp::existskey(POISON-CALLS,$name.canonicalize) {
+                self.IMPL-POISON-ALL;
             }
         }
-        elsif nqp::istype($node, RakuAST::Var::Package)
-            || nqp::istype($node, RakuAST::Term::Name)
-            || nqp::istype($node, RakuAST::Type::Simple) {
+        elsif nqp::istype($node,RakuAST::Var::Package)
+          || nqp::istype($node,RakuAST::Term::Name)
+          || nqp::istype($node,RakuAST::Type::Simple) {
             my $name := $node.name;
-            if nqp::istype($name, RakuAST::Name)
+            if nqp::istype($name,RakuAST::Name)
                 && ($name.is-pseudo-package || $name.is-indirect-lookup) {
-                self.IMPL-POISON-ALL();
+                self.IMPL-POISON-ALL;
             }
         }
-        elsif nqp::istype($node, RakuAST::QuotedRegex)
-            || nqp::istype($node, RakuAST::RegexDeclaration)
-            || nqp::istype($node, RakuAST::Substitution)
-            || nqp::istype($node, RakuAST::Transliteration) {
+        elsif nqp::istype($node,RakuAST::QuotedRegex)
+          || nqp::istype($node,RakuAST::RegexDeclaration)
+          || nqp::istype($node,RakuAST::Substitution)
+          || nqp::istype($node,RakuAST::Transliteration) {
             # Regex code reaches lexicals of its enclosing frames late,
             # through the cursor, not through resolved lookups this walk
             # can see. Substitutions and transliterations carry regex
@@ -1607,9 +1608,9 @@ class RakuAST::IMPL::VarLowering {
             # one of these carrying an implicit slurpy hash of its own,
             # so a body of one that never names %_ may still drop it.
             # Enclosing frames keep theirs.
-            nqp::istype($node, RakuAST::RegexDeclaration)
+            nqp::istype($node,RakuAST::RegexDeclaration)
               ?? self.IMPL-POISON-ALL-EXCEPT-SLURPY($node)
-              !! self.IMPL-POISON-ALL();
+              !! self.IMPL-POISON-ALL;
         }
         Nil
     }
@@ -1617,9 +1618,11 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-POISON-ALL() {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            nqp::atpos($frames, $i).poison();
-        }
+
+        nqp::while(
+          nqp::isge_i(--$i,0),
+          nqp::atpos($frames,$i).poison
+        );
         Nil
     }
 
@@ -1629,25 +1632,29 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-POISON-ALL-EXCEPT-SLURPY(RakuAST::Node $node) {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            $frame.node =:= $node
-              ?? $frame.poison-except-slurpy()
-              !! $frame.poison();
-        }
+
+        nqp::while(
+          nqp::isge_i(--$i,0),
+          nqp::if(
+            nqp::eqaddr((my $frame := nqp::atpos($frames,$i)).node,$node),
+            $frame.poison-except-slurpy,
+            $frame.poison
+          )
+        );
         Nil
     }
 
     method IMPL-POISON-CURRENT-SCOPE() {
         my $frames := $!frames;
         my int $i  := nqp::elems($frames);
-        while --$i >= 0 {
-            my $frame := nqp::atpos($frames, $i);
-            if $frame.is-scope {
-                $frame.poison();
-                last;
-            }
-        }
+
+        nqp::until(
+          nqp::islt_i(--$i,0)
+            || (my $frame := nqp::atpos($frames,$i)).is-scope,
+          nqp::null
+        );
+        $frame.poison if nqp::isge_i($i,0);
+
         Nil
     }
 
@@ -1656,21 +1663,22 @@ class RakuAST::IMPL::VarLowering {
         return Nil unless nqp::elems($candidates);
         my int $poisoned := $frame.is-poisoned;
         for $candidates -> $record {
-            my $decl := nqp::atkey($record, 'decl');
-            my str $declined := nqp::atkey($record, 'declined');
-            if $declined eq '' && $poisoned {
-                $declined := 'poisoned';
+            my $decl         := nqp::atkey($record,'decl');
+            my str $declined := nqp::atkey($record,'declined');
+
+            unless $declined {
+                $declined := $poisoned
+                  ?? 'poisoned'
+                  !! nqp::existskey($record,'captured')
+                    ?? 'captured'
+                    !! $frame.name-reached($decl.lexical-name)
+                      ?? 'reached-by-name'
+                      !! $declined;
             }
-            if $declined eq '' && nqp::existskey($record, 'captured') {
-                $declined := 'captured';
-            }
-            if $declined eq '' && $frame.name-reached($decl.lexical-name) {
-                $declined := 'reached-by-name';
-            }
-            nqp::bindkey($record, 'final', $declined);
-            if $declined eq '' {
-                $decl.IMPL-SET-LOWERED-TO-LOCAL($!sentinel);
-            }
+
+            nqp::bindkey($record,'final',$declined);
+            $decl.IMPL-SET-LOWERED-TO-LOCAL($!sentinel) unless $declined;
+
             if $!debug {
                 my str $where := $frame.node.HOW.name($frame.node);
                 my str $name   := $decl.lexical-name;

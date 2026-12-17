@@ -1180,20 +1180,18 @@ class RakuAST::IMPL::VarLowering {
     # Register a sigilless term declaration with its scope's frame. One
     # emitted in another frame, hoisted or under a thunk, stays a lexical.
     method IMPL-REGISTER-TERM-DECL(RakuAST::VarDeclaration::Term $decl) {
-        return Nil unless $decl.scope eq 'my';
-
-        my int $scope-index := self.IMPL-DECLARING-SCOPE-INDEX($decl);
-        return Nil if $scope-index < 0;
-        my $scope-frame := nqp::atpos($!frames, $scope-index);
-
-        my str $declined := '';
-        if $decl.is-hoisted-to-outer {
-            $declined := 'hoisted';
+        if $decl.scope eq 'my'
+          && (my int $i := self.IMPL-DECLARING-SCOPE-INDEX($decl)) >= 0 {
+            nqp::atpos($!frames,$i).register(
+              $decl,
+              $decl.is-hoisted-to-outer
+                ?? 'hoisted'
+                !! nqp::isne_i($i,nqp::elems($!frames) - 1)
+                     || $decl.creates-block
+                  ?? 'thunked'
+                  !! ''
+            );
         }
-        elsif $scope-index != nqp::elems($!frames) - 1 || $decl.creates-block {
-            $declined := 'thunked';
-        }
-        $scope-frame.register($decl, $declined);
         Nil
     }
 
@@ -1201,11 +1199,12 @@ class RakuAST::IMPL::VarLowering {
     # not visit. They can only lower when that thunk's block is the one
     # evaluating the expression, so that their uses share it.
     method IMPL-REGISTER-PRIME-PARAMS(RakuAST::Expression $node) {
-        my $thunk := $node.IMPL-PRIMED;
-        return Nil unless $thunk && $thunk.IMPL-EVALUATES-EXPRESSION;
-        my $frame := nqp::atpos($!frames, nqp::elems($!frames) - 1);
-        for $thunk.IMPL-PARAMETERS {
-            $frame.register($_.target, '');
+        if (my $thunk := $node.IMPL-PRIMED)
+          && $thunk.IMPL-EVALUATES-EXPRESSION {
+            my $frame := nqp::atpos($!frames,-1);
+            for $thunk.IMPL-PARAMETERS {
+                $frame.register($_.target,'');
+            }
         }
         Nil
     }
@@ -1213,65 +1212,67 @@ class RakuAST::IMPL::VarLowering {
     # Register a `my` declaration with the frame of its declaring scope,
     # along with any reason it must stay a lexical that is knowable from
     # the declaration alone.
-    method IMPL-REGISTER-DECL(RakuAST::VarDeclaration::Simple $decl, str $alias-id?) {
-        return Nil unless $decl.scope eq 'my';
-
-        my int $scope-index := self.IMPL-DECLARING-SCOPE-INDEX($decl);
-        return Nil if $scope-index < 0;
-        my $scope-frame := nqp::atpos($!frames, $scope-index);
-
-        my str $declined := '';
-        my str $sigil := $decl.sigil;
-        if $decl.is-hoisted-to-outer {
-            # The declaration's lexpad slot is provided by an outer scope,
-            # as -n/-p do with the compunit mainline, so every access from
-            # the declaring scope crosses a frame boundary.
-            $declined := 'hoisted';
+    method IMPL-REGISTER-DECL(
+      RakuAST::VarDeclaration::Simple $decl,
+                                  str $alias-id?
+    ) {
+        if $decl.scope eq 'my'
+          && (my int $i := self.IMPL-DECLARING-SCOPE-INDEX($decl)) >= 0 {
+            my $frame := nqp::atpos($!frames,$i);
+            my $record := $frame.register(
+              $decl,
+              $decl.is-hoisted-to-outer
+                # The declaration's lexpad slot is provided by an outer scope,
+                # as -n/-p do with the compunit mainline, so every access from
+                # the declaring scope crosses a frame boundary.
+                ?? 'hoisted'
+                !! $decl.twigil
+                  ?? 'twigil'
+                  !! $decl.forced-dynamic
+                       || (nqp::isconcrete($decl.container-descriptor)
+                            && $decl.container-descriptor.dynamic)
+                    # An `is dynamic` trait reaches the descriptor by
+                    # mutation, not through the declaration's own attributes.
+                    ?? 'dynamic'
+                    !! (my str $sigil := $decl.sigil) ne '$'
+                         && $sigil ne '@'
+                         && $sigil ne '%'
+                      # A callable is looked up by name as the callee of
+                      # emitted call ops, so a `&`-sigiled lexical must
+                      # keep its symbol.
+                      ?? 'callable'
+                      !! nqp::not_i(nqp::istype(
+                           $decl,RakuAST::VarDeclaration::Anonymous
+                         )) && nqp::not_i(nqp::iscclass(
+                                 nqp::const::CCLASS_ALPHABETIC,
+                                 $decl.desigilname.canonicalize,
+                                 0
+                               ))
+                        # This keeps punctuation variables such as $/
+                        # addressable by name. An anonymous variable reports
+                        # an empty desigilname, but nothing can look one up,
+                        # so it is exempt.
+                        ?? 'name'
+                        !! nqp::isconcrete($decl.shape)
+                          ?? 'shaped'
+                          !! $decl.num-traits
+                            # A variable trait applies through a Variable
+                            # meta-object whose phaser helper looks the
+                            # variable up by name in the calling frame at
+                            # run time (Variable.willdo), and a custom
+                            # trait_mod can do the same with any variable
+                            # it is handed.
+                            ?? 'trait'
+                            !! nqp::isne_i($i,nqp::elems($!frames) - 1)
+                                 || $decl.creates-block
+                              # The declaration is emitted under a thunk of
+                              # its scope, so its accesses cross a frame
+                              # boundary the scope nesting does not show.
+                              ?? 'thunked'
+                              !! ''
+            );
+            $frame.alias($alias-id, $record) if $alias-id;
         }
-        elsif $decl.twigil ne '' {
-            $declined := 'twigil';
-        }
-        elsif $decl.forced-dynamic {
-            $declined := 'dynamic';
-        }
-        elsif nqp::isconcrete($decl.container-descriptor)
-            && $decl.container-descriptor.dynamic {
-            # An `is dynamic` trait reaches the descriptor by mutation,
-            # not through the declaration's own attributes.
-            $declined := 'dynamic';
-        }
-        elsif $sigil ne '$' && $sigil ne '@' && $sigil ne '%' {
-            # A callable is looked up by name as the callee of emitted
-            # call ops, so a `&`-sigiled lexical must keep its symbol.
-            $declined := 'callable';
-        }
-        elsif !nqp::istype($decl, RakuAST::VarDeclaration::Anonymous)
-            && !nqp::iscclass(nqp::const::CCLASS_ALPHABETIC,
-                $decl.desigilname.canonicalize, 0) {
-            # This keeps punctuation variables such as $/ addressable
-            # by name. An anonymous variable reports an empty
-            # desigilname, but nothing can look one up, so it is
-            # exempt.
-            $declined := 'name';
-        }
-        elsif nqp::isconcrete($decl.shape) {
-            $declined := 'shaped';
-        }
-        elsif $decl.num-traits {
-            # A variable trait applies through a Variable meta-object
-            # whose phaser helper looks the variable up by name in the
-            # calling frame at run time (Variable.willdo), and a custom
-            # trait_mod can do the same with any variable it is handed.
-            $declined := 'trait';
-        }
-        elsif $scope-index != nqp::elems($!frames) - 1 || $decl.creates-block {
-            # The declaration is emitted under a thunk of its scope, so
-            # its accesses cross a frame boundary the scope nesting does
-            # not show.
-            $declined := 'thunked';
-        }
-        my $record := $scope-frame.register($decl, $declined);
-        $scope-frame.alias($alias-id, $record) if $alias-id;
         Nil
     }
 

@@ -1282,10 +1282,12 @@ class RakuAST::IMPL::VarLowering {
     method IMPL-REGISTER-IMPLICIT-LOOKUPS(RakuAST::Node $node) {
         if nqp::istype($node, RakuAST::ImplicitLookups) {
             for $node.get-implicit-lookups {
-                next if nqp::isnull($_);
-                self.IMPL-CHECK-NAME-REACHERS($_);
-                self.IMPL-REGISTER-USE($_)
-                    if nqp::istype($_, RakuAST::Lookup) && $_.is-resolved;
+                unless nqp::isnull($_) {
+                    self.IMPL-CHECK-NAME-REACHERS($_);
+                    self.IMPL-REGISTER-USE($_)
+                      if nqp::istype($_,RakuAST::Lookup)
+                      && $_.is-resolved;
+                }
             }
         }
         Nil
@@ -1298,24 +1300,27 @@ class RakuAST::IMPL::VarLowering {
     # about eligibility is decided from what the walk observes, when
     # the frame pops.
     method IMPL-WALK-FLATTEN-CANDIDATE(RakuAST::Node $body, :$arg?, :$loop?) {
-        my int $shape-ok := nqp::eqaddr($body.WHAT, RakuAST::Block);
-        $shape-ok := 1 if $arg
-            && nqp::eqaddr($body.WHAT, RakuAST::PointyBlock)
-            && !nqp::isnull($body.IMPL-FLATTEN-ARG-DECLARATION);
-        unless $shape-ok
-            && !nqp::isconcrete($body.placeholder-signature)
-            && !$body.has-any-phasers
-            && !$body.custom-args {
-            self.IMPL-WALK($body);
-            return Nil;
+        if (nqp::eqaddr($body.WHAT,RakuAST::Block)
+             || ($arg
+                  && nqp::eqaddr($body.WHAT,RakuAST::PointyBlock)
+                  && nqp::not_i(nqp::isnull($body.IMPL-FLATTEN-ARG-DECLARATION))
+                )
+           )
+          && nqp::not_i(nqp::isconcrete($body.placeholder-signature))
+          && !$body.has-any-phasers
+          && !$body.custom-args {
+            my $frame := self.IMPL-ENTER($body, 1);
+            $frame.mark-flatten-candidate();
+            $frame.mark-flatten-arg()       if $arg;
+            $frame.mark-flatten-loop-body() if $loop;
+            self.IMPL-REGISTER-IMPLICIT-LOOKUPS($body);
+
+            $body.visit-children(-> $child { self.IMPL-WALK($child) });
+            self.IMPL-LEAVE;
         }
-        my $frame := self.IMPL-ENTER($body, 1);
-        $frame.mark-flatten-candidate();
-        $frame.mark-flatten-arg() if $arg;
-        $frame.mark-flatten-loop-body() if $loop;
-        self.IMPL-REGISTER-IMPLICIT-LOOKUPS($body);
-        $body.visit-children(-> $child { self.IMPL-WALK($child) });
-        self.IMPL-LEAVE();
+        else {
+            self.IMPL-WALK($body);
+        }
         Nil
     }
 

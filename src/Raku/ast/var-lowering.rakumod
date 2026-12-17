@@ -1299,7 +1299,7 @@ class RakuAST::IMPL::VarLowering {
     # and no signature that needs the runtime binder. Everything else
     # about eligibility is decided from what the walk observes, when
     # the frame pops.
-    method IMPL-WALK-FLATTEN-CANDIDATE(RakuAST::Node $body, :$arg?, :$loop?) {
+    method IMPL-WALK-FLATTEN-CANDIDATE(RakuAST::Node $body, :$arg, :$loop) {
         if (nqp::eqaddr($body.WHAT,RakuAST::Block)
              || ($arg
                   && nqp::eqaddr($body.WHAT,RakuAST::PointyBlock)
@@ -1310,9 +1310,9 @@ class RakuAST::IMPL::VarLowering {
           && !$body.has-any-phasers
           && !$body.custom-args {
             my $frame := self.IMPL-ENTER($body, 1);
-            $frame.mark-flatten-candidate();
-            $frame.mark-flatten-arg()       if $arg;
-            $frame.mark-flatten-loop-body() if $loop;
+            $frame.mark-flatten-candidate;
+            $frame.mark-flatten-arg       if $arg;
+            $frame.mark-flatten-loop-body if $loop;
             self.IMPL-REGISTER-IMPLICIT-LOOKUPS($body);
 
             $body.visit-children(-> $child { self.IMPL-WALK($child) });
@@ -1328,38 +1328,40 @@ class RakuAST::IMPL::VarLowering {
     # time without a resolved lookup this walk could see. Any of them in
     # a candidate body's flat extent keeps the body a real frame.
     method IMPL-CHECK-FLATTEN-BLOCKERS(RakuAST::Node $node) {
-        my int $n := nqp::elems($!frames);
-        return Nil unless $n;
-        my $top := nqp::atpos($!frames, $n - 1);
-        return Nil unless $top.is-flatten-candidate && !$top.flatten-blocked;
-        if nqp::istype($node, RakuAST::ApplyPrefix) {
-            # temp and let register their restore on the frame of the
-            # code that runs them.
-            my $prefix := $node.prefix;
-            if nqp::istype($prefix, RakuAST::Prefix) {
-                my str $op := $prefix.operator;
-                $top.block-flatten() if $op eq 'temp' || $op eq 'let';
+        my $frames := $!frames;
+
+        if (my int $n := nqp::elems($frames))
+          && (my $top := nqp::atpos($frames,-1)).is-flatten-candidate
+          && !$top.flatten-blocked {
+            if nqp::istype($node,RakuAST::ApplyPrefix) {
+                # temp and let register their restore on the frame of the
+                # code that runs them.
+                if nqp::istype((my $prefix := $node.prefix),RakuAST::Prefix) {
+                    my str $operator := $prefix.operator;
+                    $top.block-flatten
+                      if $operator eq 'temp' || $operator eq 'let';
+                }
             }
-        }
-        elsif nqp::istype($node, RakuAST::Nqp) {
-            # Ops that observe the identity of the running frame, or of
-            # its caller or outer, mean something else once the frame is
-            # gone.
-            my constant FRAME-OPS := nqp::hash(
-                'ctx', 1, 'ctxcaller', 1, 'ctxcallerskipthunks', 1,
-                'ctxouter', 1, 'ctxouterskipthunks', 1,
-                'curcode', 1, 'callercode', 1,
-                'getlexouter', 1, 'getlexcaller', 1, 'getlexdyn', 1,
-                'getlexrel', 1, 'getlexreldyn', 1, 'getlexrelcaller', 1,
-                'savecapture', 1, 'usecapture', 1, 'takedispatcher', 1,
-            );
-            $top.block-flatten() if nqp::existskey(FRAME-OPS, $node.op);
-        }
-        elsif nqp::istype($node, RakuAST::Var::Dynamic) {
-            # A dynamic lookup that did not resolve lexically walks the
-            # caller chain at run time, and that walk starts at the
-            # frame's caller, so removing the frame skips one link.
-            $top.block-flatten();
+            elsif nqp::istype($node,RakuAST::Nqp) {
+                # Ops that observe the identity of the running frame, or of
+                # its caller or outer, mean something else once the frame is
+                # gone.
+                my constant FRAME-OPS := nqp::hash(
+                  'ctx', 0, 'ctxcaller', 0, 'ctxcallerskipthunks', 0,
+                  'ctxouter', 0, 'ctxouterskipthunks', 0,
+                  'curcode', 0, 'callercode', 0,
+                  'getlexouter', 0, 'getlexcaller', 0, 'getlexdyn', 0,
+                  'getlexrel', 0, 'getlexreldyn', 0, 'getlexrelcaller', 0,
+                  'savecapture', 0, 'usecapture', 0, 'takedispatcher', 0
+                );
+                $top.block-flatten if nqp::existskey(FRAME-OPS,$node.op);
+            }
+            elsif nqp::istype($node,RakuAST::Var::Dynamic) {
+                # A dynamic lookup that did not resolve lexically walks the
+                # caller chain at run time, and that walk starts at the
+                # frame's caller, so removing the frame skips one link.
+                $top.block-flatten;
+            }
         }
         Nil
     }

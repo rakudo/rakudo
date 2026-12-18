@@ -474,12 +474,16 @@ role RakuAST::ForLoopImplementation {
     # the map-driven form runs.
     method IMPL-CAN-USE-STATEMENT-FORM(RakuAST::Code $body) {
         my $count := nqp::getattr(
-            nqp::getattr($body.meta-object, Code, '$!signature'),
-            Signature, '$!count');
+          nqp::getattr($body.meta-object,Code,'$!signature'),
+          Signature, '$!count'
+        );
+
         # A slurpy positional or capture parameter makes the count a boxed
         # Inf, and NQP's == compares as integers.
-        nqp::istype($count, Int) && nqp::isconcrete($count) && $count == 1
-            && !$body.has-loop-phasers
+        nqp::istype($count,Int)
+          && nqp::isconcrete($count)
+          && $count == 1
+          && !$body.has-loop-phasers
     }
 
     # The iterator-driven form for a sunk statement-level `for` loop.
@@ -487,14 +491,19 @@ role RakuAST::ForLoopImplementation {
     # `map` method, so a user-supplied `map` override never sees the
     # loop. It only applies when the body takes exactly one argument and
     # has no loop phasers, matching the legacy p6forstmt op.
-    method IMPL-TO-QAST-STATEMENT(RakuAST::IMPL::QASTContext $context,
-            Mu $source-qast, Mu $body-qast, RakuAST::Label $label,
-            Mu $IterationEnd, Mu $Nil, :$flatten-body) {
+    method IMPL-TO-QAST-STATEMENT(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $source-qast,
+                              Mu  $body-qast,
+                  RakuAST::Label  $label,
+                              Mu  $IterationEnd,
+                              Mu  $Nil,
+                                 :$flatten-body
+    ) {
         # Bind the source into a temporary.
         my $for-target-name := QAST::Node.unique('for_target');
-        my $bind-target := QAST::Op.new(
-            :op('bind'),
-            QAST::Var.new( :name($for-target-name), :scope('local'), :decl('var') ),
+        my $bind-target := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($for-target-name), :scope<local>, :decl<var>),
             $source-qast
         );
 
@@ -502,32 +511,26 @@ role RakuAST::ForLoopImplementation {
         # item, except a Slip, which flattens. Wrapping it with
         # `infix:<,>` gives both.
         my $iterator-name := QAST::Node.unique('for_iterator');
-        my $bind-iterator := QAST::Op.new(
-            :op('bind'),
-            QAST::Var.new( :name($iterator-name), :scope('local'), :decl('var') ),
-            QAST::Op.new(
-                :op('callmethod'), :name('iterator'),
-                QAST::Op.new(
-                    :op('if'),
-                    QAST::Op.new(
-                        :op('iscont'),
-                        QAST::Var.new( :name($for-target-name), :scope('local') )
-                    ),
-                    QAST::Op.new(
-                        :op('callstatic'), :name('&infix:<,>'),
-                        QAST::Var.new( :name($for-target-name), :scope('local') )
-                    ),
-                    QAST::Var.new( :name($for-target-name), :scope('local') )
-                )
+        my $bind-iterator := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($iterator-name), :scope<local>, :decl<var>),
+          QAST::Op.new(:op<callmethod>, :name<iterator>,
+            QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<iscont>,
+                QAST::Var.new(:name($for-target-name),:scope<local>)
+              ),
+              QAST::Op.new(:op<callstatic>, :name('&infix:<,>'),
+                QAST::Var.new(:name($for-target-name), :scope<local>)
+              ),
+              QAST::Var.new(:name($for-target-name), :scope<local>)
             )
+          )
         );
 
         $context.ensure-sc($IterationEnd);
         my $iteration-end-name := QAST::Node.unique('for_iterationend');
-        my $bind-iteration-end := QAST::Op.new(
-            :op('bind'),
-            QAST::Var.new( :name($iteration-end-name), :scope('local'), :decl('var') ),
-            QAST::WVal.new( :value($IterationEnd) )
+        my $bind-iteration-end := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($iteration-end-name), :scope<local>, :decl<var>),
+          QAST::WVal.new(:value($IterationEnd))
         );
 
         # Bind the underlying VM code ref of the body so each iteration
@@ -535,50 +538,44 @@ role RakuAST::ForLoopImplementation {
         # body runs inline instead, with the pulled value bound to its
         # argument declaration.
         my int $flatten := nqp::isconcrete($flatten-body);
-        my $block-name := QAST::Node.unique('for_block');
+        my $block-name  := QAST::Node.unique('for_block');
         my $bind-block;
-        unless $flatten {
-            $bind-block := QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($block-name), :scope('local'), :decl('var') ),
-                QAST::Op.new(
-                    :op('getattr'),
-                    $body-qast,
-                    QAST::WVal.new( :value(Code) ),
-                    QAST::SVal.new( :value('$!do') )
-                )
-            );
-        }
+        $bind-block := QAST::Op.new(:op<bind>,
+          QAST::Var.new( :name($block-name), :scope<local>, :decl<var>),
+          QAST::Op.new(:op<getattr>,
+            $body-qast,
+            QAST::WVal.new(:value(Code)),
+            QAST::SVal.new(:value('$!do'))
+          )
+        ) unless $flatten;
 
         # Pull values until IterationEnd, running the body with each one.
         my $iter-val-name := QAST::Node.unique('for_iterval');
         my $body-run := $flatten
-            ?? $flatten-body.IMPL-QAST-FLATTENED-WITH-ARG($context,
-                QAST::Var.new( :name($iter-val-name), :scope('local') ))
-            !! QAST::Op.new(
-                :op('call'),
-                QAST::Var.new( :name($block-name), :scope('local') ),
-                QAST::Var.new( :name($iter-val-name), :scope('local') )
-            );
-        my $loop := QAST::Op.new(
-            :op('until'),
-            QAST::Op.new(
-                :op('eqaddr'),
-                QAST::Op.new(
-                    :op('decont'),
-                    QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new( :name($iter-val-name), :scope('local'), :decl('var') ),
-                        QAST::Op.new(
-                            :op('callmethod'), :name('pull-one'),
-                            QAST::Var.new( :name($iterator-name), :scope('local') )
-                        )
-                    )
-                ),
-                QAST::Var.new( :name($iteration-end-name), :scope('local') )
+          ?? $flatten-body.IMPL-QAST-FLATTENED-WITH-ARG(
+               $context,
+               QAST::Var.new(:name($iter-val-name), :scope<local>)
+             )
+          !! QAST::Op.new(:op<call>,
+               QAST::Var.new(:name($block-name), :scope<local>),
+               QAST::Var.new(:name($iter-val-name), :scope<local>)
+             );
+
+        my $loop := QAST::Op.new(:op<until>,
+          QAST::Op.new(:op<eqaddr>,
+            QAST::Op.new(:op<decont>,
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name($iter-val-name), :scope<local>, :decl<var>),
+                QAST::Op.new(:op<callmethod>, :name<pull-one>,
+                  QAST::Var.new(:name($iterator-name), :scope<local>)
+                )
+              )
             ),
-            $body-run
+            QAST::Var.new(:name($iteration-end-name), :scope<local>)
+          ),
+          $body-run
         );
+
         if $label {
             my $label-qast := $label.IMPL-LOOKUP-QAST($context);
             $label-qast.named('label');
@@ -586,61 +583,69 @@ role RakuAST::ForLoopImplementation {
         }
 
         $context.ensure-sc($Nil);
-        my $stmts := QAST::Stmts.new( $bind-target, $bind-iterator, $bind-iteration-end );
+        my $stmts := QAST::Stmts.new(
+          $bind-target, $bind-iterator, $bind-iteration-end
+        );
         $stmts.push($bind-block) unless $flatten;
         $stmts.push($loop);
-        $stmts.push(QAST::WVal.new( :value($Nil) ));
+        $stmts.push(QAST::WVal.new(:value($Nil)));
         self.IMPL-SET-NODE($stmts, :key)
     }
 
     # The most general, least optimized, form for a `for` loop, which
     # delegates to `map`.
-    method IMPL-TO-QAST-GENERAL(RakuAST::IMPL::QASTContext $context, str $mode,
-            str $after-mode, Mu $source-qast, Mu $body-qast, RakuAST::Label $label) {
+    method IMPL-TO-QAST-GENERAL(
+      RakuAST::IMPL::QASTContext $context,
+                             str $mode,
+                             str $after-mode,
+                              Mu $source-qast,
+                              Mu $body-qast,
+                  RakuAST::Label $label
+    ) {
         # Bind the source into a temporary.
         my $for-list-name := QAST::Node.unique('for-list');
-        my $bind-source := QAST::Op.new(
-            :op('bind'),
-            QAST::Var.new( :name($for-list-name), :scope('local'), :decl('var') ),
-            $source-qast
+        my $bind-source := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($for-list-name), :scope<local>, :decl<var>),
+          $source-qast
         );
 
         # Produce the map call. A source in a container iterates as a single
         # item, except a Slip, which flattens. Wrapping it with `infix:<,>`
         # gives both: `($x,)` is one element for an ordinary value and the
         # flattened elements for a Slip.
-        my $map-call := QAST::Op.new(
-            :op('if'),
-            QAST::Op.new( :op('iscont'), QAST::Var.new( :name($for-list-name), :scope('local') ) ),
-            QAST::Op.new(
-                :op<callmethod>, :name<map>,
-                QAST::Op.new(
-                    :op<callstatic>, :name('&infix:<,>'),
-                    QAST::Var.new( :name($for-list-name), :scope('local') )
-                ),
-                $body-qast
+        my $map-call := QAST::Op.new(:op<if>,
+          QAST::Op.new(:op<iscont>,
+            QAST::Var.new(:name($for-list-name), :scope<local>)
+          ),
+          QAST::Op.new(:op<callmethod>, :name<map>,
+            QAST::Op.new(:op<callstatic>, :name('&infix:<,>'),
+              QAST::Var.new(:name($for-list-name), :scope<local>)
             ),
-            QAST::Op.new(
-                :op<callmethod>, :name<map>,
-                QAST::Op.new(
-                    :op<callmethod>, :name($mode),
-                    QAST::Var.new( :name($for-list-name), :scope('local') )
-                ),
-                $body-qast
-            )
+            $body-qast
+          ),
+          QAST::Op.new(:op<callmethod>, :name<map>,
+            QAST::Op.new(:op<callmethod>, :name($mode),
+              QAST::Var.new( :name($for-list-name), :scope<local>)
+            ),
+            $body-qast
+          )
         );
+
         if $label {
             my $label-qast := $label.IMPL-LOOKUP-QAST($context);
             $label-qast.named('label');
-            $map-call[1].push($label-qast);
-            $map-call[2].push($label-qast);
+            nqp::atpos($map-call,1).push($label-qast);
+            nqp::atpos($map-call,2).push($label-qast);
         }
 
         # Apply after mode to the map result, and we're done.
         self.IMPL-SET-NODE(
-            QAST::Stmts.new(
-                $bind-source,
-                QAST::Op.new( :op<callmethod>, :name($after-mode), $map-call )), :key)
+          QAST::Stmts.new(
+            $bind-source,
+            QAST::Op.new(:op<callmethod>, :name($after-mode), $map-call)
+          ),
+          :key
+        )
     }
 }
 
@@ -816,7 +821,7 @@ class RakuAST::StatementList
                             QAST::SVal.new(:value("$id ($file line $line)\n$code\n")),
                             QAST::SVal.new(:value('utf8')),
                             QAST::Op.new(
-                                :op('callmethod'), :name('new'),
+                                :op<callmethod>, :name('new'),
                                 QAST::WVal.new( :value($Blob) )
                             )
                         )
@@ -951,7 +956,7 @@ class RakuAST::SemiList
         else {
             my $comma := self.get-implicit-lookups[0];
             my $name := $comma.is-resolved ?? $comma.resolution.lexical-name !! '&infix:<,>';
-            my $list := QAST::Op.new(:op('call'), :$name);
+            my $list := QAST::Op.new(:op<call>, :$name);
             for @statements {
                 $list.push($_.IMPL-TO-QAST($context));
             }
@@ -1000,7 +1005,7 @@ class RakuAST::StatementSequence
         }
         elsif $n == 0 {
             my $name := self.get-implicit-lookups[0].resolution.lexical-name;
-            QAST::Op.new(:op('call'), :$name);
+            QAST::Op.new(:op<call>, :$name);
         }
         else {
             my $stmts := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
@@ -1250,17 +1255,17 @@ class RakuAST::Statement::Expression
                     my str $tr  := QAST::Node.unique('sink_result');
                     $qast.unshift(QAST::Var.new(:name($tc), :scope<local>));
                     $qast := QAST::Stmts.new(
-                        QAST::Op.new(:op('bind'),
+                        QAST::Op.new(:op<bind>,
                             QAST::Var.new(:name($tc), :scope<local>, :decl<var>), $callee),
-                        QAST::Op.new(:op('bind'),
+                        QAST::Op.new(:op<bind>,
                             QAST::Var.new(:name($tr), :scope<local>, :decl<var>), $qast),
                         QAST::Op.new(:op('p6sink'),
-                            QAST::Op.new(:op('if'),
+                            QAST::Op.new(:op<if>,
                                 QAST::Op.new(:op('can'),
                                     QAST::Var.new(:name($tc), :scope<local>),
                                     QAST::SVal.new(:value('rw'))),
                                 QAST::Var.new(:name($tr), :scope<local>),
-                                QAST::Op.new(:op('decont'),
+                                QAST::Op.new(:op<decont>,
                                     QAST::Var.new(:name($tr), :scope<local>)))));
                 }
                 else {
@@ -1907,7 +1912,7 @@ class RakuAST::Statement::Loop
         my $qast := QAST::Stmts.new;
         for @next-phasers {
             $context.ensure-sc($_);
-            $qast.push(QAST::Op.new(:op('call'), QAST::WVal.new(:value($_))));
+            $qast.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
         }
         $qast
     }
@@ -1919,7 +1924,7 @@ class RakuAST::Statement::Loop
         my $body := $!body.meta-object;
         $context.ensure-sc($body);
         QAST::Op.new(
-            :op('callmethod'), :name('callable_for_phaser'),
+            :op<callmethod>, :name('callable_for_phaser'),
             QAST::WVal.new(:value($body)),
             QAST::SVal.new(:value('NEXT'))
         )
@@ -1983,7 +1988,7 @@ class RakuAST::Statement::Loop
             if @next-phasers {
                 for @next-phasers {
                     $context.ensure-sc($_);
-                    @post.push(QAST::Op.new(:op('call'), QAST::WVal.new(:value($_))));
+                    @post.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
                 }
             }
             if $!increment {
@@ -2015,7 +2020,7 @@ class RakuAST::Statement::Loop
                 my $last-qast := QAST::Stmts.new;
                 for @last-phasers {
                     $context.ensure-sc($_);
-                    $last-qast.push(QAST::Op.new(:op('call'), QAST::WVal.new(:value($_))));
+                    $last-qast.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
                 }
                 $wrapper.push($guard-last
                   ?? QAST::Op.new(:op<if>,
@@ -2033,7 +2038,7 @@ class RakuAST::Statement::Loop
         elsif ($!condition || $!increment) {
             my $Seq := self.get-implicit-lookups[1].IMPL-TO-QAST($context);
             if $!unconditional {
-                my $loop-qast := QAST::Op.new(:op('callmethod'), :name('from-loop'),
+                my $loop-qast := QAST::Op.new(:op<callmethod>, :name('from-loop'),
                     $Seq,
                     $!body.IMPL-TO-QAST($context),
                 );
@@ -2219,16 +2224,16 @@ class RakuAST::Statement::Given
             my $source-name := QAST::Node.unique('given_source');
             return QAST::Stmts.new(
                 QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :name($source-name), :scope('local'), :decl('var') ),
+                    :op<bind>,
+                    QAST::Var.new( :name($source-name), :scope<local>, :decl<var> ),
                     $!source.IMPL-TO-QAST($context)
                 ),
                 $!body.IMPL-QAST-FLATTENED-WITH-ARG($context,
-                    QAST::Var.new( :name($source-name), :scope('local') ))
+                    QAST::Var.new( :name($source-name), :scope<local> ))
             );
         }
         QAST::Op.new(
-            :op('call'),
+            :op<call>,
             $!body.IMPL-TO-QAST($context),
             $!source.IMPL-TO-QAST($context)
         )
@@ -2350,15 +2355,15 @@ class RakuAST::Statement::When
                         ?? self.IMPL-JUNCTION-TYPEMATCH-QAST($context, $topic-qast,
                             $!juncmatch-data, $!juncmatch-junction, 0)
                         !! QAST::Op.new(
-                            :op('callmethod'), :name('ACCEPTS'),
+                            :op<callmethod>, :name('ACCEPTS'),
                             $!condition.IMPL-TO-QAST($context),
                             $topic-qast
                         );
         QAST::Op.new(
-            :op('if'),
+            :op<if>,
             $sm-qast,
             self.IMPL-WRAP-WHEN-OR-DEFAULT($context,
-                QAST::Op.new( :op('call'), $!body.IMPL-TO-QAST($context) )
+                QAST::Op.new( :op<call>, $!body.IMPL-TO-QAST($context) )
             ))
     }
 
@@ -2465,7 +2470,7 @@ class RakuAST::Statement::Default
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         self.IMPL-WRAP-WHEN-OR-DEFAULT($context,
-            QAST::Op.new( :op('call'), $!body.IMPL-TO-QAST($context) )
+            QAST::Op.new( :op<call>, $!body.IMPL-TO-QAST($context) )
         )
     }
 
@@ -3144,7 +3149,7 @@ class RakuAST::Statement::Require
             my $short-name := self.IMPL-SHORT-NAME($context);
             $short-name.named('short-name');
             my $spec := QAST::Op.new(
-                :op('callmethod'), :name('new'),
+                :op<callmethod>, :name('new'),
                 QAST::WVal.new(:value($depspec)),
                 $short-name,
             );
@@ -3165,9 +3170,9 @@ class RakuAST::Statement::Require
                 $i := $i + 1;
             }
             $compunit-qast := QAST::Op.new(
-                :op('callmethod'), :name('need'),
+                :op<callmethod>, :name('need'),
                 QAST::Op.new(
-                    :op('callmethod'), :name('head'),
+                    :op<callmethod>, :name('head'),
                     QAST::WVal.new(:value($registry)),
                 ),
                 $spec,
@@ -3176,13 +3181,13 @@ class RakuAST::Statement::Require
         else {
             my $file-qast := ($file // $!file.IMPL-TO-QAST($context));
             $compunit-qast := QAST::Op.new(
-                :op('callmethod'), :name('load'),
+                :op<callmethod>, :name('load'),
                 QAST::Op.new(
-                    :op('callmethod'), :name('head'),
+                    :op<callmethod>, :name('head'),
                     QAST::WVal.new(:value($registry)),
                 ),
                 QAST::Op.new(
-                    :op('callmethod'), :name('IO'),
+                    :op<callmethod>, :name('IO'),
                     $file-qast,
                 ),
             );
@@ -3190,9 +3195,9 @@ class RakuAST::Statement::Require
 
         my $require-qast := QAST::Op.new(:op<call>, :name<&REQUIRE_IMPORT>, $compunit-qast);
         # A list of the components of the pre-existing outer symbols name (if any)
-        my $existing-path := QAST::Var.new( :name('Any'), :scope('lexical') );
+        my $existing-path := QAST::Var.new( :name('Any'), :scope<lexical> );
         # The top level package object of the  pre-existing outer package (if any)
-        my $top-existing := QAST::Var.new( :name('Any'), :scope('lexical') );
+        my $top-existing := QAST::Var.new( :name('Any'), :scope<lexical> );
         # The name of the lexical stub we insert (if any)
         my $lexical-stub;
         if $!module-name && !$!module-name.is-indirect-lookup() {
@@ -3226,7 +3231,7 @@ class RakuAST::Statement::Require
         }
         $require-qast.push($existing-path);
         $require-qast.push($top-existing);
-        $require-qast.push($lexical-stub // QAST::Var.new( :name('Any'), :scope('lexical') ));
+        $require-qast.push($lexical-stub // QAST::Var.new( :name('Any'), :scope<lexical> ));
         if $!module-name && $!module {
             my $scalar := $!module.compile-time-value;
             $context.ensure-sc($scalar);

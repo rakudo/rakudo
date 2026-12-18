@@ -6,7 +6,6 @@ role RakuAST::Blorst {
     }
 }
 
-
 # Something that can be the target of a contextualizer.
 role RakuAST::Contextualizable {}
 
@@ -21,14 +20,12 @@ class RakuAST::Label
 
     method new(str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Label, '$!name', $name);
+        nqp::bindattr_s($obj,RakuAST::Label,'$!name',$name);
         $obj
     }
 
     method default-scope() { 'my' }
-
     method allowed-scopes() { ['my'] }
-
     method lexical-name() { $!name }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -41,6 +38,7 @@ class RakuAST::Label
         my int $line;
         my str $prematch  := '';
         my str $postmatch := '';
+
         my $origin := self.origin;
         if nqp::isconcrete($origin) && nqp::isconcrete($origin.source) {
             my $source   := $origin.source;
@@ -57,16 +55,15 @@ class RakuAST::Label
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         my $label := self.meta-object;
         $context.ensure-sc($label);
-        QAST::Var.new(
-            :scope('lexical'), :decl('static'), :name($!name),
-            :value($label)
+        QAST::Var.new(:name($!name), :scope<lexical>, :decl<static>,
+          :value($label)
         )
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $label := self.meta-object;
         $context.ensure-sc($label);
-        QAST::WVal.new( :value($label) )
+        QAST::WVal.new(:value($label))
     }
 }
 
@@ -85,12 +82,12 @@ class RakuAST::Statement
     has Mu $!doc-blocks;
 
     method set-labels(List $labels) {
-        nqp::bindattr(self, RakuAST::Statement, '$!labels',
+        nqp::bindattr(self,RakuAST::Statement,'$!labels',
           $labels ?? self.IMPL-UNWRAP-LIST($labels) !! []);
         Nil
     }
     method add-label(RakuAST::Label $label) {
-        nqp::push($!labels, $label);
+        nqp::push($!labels,$label);
         Nil
     }
     method labels() { self.IMPL-WRAP-LIST($!labels) }
@@ -102,19 +99,20 @@ class RakuAST::Statement
     # rather than claimed by the first statement completed inside it.
     method attach-doc-blocks() {
         my @collected := $*DOC-BLOCKS-COLLECTED;
+
         if nqp::elems(@collected) {
             my $list-mark := $*STATEMENT-LIST-MARK;
             my $my-id     := self.statement-id;
             my @mine;
             my @keep;
             for @collected {
-                my $mark := nqp::atpos($_, 0);
+                my $mark := nqp::atpos($_,0);
                 $mark >= $list-mark && $mark < $my-id
-                  ?? nqp::push(@mine, nqp::atpos($_, 1))
-                  !! nqp::push(@keep, $_);
+                  ?? nqp::push(@mine,nqp::atpos($_, 1))
+                  !! nqp::push(@keep,$_);
             }
             if nqp::elems(@mine) {
-                nqp::bindattr(self, RakuAST::Statement, '$!doc-blocks', @mine);
+                nqp::bindattr(self,RakuAST::Statement,'$!doc-blocks',@mine);
                 $*DOC-BLOCKS-COLLECTED := @keep;
             }
         }
@@ -125,7 +123,7 @@ class RakuAST::Statement
     # statement prefix, where claimed blocks would never reach one.
     method take-doc-blocks() {
         my $blocks := $!doc-blocks;
-        nqp::bindattr(self, RakuAST::Statement, '$!doc-blocks', nqp::null);
+        nqp::bindattr(self,RakuAST::Statement,'$!doc-blocks',nqp::null);
         $blocks
     }
 
@@ -142,11 +140,11 @@ class RakuAST::Statement
     }
 
     method set-statement-id(int $statement-id) {
-        nqp::bindattr_i(self, RakuAST::Statement, '$!statement-id', $statement-id);
+        nqp::bindattr_i(self,RakuAST::Statement,'$!statement-id',$statement-id);
     }
 
     method set-trace(Bool $trace) {
-        nqp::bindattr_i(self, RakuAST::Statement, '$!trace', $trace ?? 1 !! 0);
+        nqp::bindattr_i(self,RakuAST::Statement,'$!trace',$trace ?? 1 !! 0);
     }
 
     method visit-labels(Code $visitor) {
@@ -156,27 +154,26 @@ class RakuAST::Statement
         Nil
     }
 
-    method IMPL-DISCARD-RESULT() {
-        False
-    }
+    method IMPL-DISCARD-RESULT() { False }
 
-    method IMPL-WRAP-WHEN-OR-DEFAULT(RakuAST::IMPL::QASTContext $context, Mu $qast) {
-        my $succeed-qast := QAST::Op.new( :op('call'), :name('&succeed'), $qast );
-        QAST::Op.new(
-            :op('handle'),
-            $succeed-qast,
-            'PROCEED',
-            QAST::Op.new(
-                :op('getpayload'),
-                QAST::Op.new( :op('exception') )
-            )
+    method IMPL-WRAP-WHEN-OR-DEFAULT(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+
+        QAST::Op.new(:op<handle>,
+          QAST::Op.new(:op<call>, :name<&succeed>, $qast),
+          'PROCEED',
+          QAST::Op.new(:op<getpayload>,
+            QAST::Op.new(:op<exception>)
+          )
         )
     }
 
     method as-block() {
-        RakuAST::Block.new:
-            :body(RakuAST::Blockoid.new:
-                RakuAST::StatementList.new: self)
+        RakuAST::Block.new(
+          :body(RakuAST::Blockoid.new(RakuAST::StatementList.new(self)))
+        )
     }
 }
 
@@ -187,23 +184,39 @@ role RakuAST::ImplicitBlockSemanticsProvider {
 }
 
 role RakuAST::ForLoopImplementation {
-    method IMPL-FOR-QAST(RakuAST::IMPL::QASTContext $context, str $mode,
-            str $after-mode, Mu $source-qast, Mu $body-qast, RakuAST::Label $label?) {
+    method IMPL-FOR-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                             str $mode,
+                             str $after-mode,
+                              Mu $source-qast,
+                              Mu $body-qast,
+                  RakuAST::Label $label?
+    ) {
         # TODO various optimized forms are possible here
-        self.IMPL-TO-QAST-GENERAL($context, $mode, $after-mode, $source-qast,
-            $body-qast, $label // RakuAST::Label)
+        self.IMPL-TO-QAST-GENERAL(
+          $context, $mode, $after-mode, $source-qast, $body-qast,
+          $label // RakuAST::Label
+        )
     }
 
     # Strip parentheses that are pure syntactic grouping around a single
     # expression, returning the expression inside.
     method IMPL-UNWRAP-RANGE-EXPRESSION(Mu $node) {
         my $expr := $node;
-        while nqp::istype($expr, RakuAST::Circumfix::Parentheses) {
-            my @statements := self.IMPL-UNWRAP-LIST($expr.semilist.statements);
-            last unless nqp::elems(@statements) == 1
-                && nqp::istype(@statements[0], RakuAST::Statement::Expression);
-            $expr := @statements[0].expression;
-        }
+        nqp::while(
+          nqp::istype($expr,RakuAST::Circumfix::Parentheses)
+            && nqp::iseq_i(
+                 nqp::elems((my @statements :=
+                     self.IMPL-UNWRAP-LIST($expr.semilist.statements)
+                 )),
+                 1
+               )
+            && nqp::istype(
+                 (my $next := nqp::atpos(@statements,0)),
+                 RakuAST::Statement::Expression
+               ),
+          ($expr := $next.expression)
+        );
         $expr
     }
 
@@ -213,30 +226,38 @@ role RakuAST::ForLoopImplementation {
     # call on any of them. Returns Nil for any other shape.
     method IMPL-RANGE-FOR-OPERATOR(Mu $source) {
         my $expr := self.IMPL-UNWRAP-RANGE-EXPRESSION($source);
-        if nqp::istype($expr, RakuAST::ApplyPostfix)
-            && nqp::istype($expr.postfix, RakuAST::Call::Method)
-            && $expr.postfix.name.canonicalize eq 'reverse'
-            && !(nqp::isconcrete($expr.postfix.args) && $expr.postfix.args.arity) {
+
+        if nqp::istype($expr,RakuAST::ApplyPostfix)
+          && nqp::istype((my $postfix := $expr.postfix),RakuAST::Call::Method)
+          && $postfix.name.canonicalize eq 'reverse'
+          && !(nqp::isconcrete($postfix.args) && $postfix.args.arity) {
             $expr := self.IMPL-UNWRAP-RANGE-EXPRESSION($expr.operand);
         }
-        if nqp::istype($expr, RakuAST::ApplyInfix)
-            && nqp::istype($expr.infix, RakuAST::Infix) {
-            my str $op := $expr.infix.operator;
-            return $expr.infix
-                if $op eq '..' || $op eq '..^' || $op eq '^..' || $op eq '^..^';
+
+        if nqp::istype($expr,RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infix) {
+            my constant RANGEOPS := nqp::hash(
+              '..', 0, '..^', 0, '^..', 0, '^..^', 0
+            );
+            nqp::existskey(RANGEOPS,$infix.operator)
+              ?? $infix
+              !! Nil
         }
-        elsif nqp::istype($expr, RakuAST::ApplyListInfix)
-            && nqp::istype($expr.infix, RakuAST::Infix)
-            && $expr.infix.operator eq '...' {
-            return $expr.infix
-                if nqp::elems(self.IMPL-UNWRAP-LIST($expr.operands)) == 2;
+        elsif nqp::istype($expr,RakuAST::ApplyListInfix)
+          && nqp::istype((my $linfix := $expr.infix),RakuAST::Infix)
+          && $linfix.operator eq '...' {
+            nqp::iseq_i(nqp::elems(self.IMPL-UNWRAP-LIST($expr.operands)),2)
+              ?? $linfix
+              !! Nil
         }
         elsif nqp::istype($expr, RakuAST::ApplyPrefix)
-            && nqp::istype($expr.prefix, RakuAST::Prefix)
-            && $expr.prefix.operator eq '^' {
-            return $expr.prefix;
+          && nqp::istype((my $prefix := $expr.prefix),RakuAST::Prefix)
+          && $prefix.operator eq '^' {
+            $prefix
         }
-        Nil
+        else {
+            Nil
+        }
     }
 
     # QAST for one bound of a lowered range loop: an integer known at
@@ -244,32 +265,45 @@ role RakuAST::ForLoopImplementation {
     # adjustment folded in. Returns Mu for a bound that cannot be turned
     # into a native int without changing behaviour. Compile-time values
     # stay within 32 bits so the loop's native arithmetic cannot overflow.
-    method IMPL-RANGE-BOUND-QAST(RakuAST::IMPL::QASTContext $context, Mu $node, int $extra) {
+    method IMPL-RANGE-BOUND-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $node,
+                             int $extra
+    ) {
         if $node.has-compile-time-value {
             my $value := nqp::decont($node.maybe-compile-time-value);
-            if nqp::istype($value, Int) && nqp::isconcrete($value) {
+            if nqp::istype($value,Int) && nqp::isconcrete($value) {
                 my num $test := nqp::tonum_I($value) + $extra;
-                if $test > -2147483648e0 && $test < 2147483647e0 {
-                    return QAST::IVal.new(
-                        :value(nqp::add_i(nqp::unbox_i($value), $extra)));
-                }
+                $test > -2147483648e0 && $test < 2147483647e0
+                  ?? QAST::IVal.new(
+                       :value(nqp::add_i(nqp::unbox_i($value),$extra))
+                     )
+                  !! Mu
+            }
+            else {
+                Mu
             }
         }
-        elsif nqp::istype($node, RakuAST::Var::Lexical) && $node.is-resolved
-            && nqp::objprimspec($node.return-type) == 1 {
+        elsif nqp::istype($node,RakuAST::Var::Lexical)
+          && $node.is-resolved
+          && nqp::objprimspec($node.return-type) == 1 {
             my $qast := $node.IMPL-TO-QAST($context);
-            return $extra
-                ?? QAST::Op.new( :op<add_i>, :returns(int),
-                     $qast, QAST::IVal.new( :value($extra) ) )
-                !! $qast;
+            $extra
+              ?? QAST::Op.new(:op<add_i>, :returns(int),
+                   $qast,
+                   QAST::IVal.new(:value($extra))
+                 )
+              !! $qast
         }
-        Mu
+        else {
+            Mu
+        }
     }
 
     # Whether a sequence bound is a plain Int and nothing more derived.
     method IMPL-SEQUENCE-BOUND-IS-INT(Mu $node) {
         $node.has-compile-time-value
-            && nqp::eqaddr(nqp::what(nqp::decont($node.maybe-compile-time-value)), Int)
+          && nqp::eqaddr(nqp::decont($node.maybe-compile-time-value).WHAT,Int)
     }
 
     # The native counting loop for a sunk statement-level `for` over an
@@ -278,17 +312,23 @@ role RakuAST::ForLoopImplementation {
     # start while this declines it. Steps a native int from start to
     # end and calls the body with it, never building the Range or Seq
     # or its iterator. Returns Mu when a bound disqualifies; the caller
-    # then falls back to the iterator form. The caller has already verified the operator is the CORE one
-    # via the optimize pass and that the body is a simple one-argument
-    # block with no phasers.
-    method IMPL-TO-QAST-RANGE(RakuAST::IMPL::QASTContext $context,
-            Mu $source, Mu $body-qast, Mu $Nil, :$flatten-body) {
+    # then falls back to the iterator form. The caller has already verified
+    # the operator is the CORE one via the optimize pass and that the body
+    # is a simple one-argument block with no phasers.
+    method IMPL-TO-QAST-RANGE(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $source,
+                              Mu  $body-qast,
+                              Mu  $Nil,
+                                 :$flatten-body
+    ) {
         my $expr := self.IMPL-UNWRAP-RANGE-EXPRESSION($source);
         my int $reverse;
-        if nqp::istype($expr, RakuAST::ApplyPostfix)
-            && nqp::istype($expr.postfix, RakuAST::Call::Method)
-            && $expr.postfix.name.canonicalize eq 'reverse'
-            && !(nqp::isconcrete($expr.postfix.args) && $expr.postfix.args.arity) {
+
+        if nqp::istype($expr,RakuAST::ApplyPostfix)
+          && nqp::istype((my $postfix := $expr.postfix),RakuAST::Call::Method)
+          && $postfix.name.canonicalize eq 'reverse'
+            && !(nqp::isconcrete($postfix.args) && $postfix.args.arity) {
             $reverse := 1;
             $expr := self.IMPL-UNWRAP-RANGE-EXPRESSION($expr.operand);
         }
@@ -298,29 +338,31 @@ role RakuAST::ForLoopImplementation {
         my int $start-extra;
         my int $end-extra;
         my int $sequence;
-        if nqp::istype($expr, RakuAST::ApplyInfix)
-            && nqp::istype($expr.infix, RakuAST::Infix) {
-            my str $op := $expr.infix.operator;
+        if nqp::istype($expr,RakuAST::ApplyInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infix) {
+            my str $op := $infix.operator;
             return Mu
-                unless $op eq '..' || $op eq '..^' || $op eq '^..' || $op eq '^..^';
-            $start-extra := 1 if $op eq '^..' || $op eq '^..^';
-            $end-extra := -1 if $op eq '..^' || $op eq '^..^';
-            $start-node := $expr.left;
-            $end-node := $expr.right;
+              unless $op eq '..' || $op eq '..^' || $op eq '^..' || $op eq '^..^';
+            $start-node  := $expr.left;
+            $start-extra :=  1 if $op eq '^..' || $op eq '^..^';
+            $end-extra   := -1 if $op eq '..^' || $op eq '^..^';
+            $end-node    := $expr.right;
         }
-        elsif nqp::istype($expr, RakuAST::ApplyListInfix)
-            && nqp::istype($expr.infix, RakuAST::Infix)
-            && $expr.infix.operator eq '...' {
+        elsif nqp::istype($expr,RakuAST::ApplyListInfix)
+          && nqp::istype((my $linfix := $expr.infix),RakuAST::Infix)
+          && $linfix.operator eq '...' {
+
             my @operands := self.IMPL-UNWRAP-LIST($expr.operands);
             return Mu unless nqp::elems(@operands) == 2;
-            $sequence := 1;
-            $start-node := @operands[0];
-            $end-node := @operands[1];
+
+            $sequence   := 1;
+            $start-node := nqp::atpos(@operands,0);
+            $end-node   := nqp::atpos(@operands,1);
         }
-        elsif nqp::istype($expr, RakuAST::ApplyPrefix)
-            && nqp::istype($expr.prefix, RakuAST::Prefix)
-            && $expr.prefix.operator eq '^' {
-            $end-node := $expr.operand;
+        elsif nqp::istype($expr,RakuAST::ApplyPrefix)
+          && nqp::istype((my $prefix := $expr.prefix),RakuAST::Prefix)
+          && $prefix.operator eq '^' {
+            $end-node  := $expr.operand;
             $end-extra := -1;
         }
         else {
@@ -328,11 +370,13 @@ role RakuAST::ForLoopImplementation {
         }
 
         my $start-qast := $start-node
-            ?? self.IMPL-RANGE-BOUND-QAST($context, $start-node, $start-extra)
-            !! QAST::IVal.new( :value(0) );
-        return Mu if $start-qast =:= Mu;
-        my $end-qast := self.IMPL-RANGE-BOUND-QAST($context, $end-node, $end-extra);
-        return Mu if $end-qast =:= Mu;
+          ?? self.IMPL-RANGE-BOUND-QAST($context, $start-node, $start-extra)
+          !! QAST::IVal.new;
+        return Mu if nqp::eqaddr($start-qast,Mu);
+
+        my $end-qast :=
+          self.IMPL-RANGE-BOUND-QAST($context, $end-node, $end-extra);
+        return Mu if nqp::eqaddr($end-qast,Mu);
 
         my int $step := 1;
         if $sequence {
@@ -343,17 +387,19 @@ role RakuAST::ForLoopImplementation {
             # endpoints with .succ, so a Bool, an enum, or an allomorph
             # yields elements of its own type and steps by its own
             # succession.
-            return Mu unless nqp::istype($start-qast, QAST::IVal)
-                && nqp::istype($end-qast, QAST::IVal)
-                && self.IMPL-SEQUENCE-BOUND-IS-INT($start-node)
-                && self.IMPL-SEQUENCE-BOUND-IS-INT($end-node);
+
+            return Mu unless nqp::istype($start-qast,QAST::IVal)
+              && nqp::istype($end-qast,QAST::IVal)
+              && self.IMPL-SEQUENCE-BOUND-IS-INT($start-node)
+              && self.IMPL-SEQUENCE-BOUND-IS-INT($end-node);
             $step := -1 if $start-qast.value > $end-qast.value;
         }
+
         if $reverse {
-            my $swap := $start-qast;
+            my $swap    := $start-qast;
             $start-qast := $end-qast;
-            $end-qast := $swap;
-            $step := -$step;
+            $end-qast   := $swap;
+            $step       := -$step;
         }
 
         # Bind the iteration and end values into native int temporaries,
@@ -362,58 +408,63 @@ role RakuAST::ForLoopImplementation {
         my $it-name     := QAST::Node.unique('range_it');
         my $last-name   := QAST::Node.unique('range_last');
         my $callee-name := QAST::Node.unique('range_callee');
-        my $bind-it := QAST::Op.new( :op<bind>,
-            QAST::Var.new(
-                :name($it-name), :scope<local>, :decl<var>, :returns(int) ),
-            nqp::istype($start-qast, QAST::IVal)
-                ?? QAST::IVal.new( :value($start-qast.value - $step) )
-                !! QAST::Op.new( :op<sub_i>, :returns(int),
-                     $start-qast, QAST::IVal.new( :value($step) ) )
+        my $bind-it := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($it-name), :scope<local>, :decl<var>,
+            :returns(int)
+          ),
+          nqp::istype($start-qast,QAST::IVal)
+            ?? QAST::IVal.new(:value($start-qast.value - $step))
+            !! QAST::Op.new(:op<sub_i>, :returns(int),
+                 $start-qast,
+                 QAST::IVal.new(:value($step))
+               )
         );
-        my $bind-last := QAST::Op.new( :op<bind>,
-            QAST::Var.new(
-                :name($last-name), :scope<local>, :decl<var>, :returns(int) ),
-            $end-qast
+        my $bind-last := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($last-name), :scope<local>, :decl<var>,
+            :returns(int)
+          ),
+          $end-qast
         );
+
         my int $flatten := nqp::isconcrete($flatten-body);
         my $bind-callee;
-        unless $flatten {
-            $bind-callee := QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($callee-name), :scope<local>, :decl<var> ),
-                $body-qast
-            );
-        }
+        $bind-callee := QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($callee-name), :scope<local>, :decl<var>),
+          $body-qast
+        ) unless $flatten;
 
         # Step the iteration value and run the body with it while it is
         # on the start side of the end value: inline when the body
         # flattens, as a call otherwise.
         my $body-run := $flatten
-            ?? $flatten-body.IMPL-QAST-FLATTENED-WITH-ARG($context,
-                QAST::Var.new( :name($it-name), :scope<local>, :returns(int) ))
-            !! QAST::Op.new( :op<call>,
-                QAST::Var.new( :name($callee-name), :scope<local> ),
-                QAST::Var.new( :name($it-name), :scope<local>, :returns(int) )
-            );
-        my $loop := QAST::Op.new( :op<while>,
-            QAST::Op.new(
-                :op($step < 0 ?? 'isge_i' !! 'isle_i'),
-                QAST::Op.new( :op<bind>,
-                    QAST::Var.new( :name($it-name), :scope<local>, :returns(int) ),
-                    QAST::Op.new( :op<add_i>, :returns(int),
-                        QAST::Var.new( :name($it-name), :scope<local>, :returns(int) ),
-                        QAST::IVal.new( :value($step) )
-                    )
-                ),
-                QAST::Var.new( :name($last-name), :scope<local>, :returns(int) )
+          ?? $flatten-body.IMPL-QAST-FLATTENED-WITH-ARG(
+               $context,
+               QAST::Var.new(:name($it-name), :scope<local>, :returns(int))
+             )
+          !! QAST::Op.new(:op<call>,
+               QAST::Var.new(:name($callee-name), :scope<local>),
+               QAST::Var.new(:name($it-name), :scope<local>, :returns(int))
+             );
+
+        my $loop := QAST::Op.new(:op<while>,
+          QAST::Op.new(:op($step < 0 ?? 'isge_i' !! 'isle_i'),
+            QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name($it-name), :scope<local>, :returns(int)),
+              QAST::Op.new(:op<add_i>, :returns(int),
+                QAST::Var.new(:name($it-name), :scope<local>, :returns(int)),
+                QAST::IVal.new(:value($step))
+              )
             ),
-            $body-run
+            QAST::Var.new(:name($last-name), :scope<local>, :returns(int))
+          ),
+          $body-run
         );
 
         $context.ensure-sc($Nil);
         my $stmts := QAST::Stmts.new( $bind-it, $bind-last );
         $stmts.push($bind-callee) unless $flatten;
         $stmts.push($loop);
-        $stmts.push(QAST::WVal.new( :value($Nil) ));
+        $stmts.push(QAST::WVal.new(:value($Nil)));
         self.IMPL-SET-NODE($stmts, :key)
     }
 

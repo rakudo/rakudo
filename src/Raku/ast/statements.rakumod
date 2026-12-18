@@ -675,24 +675,31 @@ class RakuAST::StatementList
 
     method new(*@statements, Bool :$trace) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::StatementList, '$!statements',@statements);
+        nqp::bindattr($obj,RakuAST::StatementList,'$!statements',@statements);
 
         # make sure any code statements are known in the internal code-only list
         my @code;
-        nqp::bindattr($obj, RakuAST::StatementList, '$!code-statements', @code);
-        for @statements {
-            unless nqp::istype($_,RakuAST::Doc::Block) {
-                nqp::push(@code,$_);
-            }
-        }
+        nqp::bindattr($obj,RakuAST::StatementList,'$!code-statements',@code);
 
+        my int $n := nqp::elems(@statements);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::unless(
+            nqp::istype(
+              (my $node := nqp::atpos(@statements,$i)),
+              RakuAST::Doc::Block
+            ),
+            nqp::push(@code,$node)
+          )
+        );
         $obj
     }
 
     method add-doc-block(RakuAST::Doc::Block $doc-block) {
-        nqp::push($!statements, $doc-block);
+        nqp::push($!statements,$doc-block);
     }
-    method insert-doc-block(int $i, RakuAST::Node $block) {
+    method insert-doc-block(int $i,RakuAST::Node $block) {
         nqp::splice($!statements,nqp::list($block),$i,0);
     }
     method add-statement(RakuAST::Statement $statement) {
@@ -704,40 +711,66 @@ class RakuAST::StatementList
         nqp::unshift($!code-statements, $statement);
     }
     method insert-statement(int $i, RakuAST::Statement $statement) {
-        nqp::die("Cannot insert a statement at $i in a list of "
-          ~ nqp::elems($!statements) ~ " statements")
-          if $i < 0 || $i > nqp::elems($!statements);
+        my $statements := $!statements;
+
+        nqp::die(
+          "Cannot insert a statement at $i in a list of "
+            ~ nqp::elems($statements)
+            ~ " statements"
+        ) if $i < 0 || $i > nqp::elems($statements);
+
         my int $code;
-        my int $j;
-        while $j < $i {
+        my int $j := -1;
+        nqp::while(
+          nqp::islt_i(++$j,$i),
+          nqp::unless(
+            nqp::istype(nqp::atpos($statements,$j),RakuAST::Doc::Block),
             ++$code
-              unless nqp::istype(nqp::atpos($!statements, $j), RakuAST::Doc::Block);
-            ++$j;
-        }
-        nqp::splice($!statements, nqp::list($statement), $i, 0);
-        nqp::splice($!code-statements, nqp::list($statement), $code, 0)
+          )
+        );
+
+        nqp::splice($statements,nqp::list($statement),$i,0);
+        nqp::splice($!code-statements,nqp::list($statement),$code,0)
           unless nqp::istype($statement, RakuAST::Doc::Block);
     }
-    method statements() {
-        self.IMPL-WRAP-LIST($!statements)
-    }
+    method statements() { self.IMPL-WRAP-LIST($!statements) }
 
     method IMPL-NON-EMPTY-CODE-STATEMENTS() {
-        my @stmts;
-        for self.code-statements {
-            nqp::push(@stmts, $_) unless nqp::istype($_, RakuAST::Statement::Empty);
-        }
-        @stmts
+        my @codes := $!code-statements;
+        my @non-empty;
+
+        my int $n := nqp::elems(@codes);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::unless(
+            nqp::istype(
+              (my $node := nqp::atpos(@codes,$i)),
+              RakuAST::Statement::Empty
+            ),
+            nqp::push(@non-empty,$node)
+          )
+        );
+        @non-empty
     }
 
     # Return whether there are any whenevers
-    method any-whenevers() {
-        for $!statements {
-            return True
-              if nqp::istype($_,RakuAST::Statement::Whenever)
-              || (nqp::istype($_,RakuAST::Block) && $_.any-whenevers)
-        }
-        False
+    method any-whenevers(--> Bool) {
+        my $statements := $!statements;
+
+        my int $n := nqp::elems($statements);
+        my int $i;
+        nqp::until(
+          nqp::iseq_i($i,$n)
+            || nqp::istype(
+                 (my $node := nqp::atpos($statements,$i)),
+                 RakuAST::Statement::Whenever
+               )
+            || (nqp::istype($node,RakuAST::Block) && $node.any-whenevers),
+          ++$i
+        );
+
+        nqp::isne_i($i,$n)
     }
 
     # Return whether there is a single whenever and it's the last one
@@ -763,23 +796,30 @@ class RakuAST::StatementList
         False
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my int $catch-seen;
         my int $control-seen;
         for $!code-statements {
-            if nqp::istype($_, RakuAST::Statement::Catch) {
-                if $catch-seen {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Phaser::Multiple', block => 'CATCH';
-                }
-                $catch-seen++;
+            if nqp::istype($_,RakuAST::Statement::Catch) {
+                $catch-seen
+                  ?? self.add-sorry(
+                       $resolver.build-exception('X::Phaser::Multiple',
+                         :block<CATCH>
+                       )
+                     )
+                  !! ($catch-seen := 1);
             }
-            if nqp::istype($_, RakuAST::Statement::Control) {
-                if $control-seen {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Phaser::Multiple', block => 'CONTROL';
-                }
-                $control-seen++;
+            elsif nqp::istype($_,RakuAST::Statement::Control) {
+                $control-seen
+                  ?? self.add-sorry(
+                      $resolver.build-exception('X::Phaser::Multiple',
+                        :block<CONTROL>
+                      )
+                    )
+                  !! ($control-seen := 1)
             }
         }
         True
@@ -787,56 +827,56 @@ class RakuAST::StatementList
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [
-          RakuAST::Type::Setting.from-identifier('Blob'),
           RakuAST::Type::Setting.from-identifier('Nil'),
         ]
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, :$immediate) {
-        my $stmts := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
+        my $stmts      := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
         my @statements := self.IMPL-NON-EMPTY-CODE-STATEMENTS;
-        my $Nil := self.get-implicit-lookups[1];
+        my $comping    := nqp::not_i(try $*CU.precompilation-mode);
+        my $Nil := nqp::atpos(self.get-implicit-lookups,0);
+
         for @statements {
             my $qast := $_.IMPL-TO-QAST($context);
-            my $stmt-orig := $_.origin;
-            if nqp::isconcrete($stmt-orig) && $stmt-orig.is-key {
+
+            if nqp::isconcrete(my $origin := $_.origin) {
                 $qast := QAST::Stmt.new(
-                    :node($stmt-orig.as-match),
-                    $qast
-                );
-            }
-            if $_.trace && nqp::isconcrete($stmt-orig) && !$*CU.precompilation-mode {
-                my $Blob := self.get-implicit-lookups[0].compile-time-value;
-                $context.ensure-sc($Blob);
-                my $line := $stmt-orig.source.original-line($stmt-orig.from);
-                my $file := $stmt-orig.source.original-file;
-                my $code := nqp::substr($stmt-orig.source.orig, $stmt-orig.from, $stmt-orig.to - $stmt-orig.from);
-                if $code ne 'use trace' {
-                    my $id := $_.statement-id;
-                    $stmts.push(QAST::Op.new(
-                        :op<writefh>,
-                        QAST::Op.new(:op<getstderr>),
-                        QAST::Op.new(
-                            :op('encode'),
-                            QAST::SVal.new(:value("$id ($file line $line)\n$code\n")),
-                            QAST::SVal.new(:value('utf8')),
-                            QAST::Op.new(
-                                :op<callmethod>, :name('new'),
-                                QAST::WVal.new( :value($Blob) )
+                  :node($origin.as-match),
+                  $qast
+                ) if $origin.is-key;
+
+                if $comping && $_.trace {
+                    my $source   := $origin.source;
+                    my int $from := $origin.from;
+                    my int $to   := $origin.to;
+                    my $code     := nqp::substr($source.orig,$from,$to - $from);
+
+                    if $code ne 'use trace' {
+                        my $id   := $_.statement-id;
+                        my $file := $source.original-file;
+                        my $line := $source.original-line($from);
+                        $stmts.push(
+                          QAST::Op.new(:op<callmethod>, :name<note>,
+                            QAST::WVal.new(:value(RakuAST::Node)),
+                            QAST::SVal.new(
+                              :value("$id ($file line $line)\n$code")
                             )
-                        )
-                    ));
+                          )
+                        );
+                    }
                 }
             }
             $stmts.push($qast);
         }
+
         if nqp::elems(@statements) {
-            my $last-stmt := @statements[nqp::elems(@statements) - 1];
+            my $last-stmt := nqp::atpos(@statements,-1);
             if $!is-sunk || $last-stmt.IMPL-DISCARD-RESULT {
                 $stmts.push($Nil.IMPL-TO-QAST($context));
             }
             else {
-                my $last := $stmts[nqp::elems($stmts) - 1];
+                my $last := nqp::atpos($stmts,-1);
                 $last.final(1);
                 $stmts.returns($last.returns);
             }

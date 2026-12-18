@@ -162,11 +162,11 @@ class RakuAST::Package
     # Whether a name is one the body of a package declares for the meta-object
     # of the package.
     method IMPL-IS-META-NAME(str $name) {
-        my str $root := nqp::eqat($name, '$?', 0)
-          ?? nqp::substr($name, 2)
-          !! nqp::eqat($name, '::?', 0) ?? nqp::substr($name, 3) !! '';
-        $root eq 'PACKAGE' || $root eq 'CLASS' || $root eq 'ROLE' || $root eq 'MODULE'
-          ?? 1 !! 0
+        my constant ROOTS := nqp::hash(
+           '$?PACKAGE', 0,  '$?CLASS', 0,  '$?ROLE', 0,  '$?MODULE', 0,
+          '::?PACKAGE', 0, '::?CLASS', 0, '::?ROLE', 0, '::?MODULE', 0
+        );
+        nqp::existskey(ROOTS,$name)
     }
 
     # Informational methods

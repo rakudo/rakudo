@@ -58,16 +58,13 @@ role RakuAST::LexicalScope
         nqp::bindattr(self, RakuAST::LexicalScope, '$!tell-worries', $on);
     }
 
-    method creates-block() {
-        True
-    }
+    method creates-block() { True }
+    method IMPL-HEADER() { $!header }
 
     method IMPL-SET-HEADER(Mu $package) {
         nqp::bindattr(self, RakuAST::LexicalScope, '$!header', $package);
         Nil
     }
-
-    method IMPL-HEADER() { $!header }
 
     method IMPL-SET-VISITING-HEADER(int $visiting) {
         nqp::bindattr_i(self, RakuAST::LexicalScope, '$!visiting-header', $visiting);
@@ -77,19 +74,27 @@ role RakuAST::LexicalScope
     # A lookup from the header of a package skips the meta-object lexicals
     # such as $?PACKAGE that the body declares for its package.
     method IMPL-HIDES-META-NAME(str $name) {
-        $!visiting-header && RakuAST::Package.IMPL-IS-META-NAME($name) ?? 1 !! 0
+        $!visiting-header && RakuAST::Package.IMPL-IS-META-NAME($name)
     }
 
-    method IMPL-HEADER-VALUE(str $looked-up, Mu $value) {
-        nqp::bindattr(self, RakuAST::LexicalScope, '$!header-values', nqp::hash())
-          unless nqp::isconcrete($!header-values);
-        unless nqp::existskey($!header-values, $looked-up) {
-            my $decl := RakuAST::VarDeclaration::Implicit::HeaderValue.new(
-              :name(QAST::Node.unique('!HEADER_VALUE_')), :$value, :$looked-up);
-            $!header-values{$looked-up} := $decl;
-            self.add-generated-lexical-declaration($decl);
-        }
-        $!header-values{$looked-up}
+    method IMPL-HEADER-VALUE(str $key, Mu $value) {
+        my $header-values := $!header-values;
+        nqp::bindattr(self,RakuAST::LexicalScope,'$!header-values',
+          $header-values := nqp::hash
+        ) unless nqp::isconcrete($header-values);
+
+        nqp::ifnull(
+          nqp::atkey($header-values,$key),
+          nqp::stmts(
+            (my $decl := RakuAST::VarDeclaration::Implicit::HeaderValue.new(
+              :name(QAST::Node.unique('!HEADER_VALUE_')),
+              :$value,
+              :looked-up($key)
+            )),
+            self.add-generated-lexical-declaration($decl),
+            nqp::bindkey($header-values,$key,$decl)
+          )
+        )
     }
 
     # The traits of the package whose header the scope holds come ahead of its
@@ -107,7 +112,8 @@ role RakuAST::LexicalScope
             $!header.visit-traits(-> $trait { %in-header{nqp::objectid($trait)} := 1 });
             self.visit-children(-> $child {
                 self.IMPL-SET-VISITING-HEADER(
-                  nqp::existskey(%in-header, nqp::objectid($child)) ?? 1 !! 0);
+                  nqp::existskey(%in-header,nqp::objectid($child))
+                );
                 $visitor($child);
             });
             self.IMPL-SET-VISITING-HEADER(0);
@@ -119,29 +125,29 @@ role RakuAST::LexicalScope
     }
 
     # If this counts as a declaration, this is the declarator reported in error messages.
-    method declarator() {
-        Nil
-    }
+    method declarator() { Nil }
 
     # Register the original names of this scope's lowered declarations
     # on the block, so backtraces and debuggers can still name them.
     method IMPL-ADD-LOWERED-DEBUG-MAPPINGS(Mu $block) {
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
-            if (nqp::istype($_, RakuAST::VarDeclaration::Simple)
-                || nqp::istype($_, RakuAST::VarDeclaration::Term)
-                || nqp::istype($_, RakuAST::ParameterTarget::Term)
-                || nqp::istype($_, RakuAST::VarDeclaration::Implicit::Self))
-                && $_.IMPL-LOWERED-LOCAL-NAME {
+            if (nqp::istype($_,RakuAST::VarDeclaration::Simple)
+              || nqp::istype($_,RakuAST::VarDeclaration::Term)
+              || nqp::istype($_,RakuAST::ParameterTarget::Term)
+              || nqp::istype($_,RakuAST::VarDeclaration::Implicit::Self)
+            ) && $_.IMPL-LOWERED-LOCAL-NAME {
                 $block.add_local_debug_mapping(
-                    $_.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name);
+                  $_.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name
+                );
             }
         }
         for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
             if nqp::istype($_, RakuAST::VarDeclaration::Placeholder) {
                 my $declaration := $_.IMPL-LOWERING-DECLARATION;
                 $block.add_local_debug_mapping(
-                    $declaration.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name)
-                    if nqp::isconcrete($declaration) && $declaration.IMPL-LOWERED-LOCAL-NAME;
+                  $declaration.IMPL-LOWERED-LOCAL-NAME, $_.lexical-name
+                ) if nqp::isconcrete($declaration)
+                  && $declaration.IMPL-LOWERED-LOCAL-NAME;
             }
         }
         Nil
@@ -153,12 +159,15 @@ role RakuAST::LexicalScope
         # Visit declarations and produce declaration QAST.
         my %seen-decl;
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations()) {
-            $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self;
-            %seen-decl{nqp::objectid($_)} := 1;
+            $stmts.push($_.IMPL-QAST-DECL($context))
+              unless nqp::eqaddr($_,self);
+            nqp::bindkey(%seen-decl,nqp::objectid($_),0);
         }
         for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations()) {
-            $stmts.push($_.IMPL-QAST-DECL($context)) unless $_ =:= self || %seen-decl{nqp::objectid($_)};
-            %seen-decl{nqp::objectid($_)} := 1;
+            $stmts.push($_.IMPL-QAST-DECL($context))
+              unless nqp::eqaddr($_,self)
+              || nqp::existskey(%seen-decl,nqp::objectid($_));
+            nqp::bindkey(%seen-decl,nqp::objectid($_),0);
         }
 
         my $nested-blocks := self.IMPL-QAST-NESTED-BLOCK-DECLS($context);
@@ -166,17 +175,22 @@ role RakuAST::LexicalScope
 
         # If there's handler block declarations, add those.
         if $!catch-handlers {
-            $stmts.push(QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :decl('var'), :name('__CATCH_HANDLER'), :scope('lexical') ),
-                $!catch-handlers[0].body.IMPL-CLOSURE-QAST($context)
-            ));
+            $stmts.push(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name<__CATCH_HANDLER>,
+                  :scope<lexical>, :decl<var>
+                ),
+                nqp::atpos($!catch-handlers,0).body.IMPL-CLOSURE-QAST($context)
+              )
+            );
         }
         if $!control-handlers {
-            $stmts.push(QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :decl('var'), :name('__CONTROL_HANDLER'), :scope('lexical') ),
-                $!control-handlers[0].body.IMPL-CLOSURE-QAST($context)
+            $stmts.push(
+              QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name<__CONTROL_HANDLER>,
+                :scope<lexical>, :decl<var>
+              ),
+              nqp::atpos($!control-handlers,0).body.IMPL-CLOSURE-QAST($context)
             ));
         }
 
@@ -196,12 +210,14 @@ role RakuAST::LexicalScope
             my @not-if-duplicate;
             my %implicit;
             my $declare := -> $decl {
-                unless %declarations-seen{nqp::objectid($decl)} {
-                    nqp::push(@declarations, $decl);
-                    nqp::push(@variables, $decl) unless nqp::istype($decl, RakuAST::Routine);
-                    %declarations-seen{nqp::objectid($decl)} := 1;
+                unless nqp::existskey(%declarations-seen,nqp::objectid($decl)) {
+                    nqp::push(@declarations,$decl);
+                    nqp::push(@variables,$decl)
+                      unless nqp::istype($decl,RakuAST::Routine);
+                    nqp::bindkey(%declarations-seen,nqp::objectid($decl),1);
                 }
             };
+
             # A phaser's statement runs in a block of its own, and this scope
             # holds the declarations the phaser hoisted to it, along with
             # their implicit declarations.
@@ -443,43 +459,48 @@ role RakuAST::LexicalScope
 
     # Find a lexical, only considering those that are declared by AST nodes.
     # The lookup table is cached.
-    method find-ast-lexical(Str $name) {
+    method find-ast-lexical(str $name) {
         my %lookup := $!lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
-            %lookup := {};
+            %lookup := nqp::hash;
             for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
-                %lookup{$_.lexical-name} := $_;
+                nqp::bindkey(%lookup,$_.lexical-name,$_);
             }
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!lexical-lookup-hash', %lookup);
+            nqp::bindattr(self,RakuAST::LexicalScope,'$!lexical-lookup-hash',
+              %lookup
+            );
         }
-        %lookup{$name} // Nil
+        nqp::ifnull(nqp::atkey(%lookup,$name),Nil)
     }
 
     # Find a lexical, only considering those that are generated at BEGIN time.
     # This will be up to date.
-    method find-generated-lexical(Str $name) {
+    method find-generated-lexical(str $name) {
         my %lookup := $!generated-lexical-lookup-hash;
         unless nqp::isconcrete(%lookup) {
-            %lookup := {};
+            %lookup := nqp::hash;
             for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
                 my $lexical-name := $_.lexical-name;
-                %lookup{$lexical-name} := $_ if $lexical-name;
+                nqp::bindkey(%lookup,$lexical-name,$_) if $lexical-name;
             }
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!generated-lexical-lookup-hash', %lookup);
+            nqp::bindattr(self,RakuAST::LexicalScope,
+              '$!generated-lexical-lookup-hash',%lookup
+            );
         }
-        %lookup{$name} // Nil
+        nqp::ifnull(nqp::atkey(%lookup,$name),Nil)
     }
 
     # Find a lexical, regardless of whether it is declared by an AST node or
     # generated by a BEGIN-time effect. The AST lexical lookup table will be
     # cached on first use.
     method find-lexical(Str $name) {
-        my $found := self.find-ast-lexical($name) // self.find-generated-lexical($name);
+        my $found := self.find-ast-lexical($name)
+          // self.find-generated-lexical($name);
         self.IMPL-HIDES-META-NAME($name) ?? Nil !! $found
     }
 
     method require-succeed-handler() {
-        nqp::bindattr_i(self, RakuAST::LexicalScope, '$!need-succeed-handler', 1);
+        nqp::bindattr_i(self,RakuAST::LexicalScope,'$!need-succeed-handler',1);
         Nil
     }
 
@@ -489,108 +510,128 @@ role RakuAST::LexicalScope
     # succeed handler then sinks the payload and produces Nil instead of
     # evaluating to it, and when/default compile their bodies as sunk.
     method set-nil-on-succeed() {
-        nqp::bindattr_i(self, RakuAST::LexicalScope, '$!nil-on-succeed', 1);
+        nqp::bindattr_i(self,RakuAST::LexicalScope,'$!nil-on-succeed',1);
         Nil
     }
 
-    method nil-on-succeed() {
-        $!nil-on-succeed ?? True !! False
-    }
+    method nil-on-succeed() { $!nil-on-succeed }
 
     # Marks this scope as producing its topic when its statements run
     # to the end, as a QUIT phaser does to hand back the exception it
     # did not succeed on.
     method set-topic-on-fallthrough() {
-        nqp::bindattr_i(self, RakuAST::LexicalScope, '$!topic-on-fallthrough', 1);
+        nqp::bindattr_i(self,RakuAST::LexicalScope,'$!topic-on-fallthrough',1);
         Nil
     }
 
     method attach-catch-handler(RakuAST::Statement::Catch $catch) {
-        if $!catch-handlers {
-            nqp::push($!catch-handlers, $catch);
-        }
-        else {
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!catch-handlers', [$catch]);
-        }
+        $!catch-handlers
+          ?? nqp::push($!catch-handlers, $catch)
+          !! nqp::bindattr(self,RakuAST::LexicalScope,'$!catch-handlers',
+              [$catch]
+             );
         Nil
     }
 
     method attach-control-handler(RakuAST::Statement::Control $control) {
-        if $!control-handlers {
-            nqp::push($!control-handlers, $control);
-        }
-        else {
-            nqp::bindattr(self, RakuAST::LexicalScope, '$!control-handlers', [$control]);
-        }
+        $!control-handlers
+          ?? nqp::push($!control-handlers,$control)
+          !! nqp::bindattr(self,RakuAST::LexicalScope,'$!control-handlers',
+               [$control]
+             );
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-CHECK-DECLARATIONS($resolver, $context);
     }
 
     # Check the declarations of the scope, which a node with more to
     # check at CHECK time calls from its own PERFORM-CHECK.
-    method IMPL-CHECK-DECLARATIONS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-CHECK-DECLARATIONS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my %lookup;
         for self.IMPL-UNWRAP-LIST(self.ast-lexical-declarations) {
             my $lexical-name := $_.lexical-name;
-            if $lexical-name && !($_ =:= self) {
+            if $lexical-name && nqp::not_i(nqp::eqaddr($_,self)) {
                 if nqp::existskey(%lookup, $lexical-name) {
-                    my $prev := %lookup{$lexical-name};
+                    my $prev := nqp::atkey(%lookup,$lexical-name);
+
                     # A routine that follows a stub of its name rebinds the
                     # stub's lexical rather than declaring a second one.
-                    if nqp::istype($prev, RakuAST::Routine) && $prev.is-stub {
+                    if nqp::istype($prev,RakuAST::Routine)
+                      && $prev.is-stub {
                         $_.set-replace-stub(True)
-                          if nqp::can($_, 'set-replace-stub') && $_.multiness ne 'multi';
-                        %lookup{$lexical-name} := $_;
+                          if nqp::can($_,'set-replace-stub')
+                          && $_.multiness ne 'multi';
+                        nqp::bindkey(%lookup,$lexical-name,$_);
                     }
+
                     # The lexicals a scope declares for itself are not in
                     # scope as its body is parsed, so the parser cannot
                     # report a redeclaration of one and this does.
-                    elsif nqp::istype($prev, RakuAST::VarDeclaration::Implicit)
+                    elsif nqp::istype($prev,RakuAST::VarDeclaration::Implicit)
                       && $_.report-redeclaration {
-                        my $exception := $resolver.build-exception:
-                          'X::Redeclaration', :symbol($lexical-name);
+                        my $exception := $resolver.build-exception(
+                          'X::Redeclaration', :symbol($lexical-name)
+                        );
+
                         # This scope is popped by the time its own check
                         # runs, so its pragmas are read from it and the
                         # resolver is asked only for the outer ones.
-                        my $fatal := nqp::isconcrete($!fatal)
-                          ?? $!fatal
-                          !! $resolver.find-scope-property(-> $scope { $scope.fatal });
+                        my $fatal := $!fatal
+                          // $resolver.find-scope-property(-> $scope {
+                                 $scope.fatal
+                             });
+
                         # A declaration that cannot name the lexical takes
                         # it, and the scope gives its own up. A block cannot
                         # give up a topic it takes as a parameter.
                         my int $refused := !$_.shares-implicit
-                          && nqp::istype($prev,
-                               RakuAST::VarDeclaration::Implicit::BlockTopic)
+                          && nqp::istype(
+                               $prev,
+                               RakuAST::VarDeclaration::Implicit::BlockTopic
+                             )
                           && ($prev.parameter || $prev.exception);
+
                         $prev.IMPL-SET-UNUSED
-                          if !$_.shares-implicit && !$refused;
+                          if !$_.shares-implicit && nqp::not_i($refused);
+
                         if $fatal || $refused {
                             $_.add-sorry($exception);
                         }
                         else {
-                            my $tell-worries := nqp::isconcrete($!tell-worries)
-                              ?? $!tell-worries
-                              !! $resolver.find-scope-property(-> $scope { $scope.tell-worries });
+                            my $tell-worries := $!tell-worries
+                              // $resolver.find-scope-property(-> $scope {
+                                      $scope.tell-worries
+                                 });
                             $_.add-worry($exception)
-                              if !nqp::isconcrete($tell-worries) || $tell-worries;
+                              if nqp::not_i(nqp::isconcrete($tell-worries))
+                              || $tell-worries;
                         }
+
                         $resolver.add-node-with-check-time-problems($_)
                           if $_.has-check-time-problems;
-                        %lookup{$lexical-name} := $_;
+                        nqp::bindkey(%lookup,$lexical-name,$_);
                     }
                     else {
-                        self.add-worry:
-                          $resolver.build-exception: 'X::Redeclaration',
-                            :symbol($_.declaration-name), :what($_.declaration-kind)
-                        # It will be two worries for var declaration, so skip one, not sure about others.
-                        unless nqp::istype($_, RakuAST::VarDeclaration);
+                        # It will be two worries for var declaration,
+                        # so skip one, not sure about others.
+                        self.add-worry(
+                          $resolver.build-exception('X::Redeclaration',
+                            :symbol($_.declaration-name),
+                            :what($_.declaration-kind)
+                          )
+                        ) unless nqp::istype($_,RakuAST::VarDeclaration);
                     }
                 }
                 else {
-                    %lookup{$lexical-name} := $_;
+                    nqp::bindkey(%lookup,$lexical-name,$_);
                 }
             }
         }
@@ -598,77 +639,98 @@ role RakuAST::LexicalScope
         for self.IMPL-UNWRAP-LIST(self.generated-lexical-declarations) {
             my $lexical-name := $_.lexical-name;
             if $lexical-name {
-                if nqp::existskey(%lookup, $lexical-name) {
-                    my $shadower := %lookup{$lexical-name};
-                    unless $shadower =:= $_ {
-                        my $imported := nqp::istype($_, RakuAST::Declaration::Import)
-                          ?? $_.compile-time-value !! Nil;
-                        if $imported && nqp::can($imported, 'yada') && $imported.yada
-                          && nqp::can($shadower, 'set-replace-stub') {
-                            # A routine declaration that shadows an imported stub of
-                            # the same name reuses the imported lexical slot rather
-                            # than declaring its own.
+                if nqp::existskey(%lookup,$lexical-name) {
+                    my $shadower := nqp::atkey(%lookup,$lexical-name);
+                    unless nqp::eqaddr($shadower,$_) {
+                        my $imported := nqp::istype(
+                          $_,RakuAST::Declaration::Import
+                        ) ?? $_.compile-time-value
+                          !! Nil;
+
+                        if $imported
+                          && nqp::can($imported,'yada')
+                          && $imported.yada
+                          && nqp::can($shadower,'set-replace-stub') {
+                            # A routine declaration that shadows an imported
+                            # stub of the same name reuses the imported lexical
+                            # slot rather than declaring its own.
                             $shadower.set-replace-stub(True);
                         }
                         else {
                             # The parser reports a redeclaration it found
                             # already declared. What is left here is a
                             # placeholder that follows the declaration.
-                            if nqp::istype($_, RakuAST::VarDeclaration::Placeholder) {
+                            if nqp::istype(
+                              $_,RakuAST::VarDeclaration::Placeholder
+                            ) {
                                 # A method takes no placeholder parameter
                                 # other than the `%_` it always has.
                                 self.add-sorry(
-                                  $resolver.build-exception: 'X::Redeclaration',
+                                  $resolver.build-exception('X::Redeclaration',
                                     # A placeholder is named as it is
                                     # written, twigil and all.
                                     :symbol($_.declared-name),
                                     :what($_.declaration-kind),
                                     :postfix('as a placeholder parameter')
+                                  )
                                 ) if $shadower.report-redeclaration
-                                  || nqp::istype(self, RakuAST::Method)
-                                     && $_.lexical-name ne '%_';
+                                  || nqp::istype(self,RakuAST::Method)
+                                       && $_.lexical-name ne '%_';
                             }
                             else {
-                                self.add-sorry:
-                                  $resolver.build-exception: 'X::Redeclaration',
+                                self.add-sorry(
+                                  $resolver.build-exception('X::Redeclaration',
                                     :symbol($_.declaration-name),
                                     :what($_.declaration-kind),
-                                    :postfix('');
+                                    :postfix('')
+                                  )
+                                );
                             }
                         }
                     }
                 }
                 else {
-                    %lookup{$lexical-name} := $_;
+                    nqp::bindkey(%lookup,$lexical-name,$_);
                 }
             }
         }
-        # Check for variables that are declared after they have already been used.
-        # That's possible with dynamics and with variables also declared in outer scope.
+        # Check for variables that are declared after they have already
+        # been used.  That's possible with dynamics and with variables
+        # also declared in outer scope.
         my %declarations;
-        while $!variables-cache {
-            my $var := nqp::pop($!variables-cache);
-            if nqp::istype($var, RakuAST::Declaration) {
+        my $variables-cache := $!variables-cache;
+        while nqp::elems($variables-cache) {
+            my $var := nqp::pop($variables-cache);
+
+            if nqp::istype($var,RakuAST::Declaration) {
                 # A lexical the scope makes exists from its entry, so a use
                 # above a declaration that names it is not a use before it.
-                %declarations{$var.lexical-name} := $var
-                  if $var.report-redeclaration && !$var.shares-implicit;
+                nqp::bindkey(%declarations,$var.lexical-name,$var)
+                  if $var.report-redeclaration
+                  && !$var.shares-implicit;
             }
             else {
-                if $var.is-resolved && nqp::existskey(%declarations, $var.name) {
-                    my $decl := %declarations{$var.name};
-                    if nqp::istype($decl, RakuAST::VarDeclaration::Placeholder) {
-                        $decl.add-sorry:
-                            $resolver.build-exception: 'X::Placeholder::NonPlaceholder',
-                                :placeholder($decl.declared-name),
-                                :variable_name($var.name),
-                                :decl(self.declarator // ''),
+                if $var.is-resolved
+                  && nqp::existskey(%declarations,$var.name) {
+                    my $decl := nqp::atkey(%declarations,$var.name);
+
+                    if nqp::istype($decl,RakuAST::VarDeclaration::Placeholder) {
+                        $decl.add-sorry(
+                          $resolver.build-exception(
+                            'X::Placeholder::NonPlaceholder',
+                            :placeholder($decl.declared-name),
+                            :variable_name($var.name),
+                            :decl(self.declarator // '')
+                          )
+                        )
                     }
                     else {
-                        $decl.add-sorry:
-                            $resolver.build-exception:
-                                $var.postdeclaration-exception-name,
-                                :symbol($decl.lexical-name);
+                        $decl.add-sorry(
+                          $resolver.build-exception(
+                            $var.postdeclaration-exception-name,
+                            :symbol($decl.lexical-name)
+                          )
+                        );
                     }
                     $resolver.add-node-with-check-time-problems($decl);
                 }
@@ -693,14 +755,21 @@ role RakuAST::LexicalScope
         for $!catch-handlers // [] {
             $scope.attach-catch-handler($_);
         }
-        nqp::bindattr(self, RakuAST::LexicalScope, '$!catch-handlers', nqp::null());
+        nqp::bindattr(self,RakuAST::LexicalScope,
+          '$!catch-handlers',nqp::null
+        );
         for $!control-handlers // [] {
             $scope.attach-control-handler($_);
         }
-        nqp::bindattr(self, RakuAST::LexicalScope, '$!control-handlers', nqp::null());
+        nqp::bindattr(self,RakuAST::LexicalScope,
+          '$!control-handlers',nqp::null
+        );
+
         if $!need-succeed-handler {
-            nqp::bindattr_i(self, RakuAST::LexicalScope, '$!need-succeed-handler', 0);
-            $scope.require-succeed-handler();
+            nqp::bindattr_i(self,RakuAST::LexicalScope,
+              '$!need-succeed-handler',0
+            );
+            $scope.require-succeed-handler;
             True
         }
         else {
@@ -708,58 +777,66 @@ role RakuAST::LexicalScope
         }
     }
 
-    method IMPL-WRAP-SCOPE-HANDLER-QAST(RakuAST::IMPL::QASTContext $context, Mu $statements,
-                                        Bool :$is-handler) {
+    method IMPL-WRAP-SCOPE-HANDLER-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $statements,
+                            Bool :$is-handler
+    ) {
         if $!topic-on-fallthrough {
             $statements := QAST::Stmts.new(
-                $statements,
-                QAST::Var.new( :name('$_'), :scope('lexical') )
+              $statements,
+              QAST::Var.new(:name('$_'), :scope<lexical>)
             );
         }
 
         # If it's an exception handler, add rethrow logic.
         if $is-handler {
             $statements := QAST::Stmts.new(
-                # Set up a generic exception rethrow, so that exception handlers
-                # from unwanted frames will get skipped if the code in our handler
-                # throws an exception.
-                QAST::Op.new(
-                    :op('handle'),
-                    $statements,
-                    'CATCH',
-                    QAST::Op.new(
-                        :op('rethrow'),
-                        QAST::Op.new( :op('exception') )
-                    )
+                # Set up a generic exception rethrow, so that exception
+                # handlers from unwanted frames will get skipped if the
+                # code in our handler throws an exception.
+                QAST::Op.new(:op<handle>,
+                  $statements,
+                  'CATCH',
+                  QAST::Op.new(:op<rethrow>,
+                    QAST::Op.new(:op<exception>)
+                  )
                 ),
-                # Otherwise, rethrow the exception if we reach the end of the handler
-                # without `succeed`ing (that handler is wrapped outside of this one,
-                # just below)
-                QAST::Op.new(
-                    :op('rethrow'),
-                    QAST::Var.new( :name('EXCEPTION'), :scope('local') )
+                # Otherwise, rethrow the exception if we reach the end of
+                # the handler without `succeed`ing (that handler is
+                # wrapped outside of this one, just below)
+                QAST::Op.new(:op<rethrow>,
+                  QAST::Var.new(:name<EXCEPTION>, :scope<local>)
                 )
             );
         }
 
         # Now wrap our own handlers.
         if $!need-succeed-handler || $!catch-handlers || $!control-handlers {
-            my $handle := QAST::Op.new( :op('handle'), $statements );
+            my $handle := QAST::Op.new(:op<handle>, $statements);
+
             if $!need-succeed-handler {
                 $handle.push('SUCCEED');
-                my $payload := QAST::Op.new( :op('getpayload'), QAST::Op.new( :op('exception') ) );
-                $handle.push(QAST::Op.new( :op('p6return'), $!nil-on-succeed
+                my $payload := QAST::Op.new(:op<getpayload>,
+                  QAST::Op.new(:op<exception>)
+                );
+
+                $handle.push(
+                  QAST::Op.new(:op<p6return>,
+                  $!nil-on-succeed
                     ?? QAST::Stmts.new(
-                           QAST::Op.new( :op('p6sink'), $payload ),
-                           QAST::WVal.new( :value(Nil) ))
-                    !! $payload ));
+                         QAST::Op.new(:op<p6sink>, $payload),
+                         QAST::WVal.new(:value(Nil))
+                       )
+                    !! $payload
+                  )
+                );
             }
-            if $!catch-handlers {
-                self.IMPL-ADD-HANDLER($handle, 'CATCH');
-            }
-            if $!control-handlers {
-                self.IMPL-ADD-HANDLER($handle, 'CONTROL');
-            }
+            self.IMPL-ADD-HANDLER($handle, 'CATCH')
+              if $!catch-handlers;
+            self.IMPL-ADD-HANDLER($handle, 'CONTROL')
+              if $!control-handlers;
+
             $handle
         }
         else {
@@ -769,14 +846,17 @@ role RakuAST::LexicalScope
 
     method IMPL-ADD-HANDLER(Mu $handle, str $handler) {
         $handle.push($handler);
-        $handle.push(QAST::Stmt.new(
-            QAST::Op.new(
-                :op('call'),
-                QAST::Var.new( :name('__' ~ $handler ~ '_HANDLER'), :scope('lexical') ),
-                QAST::Op.new( :op('exception') )
+        $handle.push(
+          QAST::Stmt.new(
+            QAST::Op.new(:op<call>,
+              QAST::Var.new(:name('__' ~ $handler ~ '_HANDLER'),
+                :scope<lexical>
+              ),
+              QAST::Op.new(:op<exception>)
             ),
-            QAST::WVal.new( :value(Nil) )
-        ));
+            QAST::WVal.new(:value(Nil))
+          )
+        );
     }
 
     # Should return the lookup result for Failure
@@ -787,99 +867,112 @@ role RakuAST::LexicalScope
     # Whether the &FATALIZE lookup this scope would wrap calls with has been
     # resolved. In the setting a block compiled before &FATALIZE is declared
     # has no resolution to wrap with.
-    method IMPL-FATALIZE-RESOLVED {
-        1
-    }
+    method IMPL-FATALIZE-RESOLVED { 1 }
 
     method IMPL-MAYBE-FATALIZE-QAST($qast) {
         self.IMPL-FATALIZE-QAST($qast, 0)
-            if $!fatal || $!fatalize-failures && self.IMPL-FATALIZE-RESOLVED;
+          if $!fatal
+          || $!fatalize-failures && self.IMPL-FATALIZE-RESOLVED;
 
         $qast
     }
 
     method IMPL-FATALIZE-QAST($qast, $bool-context) {
         my &FATALIZE := self.IMPL-FATALIZE;
+
         # comes from setting, so guaranteed to be in an SC
         my $FATALIZE := QAST::WVal.new(:value(&FATALIZE));
+
         my constant BOOLIFY_FIRST_CHILD_OPS := nqp::hash(
-            'if',           1,
-            'unless',       1,
-            'defor',        1,
-            'hllbool',      1,
-            'while',        1,
-            'until',        1,
-            'repeat_while', 1,
-            'repeat_until', 1,
+          'if',           0,
+          'unless',       0,
+          'defor',        0,
+          'hllbool',      0,
+          'while',        0,
+          'until',        0,
+          'repeat_while', 0,
+          'repeat_until', 0,
         );
         my constant BOOLIFY_FIRST_CHILD_CALLS := nqp::hash(
-            '&prefix:<?>',   1,
-            '&prefix:<so>',  1,
-            '&prefix:<!>',   1,
-            '&prefix:<not>', 1,
-            '&defined',      1
+          '&prefix:<?>',   0,
+          '&prefix:<so>',  0,
+          '&prefix:<!>',   0,
+          '&prefix:<not>', 0,
+          '&defined',      0
         );
-        if nqp::istype($qast, QAST::Op) {
+
+        if nqp::istype($qast,QAST::Op) {
             my str $op := $qast.op;
-            if $op eq 'call' && nqp::istype($qast[0], QAST::WVal) && $qast[0].value =:= &FATALIZE {
+            if $op eq 'call'
+              && nqp::istype(nqp::atpos($qast,0),QAST::WVal)
+              && nqp::eqaddr(nqp::atpos($qast,0).value,&FATALIZE) {
                 # We've been here before (tree with shared bits, presumably).
             }
-            elsif nqp::existskey(BOOLIFY_FIRST_CHILD_OPS, $op) ||
-                    ($op eq 'call' || $op eq 'callstatic')
-                    && nqp::existskey(BOOLIFY_FIRST_CHILD_CALLS, $qast.name) {
-                my int $first-read := 1;
+
+            elsif nqp::existskey(BOOLIFY_FIRST_CHILD_OPS,$op)
+              || ($op eq 'call' || $op eq 'callstatic')
+              && nqp::existskey(BOOLIFY_FIRST_CHILD_CALLS,$qast.name) {
+
+                my int $first := 1;
                 for @($qast) {
-                    if $first-read {
-                        self.IMPL-FATALIZE-QAST($_, 1);
-                        $first-read := 0;
-                    }
-                    else {
-                        self.IMPL-FATALIZE-QAST($_, 0);
-                    }
+                    self.IMPL-FATALIZE-QAST($_, $first);
+                    $first := 0;
                 }
             }
             elsif $op eq 'hllize' || $op eq 'ifnull' {
-                # Identity wrappers codegen puts around a single leaf value: the
-                # result is exactly one operand, so a boolified context reaches
-                # through unchanged. Only such internal wrappers belong here (a
-                # dynamic-var read lowers to ifnull(getlexdyn, &DYNAMIC-FALLBACK),
-                # whose fallback Failure a surrounding `//` defuses). A user-level
-                # transparent construct like the right of `//` or a ternary branch
-                # is deliberately absent: fatal throws a Failure there, as on the
-                # legacy frontend.
+                # Identity wrappers codegen puts around a single leaf value:
+                # the result is exactly one operand, so a boolified context
+                # reaches through unchanged. Only such internal wrappers belong
+                # here (a dynamic-var read lowers to
+                # ifnull(getlexdyn, &DYNAMIC-FALLBACK),
+                # whose fallback Failure a surrounding `//` defuses).
+                # A user-level transparent construct like the right of `//`
+                # or a ternary branch is deliberately absent: fatal throws
+                # a Failure there
                 self.IMPL-FATALIZE-QAST($_, $bool-context) for @($qast);
             }
             else {
                  self.IMPL-FATALIZE-QAST($_, 0) for @($qast);
+
                  # Don't wrap a flattening arg (the synthetic FLATTENABLE_LIST/
                  # HASH calls): :flat must stay on the real result, not on a
                  # FATALIZE wrapper. The operand is still fatalized above.
                  if !$bool-context
-                    && ($op eq 'call' || $op eq 'callstatic' || $op eq 'callmethod')
-                    && !$qast.flat {
+                  && ($op eq 'call'
+                       || $op eq 'callstatic'
+                       || $op eq 'callmethod')
+                  && !$qast.flat {
+
                     if $qast.name eq '&fail' {
                         $qast.name('&die');
                     }
+
                     else {
-                        my $new-node := QAST::Op.new( :node($qast.node), :$op, :name($qast.name), :returns($qast.returns) );
+                        my $new-node := QAST::Op.new(:$op,
+                          :name($qast.name),
+                          :node($qast.node),
+                          :returns($qast.returns)
+                        );
                         $new-node.push($qast.shift) while @($qast);
                         $qast.op('call');
                         $qast.name('');
-
                         $qast.push($FATALIZE);
                         $qast.push($new-node);
                     }
                  }
             }
         }
-        elsif nqp::istype($qast, QAST::Want) {
+        elsif nqp::istype($qast,QAST::Want) {
+
             # The alternates render the same computation as the primary in
             # native kinds, which can never be a Failure, so only the primary
             # is walked. The primary may appear again as an alternate, and
             # walking it once keeps the cost linear.
             self.IMPL-FATALIZE-QAST($qast[0], 0) if $qast.elems;
         }
-        elsif nqp::istype($qast, QAST::Block) || nqp::istype($qast, QAST::Stmt) || nqp::istype($qast, QAST::Stmts) {
+        elsif nqp::istype($qast,QAST::Block)
+          || nqp::istype($qast,QAST::Stmt)
+          || nqp::istype($qast,QAST::Stmts) {
             self.IMPL-FATALIZE-QAST($_, 0) for @($qast);
         }
     }
@@ -893,21 +986,21 @@ role RakuAST::Declaration {
     # the scope holding it in the tree. -n and -p hoist to the compunit
     # mainline, FIRST and POST to the scope the phaser is attached to.
     has RakuAST::LexicalScope $!hoisted-to;
-    has int $!hoisted-by-phaser;
+    has int                   $!hoisted-by-phaser;
 
     method set-hoisted-to(RakuAST::LexicalScope $scope, :$by-phaser) {
-        nqp::bindattr(self, RakuAST::Declaration, '$!hoisted-to', $scope);
-        nqp::bindattr_i(self, RakuAST::Declaration, '$!hoisted-by-phaser', $by-phaser ?? 1 !! 0);
+        nqp::bindattr(self,RakuAST::Declaration,'$!hoisted-to',$scope);
+        nqp::bindattr_i(self,RakuAST::Declaration,'$!hoisted-by-phaser',
+          $by-phaser
+        );
         Nil
     }
 
     method hoisted-to() { $!hoisted-to }
 
-    # Whether a FIRST or POST phaser moved the declaration out of the block it
-    # makes of its statement.
-    method IMPL-HOISTED-BY-PHASER() { $!hoisted-by-phaser ?? True !! False }
-
-    method is-hoisted-to-outer(--> Bool) { nqp::isconcrete($!hoisted-to) ?? True !! False }
+    method is-hoisted-to-outer(--> Bool) {
+        nqp::isconcrete($!hoisted-to)
+    }
 
     # Returns the default scope of this kind of declaration.
     method default-scope() {
@@ -964,14 +1057,15 @@ role RakuAST::Declaration {
     # Change the scope of this declaration. Passing the empty string will set
     # it back to the default scope for this element type.
     method replace-scope(str $scope) {
-        nqp::bindattr_s(self, RakuAST::Declaration, '$!scope',
-            $scope eq '' ?? nqp::null_s !! $scope);
+        nqp::bindattr_s(self,RakuAST::Declaration,'$!scope',
+          $scope eq '' ?? nqp::null_s !! $scope
+        );
         Nil
     }
 
     # Tests if this is a lexical declaration (`my` or `state` scope).
     method is-lexical(--> Bool) {
-        my constant SCOPES := nqp::hash('my', 1, 'state', 1);
+        my constant SCOPES := nqp::hash('my', 0, 'state', 0);
         nqp::existskey(SCOPES,self.scope)
     }
 
@@ -979,22 +1073,9 @@ role RakuAST::Declaration {
     # By default, anything that is lexically scoped will be, however some
     # things (such as packages) perform their own, more imperative, logic
     # for doing installation.
-    method is-simple-lexical-declaration() {
-        self.is-lexical
-    }
+    method is-simple-lexical-declaration() { self.is-lexical }
 
-    # Whether this declaration installs a symbol into the enclosing scope.
-    # Used by the block-or-hash disambiguation: a `{ }` with a leading pair is
-    # a block if it declares a symbol. An `anon`-scoped declaration installs
-    # none, so it does not, unless it installs more than its own name (an enum
-    # installs its values) and overrides this.
-    method IMPL-INSTALLS-ENCLOSING-SYMBOL() {
-        self.scope ne 'anon'
-    }
-
-    method report-redeclaration() {
-        True
-    }
+    method report-redeclaration() { True }
 
     # Whether the declaration names a lexical that an implicit declaration of
     # its scope already makes, rather than declaring one of its own.
@@ -1004,13 +1085,20 @@ role RakuAST::Declaration {
     # say, and one that needs a container of its own declines.
     method claim-implicit() { Nil }
 
-    method declaration-kind() {
-        'symbol'
-    }
+    method declaration-kind() { 'symbol' }
 
-    method declaration-name() {
-        self.lexical-name
-    }
+    method declaration-name() { self.lexical-name }
+
+    # Whether a FIRST or POST phaser moved the declaration out of the block it
+    # makes of its statement.
+    method IMPL-HOISTED-BY-PHASER() { $!hoisted-by-phaser }
+
+    # Whether this declaration installs a symbol into the enclosing scope.
+    # Used by the block-or-hash disambiguation: a `{ }` with a leading pair is
+    # a block if it declares a symbol. An `anon`-scoped declaration installs
+    # none, so it does not, unless it installs more than its own name (an enum
+    # installs its values) and overrides this.
+    method IMPL-INSTALLS-ENCLOSING-SYMBOL() { self.scope ne 'anon' }
 }
 
 # Done by anything that may make implicit declarations. For example, a package
@@ -1053,26 +1141,38 @@ class RakuAST::Declaration::External
 {
     has str $.lexical-name;
     has Mu $!native-type;
-    has Mu $.maybe-compile-time-value; # Must not be assumed constant in this base-class.
 
-    method new(str :$lexical-name, Mu :$native-type, Mu :$maybe-compile-time-value is raw) {
+    # Must not be assumed constant in this base-class.
+    has Mu $.maybe-compile-time-value;
+
+    method new(
+      str :$lexical-name,
+       Mu :$native-type,
+       Mu :$maybe-compile-time-value is raw
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::External, '$!lexical-name', $lexical-name);
-        nqp::bindattr($obj, RakuAST::Declaration::External, '$!native-type', $native-type);
-        nqp::bindattr($obj, RakuAST::Declaration::External,
-            '$!maybe-compile-time-value', $maybe-compile-time-value);
+        nqp::bindattr_s($obj,RakuAST::Declaration::External,
+          '$!lexical-name',$lexical-name
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::External,
+          '$!native-type',$native-type
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::External,
+          '$!maybe-compile-time-value',$maybe-compile-time-value
+        );
         $obj
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        my str $scope := 'lexical';
-        unless $rvalue {
-            # Potentially l-value native lookups need a lexicalref.
-            if nqp::objprimspec($!native-type) {
-                $scope := 'lexicalref';
-            }
-        }
-        QAST::Var.new( :name($!lexical-name), :$scope, :returns($!native-type) )
+        my $returns := $!native-type;
+        QAST::Var.new(:name($!lexical-name),
+          # Potentially l-value native lookups need a lexicalref.
+          :scope(nqp::objprimspec($returns) && !$rvalue
+            ?? 'lexicalref'
+            !! 'lexical'
+          ),
+          :$returns
+        )
     }
 
     method default-scope() { 'my' }
@@ -1088,38 +1188,54 @@ class RakuAST::Declaration::External
 
 role RakuAST::Declaration::Mergeable {
     method is-stub() {
-        return True if nqp::istype(self, RakuAST::Declaration::LexicalPackage) && self.package-is-stub;
-        my $how  := self.return-type.HOW;
-        my $name := $how.HOW.name($how);
-        ($name eq 'Metamodel::PackageHOW' || $name eq 'KnowHOW') ?? True !! False
+        if nqp::istype(self,RakuAST::Declaration::LexicalPackage)
+          && self.package-is-stub {
+            True
+        }
+        else {
+            my $how  := self.return-type.HOW;
+            my $name := $how.HOW.name($how);
+            ($name eq 'Metamodel::PackageHOW' || $name eq 'KnowHOW')
+              ?? True
+              !! False
+        }
     }
 
     method merge(RakuAST::Declaration $other, RakuAST::Resolver :$resolver!) {
         my $target := self.compile-time-value;
         my $source := $other.compile-time-value;
 
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
+        my $loader := nqp::gethllsym('Raku','ModuleLoader');
+
         if $other.is-stub {
             # Source is a stub. We can safely merge the symbols
             # from source into the target that's importing them.
-            $other.defuse-stub if nqp::istype($other, RakuAST::Package);
+            $other.defuse-stub if nqp::istype($other,RakuAST::Package);
             $loader.merge_globals($target.WHO, $source.WHO);
         }
+
         elsif self.is-stub {
             # The tricky case: here the interesting package is the
             # one in the module. So we merge the other way around
             # and install that as the result.
-            $*COMPILING_CORE_SETTING == 1
-                ?? $loader.merge_globals(nqp::getattr($source.WHO, Map, '$!storage'), nqp::getattr($target.WHO, Map, '$!storage'))
-                !! $loader.merge_globals($source.WHO, $target.WHO);
+            $*COMPILING_CORE_SETTING
+              ?? $loader.merge_globals(
+                   nqp::getattr($source.WHO,Map,'$!storage'),
+                   nqp::getattr($target.WHO,Map,'$!storage')
+                 )
+              !! $loader.merge_globals($source.WHO, $target.WHO);
             self.set-value($source);
         }
-        elsif nqp::can(self, 'lexical-name') && nqp::eqat(self.lexical-name, '&', 0) {
+
+        elsif nqp::can(self,'lexical-name')
+          && nqp::eqat(self.lexical-name,'&',0) {
+
             # There's already a symbol. However, we may be able to merge
             # if both are multis and have onlystar dispatchers.
-            if nqp::can($target, 'is_dispatcher') && $target.is_dispatcher
-            && nqp::can($source, 'is_dispatcher') && $source.is_dispatcher
-            && $target.onlystar && $source.onlystar {
+            if nqp::can($target,'is_dispatcher') && $target.is_dispatcher
+              && nqp::can($source,'is_dispatcher') && $source.is_dispatcher
+              && $target.onlystar
+              && $source.onlystar {
                 # Replace installed one with a derived one, to avoid any
                 # weird action at a distance.
                 $target := $target.derive_dispatcher;
@@ -1129,12 +1245,11 @@ role RakuAST::Declaration::Mergeable {
                 # duplicates.
                 my %seen;
                 for $target.dispatchees {
-                    %seen{$_.static_id} := $_;
+                    nqp::bindkey(%seen,$_.static_id,$_);
                 }
                 for $source.dispatchees {
-                    unless nqp::existskey(%seen, $_.static_id) {
-                        $target.add_dispatchee($_);
-                    }
+                    $target.add_dispatchee($_)
+                      unless nqp::existskey(%seen,$_.static_id);
                 }
                 return;
             }
@@ -1142,25 +1257,27 @@ role RakuAST::Declaration::Mergeable {
             # "Latest wins" semantics for functions
             self.set-value($source);
         }
-        elsif nqp::can($other, 'lexical-name') && $other.lexical-name eq '%?REQUIRE-SYMBOLS' {
+        elsif nqp::can($other,'lexical-name')
+          && $other.lexical-name eq '%?REQUIRE-SYMBOLS' {
             # Nothing to do - the existing symbol suffices
         }
-        elsif nqp::istype($other, RakuAST::VarDeclaration::Implicit::EnumValue) {
+        elsif nqp::istype($other,RakuAST::VarDeclaration::Implicit::EnumValue) {
             self.set-value(
-                $resolver.build-exception(
-                    'X::PoisonedAlias',
-                    :alias(self.lexical-name),
-                    :package-type<enum>,
-                    :package-name($other.value.HOW.name($other.value)),
-                ).Failure
+              $resolver.build-exception('X::PoisonedAlias',
+                :alias(self.lexical-name),
+                :package-type<enum>,
+                :package-name($other.value.HOW.name($other.value)),
+              ).Failure
             );
         }
         else {
             $resolver.panic(
-                $resolver.build-exception(
-                    'X::Redeclaration',
-                    :symbol(nqp::can(self, 'lexical-name') ?? self.lexical-name !! '')
+              $resolver.build-exception('X::Redeclaration',
+                :symbol(nqp::can(self,'lexical-name')
+                  ?? self.lexical-name
+                  !! ''
                 )
+              )
             );
         }
     }
@@ -1179,15 +1296,19 @@ class RakuAST::Declaration::External::Constant
 
     method new(str :$lexical-name!, Mu :$compile-time-value! is raw) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::External, '$!lexical-name', $lexical-name);
+        nqp::bindattr_s($obj,RakuAST::Declaration::External,
+          '$!lexical-name',$lexical-name
+        );
         nqp::bindattr($obj, RakuAST::Declaration::External::Constant,
-            '$!compile-time-value', $compile-time-value);
+          '$!compile-time-value',$compile-time-value
+        );
         $obj
     }
 
     method set-value(Mu $compile-time-value is raw) {
-        nqp::bindattr(self, RakuAST::Declaration::External::Constant,
-            '$!compile-time-value', $compile-time-value);
+        nqp::bindattr(self,RakuAST::Declaration::External::Constant,
+          '$!compile-time-value', $compile-time-value
+        );
     }
 
     method return-type() { $!compile-time-value.WHAT }
@@ -1195,7 +1316,7 @@ class RakuAST::Declaration::External::Constant
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $value := $!compile-time-value;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 }
 
@@ -1211,15 +1332,19 @@ class RakuAST::Declaration::External::Setting
 
     method new(str :$lexical-name!, Mu :$compile-time-value! is raw) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::External, '$!lexical-name', $lexical-name);
+        nqp::bindattr_s($obj,RakuAST::Declaration::External,
+          '$!lexical-name',$lexical-name
+        );
         nqp::bindattr($obj, RakuAST::Declaration::External::Setting,
-            '$!compile-time-value', $compile-time-value);
+          '$!compile-time-value',$compile-time-value
+        );
         $obj
     }
 
     method set-value(Mu $compile-time-value is raw) {
         nqp::bindattr(self, RakuAST::Declaration::External::Setting,
-            '$!compile-time-value', $compile-time-value);
+          '$!compile-time-value', $compile-time-value
+        );
     }
 
     method return-type() { $!compile-time-value.WHAT }
@@ -1235,8 +1360,8 @@ class RakuAST::Declaration::Import
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         my $value := self.compile-time-value;
         $context.ensure-sc($value);
-        QAST::Var.new(
-            :scope('lexical'), :decl('static'), :name(self.lexical-name), :$value
+        QAST::Var.new(:name(self.lexical-name), :scope<lexical>, :decl<static>,
+          :$value
         )
     }
 }
@@ -1250,47 +1375,55 @@ class RakuAST::Declaration::LexicalPackage
   does RakuAST::CompileTimeValue
   does RakuAST::Declaration::Mergeable
 {
-    has str $.lexical-name;
-    has Mu $.compile-time-value;
+    has str                  $.lexical-name;
+    has Mu                   $.compile-time-value;
     has RakuAST::Declaration $.package;
 
-    method new(str :$lexical-name!, Mu :$compile-time-value! is raw, RakuAST::Declaration :$package!) {
+    method new(
+                        str :$lexical-name!,
+                         Mu :$compile-time-value! is raw,
+       RakuAST::Declaration :$package!
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Declaration::LexicalPackage,
-            '$!lexical-name', $lexical-name);
-        nqp::bindattr($obj, RakuAST::Declaration::LexicalPackage,
-            '$!compile-time-value', $compile-time-value);
-        nqp::bindattr($obj, RakuAST::Declaration::LexicalPackage,
-            '$!package', $package);
+        nqp::bindattr_s($obj,RakuAST::Declaration::LexicalPackage,
+          '$!lexical-name',$lexical-name
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::LexicalPackage,
+          '$!compile-time-value',$compile-time-value
+        );
+        nqp::bindattr($obj,RakuAST::Declaration::LexicalPackage,
+          '$!package',$package
+        );
         $obj
     }
 
     method set-value(Mu $compile-time-value is raw) {
-        if !$!package.is-stub && !nqp::istype($compile-time-value.HOW, Metamodel::PackageHOW) {
-            $!package.defuse-stub;
-        }
-        nqp::bindattr(self, RakuAST::Declaration::LexicalPackage,
-            '$!compile-time-value', $compile-time-value);
+        $!package.defuse-stub
+          if !$!package.is-stub
+          && nqp::not_i(
+               nqp::istype($compile-time-value.HOW,Metamodel::PackageHOW)
+             );
+        nqp::bindattr(self,RakuAST::Declaration::LexicalPackage,
+          '$!compile-time-value',$compile-time-value
+        );
     }
 
-    method package-is-stub() {
-        $!package.is-stub
-    }
+    method package-is-stub() { $!package.is-stub }
 
     method return-type() { $!compile-time-value.WHAT }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!compile-time-value);
-        QAST::Var.new(
-            :scope('lexical'), :decl('static'), :name($!lexical-name),
-            :value($!compile-time-value)
+        my $value := $!compile-time-value;
+        $context.ensure-sc($value);
+        QAST::Var.new(:name($!lexical-name), :scope<lexical>, :decl<static>,
+          :$value
         )
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $value := $!compile-time-value;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, *%opts) {
@@ -1310,8 +1443,9 @@ class RakuAST::Declaration::ResolvedConstant
 
     method new(Mu :$compile-time-value! is raw) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Declaration::ResolvedConstant,
-            '$!compile-time-value', $compile-time-value);
+        nqp::bindattr($obj,RakuAST::Declaration::ResolvedConstant,
+          '$!compile-time-value',$compile-time-value
+        );
         $obj
     }
 
@@ -1324,16 +1458,14 @@ class RakuAST::Declaration::ResolvedConstant
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
         my $value := $!compile-time-value;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 
     method default-scope() { 'package' }
 
     method allowed-scopes() { self.IMPL-WRAP-LIST(['package']) }
 
-    method IMPL-CAN-INTERPRET() {
-        True
-    }
+    method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         $!compile-time-value
@@ -1351,21 +1483,11 @@ role RakuAST::Lookup {
     # the call at run time, and the reference stays without the mark.
     has int $!value-args;
 
-    method IMPL-SET-VALUE-ARGS(int $on) {
-        nqp::bindattr_i(self, RakuAST::Lookup, '$!value-args', $on)
-    }
-
     # Set by the optimize pass when the name is bound once, so a call
     # through this lookup finds its callee by a static lookup, which the
     # VM may resolve a single time. An operator or call lookup keeps its
     # own mark and answers the call op from that.
     has int $!static-lookup;
-
-    method IMPL-SET-STATIC-LOOKUP(int $on) {
-        nqp::bindattr_i(self, RakuAST::Lookup, '$!static-lookup', $on)
-    }
-
-    method IMPL-CALL-OP() { $!static-lookup ?? 'callstatic' !! 'call' }
 
     # Set when a heredoc body may not use a name the lookup resolves, to 1
     # when it is hidden where the body is written, 2 when it is ambiguous, 3
@@ -1373,45 +1495,7 @@ role RakuAST::Lookup {
     has int $!heredoc-refused;
     has str $!heredoc-refused-name;
 
-    # Notes why the heredoc body being parsed may not use the name. The
-    # lookup then takes no resolution, also not at check time.
-    method IMPL-HEREDOC-REFUSE(str $refusal, str $name) {
-        unless $!heredoc-refused {
-            nqp::bindattr_i(self, RakuAST::Lookup, '$!heredoc-refused',
-              $refusal eq 'hidden' ?? 1 !! $refusal eq 'ambiguous' ?? 2 !! 3);
-            nqp::bindattr_s(self, RakuAST::Lookup, '$!heredoc-refused-name', $name);
-        }
-        Nil
-    }
-
-    # Notes why the heredoc body being parsed may not use a name the lookup
-    # does not resolve itself, if so.
-    method IMPL-NOTE-HEREDOC-REFUSAL(RakuAST::Resolver $resolver, str $name) {
-        my str $refusal := $resolver.IMPL-HEREDOC-REFUSED($name);
-        self.IMPL-HEREDOC-REFUSE($refusal, $name) if $refusal;
-        Nil
-    }
-
-    method IMPL-HEREDOC-SYMBOL(str $name) { $name }
-
-    # Reports a name a heredoc body may not use. One that is not declared
-    # where the heredoc starts is left to be reported as undeclared.
-    method IMPL-HEREDOC-REPORT(RakuAST::Resolver $resolver) {
-        my int $refused := $!heredoc-refused;
-        if $refused == 1 || $refused == 2 {
-            my $ex := $resolver.build-exception($refused == 1
-                ?? 'X::Syntax::Heredoc::HiddenName'
-                !! 'X::Syntax::Heredoc::AmbiguousName',
-              :symbol(self.IMPL-HEREDOC-SYMBOL($!heredoc-refused-name)));
-            self.IMPL-LOCATE-EXCEPTION($ex);
-            $resolver.add-sorry($ex);
-            nqp::bindattr_i(self, RakuAST::Lookup, '$!heredoc-refused', 4);
-        }
-        $refused == 1 || $refused == 2 || $refused == 4
-    }
-
     method needs-resolution() { True }
-
     method is-resolved(--> Bool) { nqp::isconcrete($!resolution) }
 
     method resolution() {
@@ -1428,27 +1512,86 @@ role RakuAST::Lookup {
             );
         }
     }
-
+    
     method resolved-value() { self.resolution.compile-time-value }
 
     method set-resolution(RakuAST::Node $resolution) {
-        nqp::bindattr(self, RakuAST::Lookup, '$!resolution', $resolution)
+        nqp::bindattr(self, RakuAST::Lookup,'$!resolution',$resolution)
           unless $!heredoc-refused;
+    }
+
+    # Notes why the heredoc body being parsed may not use a name the lookup
+    # does not resolve itself, if so.
+    method IMPL-NOTE-HEREDOC-REFUSAL(RakuAST::Resolver $resolver, str $name) {
+        my str $refusal := $resolver.IMPL-HEREDOC-REFUSED($name);
+        self.IMPL-HEREDOC-REFUSE($refusal, $name) if $refusal;
+        Nil
+    }
+
+    method IMPL-SET-VALUE-ARGS(int $on) {
+        nqp::bindattr_i(self,RakuAST::Lookup,'$!value-args',$on)
+    }
+
+    method IMPL-SET-STATIC-LOOKUP(int $on) {
+        nqp::bindattr_i(self,RakuAST::Lookup,'$!static-lookup',$on)
+    }
+
+    method IMPL-CALL-OP() { $!static-lookup ?? 'callstatic' !! 'call' }
+
+    # Notes why the heredoc body being parsed may not use the name. The
+    # lookup then takes no resolution, also not at check time.
+    method IMPL-HEREDOC-REFUSE(str $refusal, str $name) {
+        unless $!heredoc-refused {
+            nqp::bindattr_i(self,RakuAST::Lookup,'$!heredoc-refused',
+              $refusal eq 'hidden' ?? 1 !! $refusal eq 'ambiguous' ?? 2 !! 3);
+            nqp::bindattr_s(self,RakuAST::Lookup,'$!heredoc-refused-name',
+              $name
+            );
+        }
+        Nil
+    }
+
+    method IMPL-HEREDOC-SYMBOL(str $name) { $name }
+
+    # Reports a name a heredoc body may not use. One that is not declared
+    # where the heredoc starts is left to be reported as undeclared.
+    method IMPL-HEREDOC-REPORT(RakuAST::Resolver $resolver) {
+        my int $refused := $!heredoc-refused;
+        if $refused == 1 || $refused == 2 {
+            my $ex := $resolver.build-exception($refused == 1
+                ?? 'X::Syntax::Heredoc::HiddenName'
+                !! 'X::Syntax::Heredoc::AmbiguousName',
+              :symbol(self.IMPL-HEREDOC-SYMBOL($!heredoc-refused-name))
+            );
+            self.IMPL-LOCATE-EXCEPTION($ex);
+            $resolver.add-sorry($ex);
+            nqp::bindattr_i(self,RakuAST::Lookup,'$!heredoc-refused',4);
+        }
+        $refused == 1 || $refused == 2 || $refused == 4
     }
 
     # Whether the lookup resolves to the value the name has in the setting.
     method IMPL-RESOLVES-TO-SETTING(str $name) {
-        return False unless nqp::isconcrete($!resolution)
-          && nqp::istype($!resolution, RakuAST::CompileTimeValue);
-        return True if nqp::istype($!resolution, RakuAST::Declaration::External::Setting)
-          && $!resolution.lexical-name eq $name;
+        my $resolution := $!resolution;
+        return False
+          unless nqp::isconcrete($resolution)
+          && nqp::istype($resolution,RakuAST::CompileTimeValue);
+
+        return True
+          if nqp::istype($resolution,RakuAST::Declaration::External::Setting)
+          && $resolution.lexical-name eq $name;
+
         my $resolver := nqp::getlexdyn('$*R');
-        return False if nqp::isnull($resolver) || !nqp::isconcrete($resolver);
+        return False if nqp::isnull($resolver)
+          || nqp::not_i(nqp::isconcrete($resolver));
+
         my $setting := $resolver.resolve-lexical-constant-in-setting($name);
-        nqp::isconcrete($setting) && nqp::istype($setting, RakuAST::CompileTimeValue)
-          && nqp::eqaddr($!resolution.compile-time-value, $setting.compile-time-value)
-          ?? True
-          !! False
+        nqp::isconcrete($setting)
+          && nqp::istype($setting,RakuAST::CompileTimeValue)
+          && nqp::eqaddr(
+               $resolution.compile-time-value,
+               $setting.compile-time-value
+             )
     }
 
     # Given a resolved routine and the compile-time argument types and native
@@ -1458,26 +1601,31 @@ role RakuAST::Lookup {
     # literal exactly as the call site passes it: native when paired with a
     # native argument, the boxed value otherwise.
     method IMPL-NATIVE-RETURN-TYPE($routine, @types, @flags) {
-        my $callee := NQPMu;
-        if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher {
+        my $callee;  # defaults to NQPMu
+
+        if nqp::can($routine,'is_dispatcher') && $routine.is_dispatcher {
             if $routine.onlystar {
                 my @result := $routine.analyze_dispatch(@types, @flags);
-                $callee := @result && @result[0] == 1 ?? @result[1] !! NQPMu;
+                $callee := nqp::atpos(@result,1)
+                  if nqp::iseq_i(nqp::atpos(@result,0),1);
             }
-        }
+        }   
+
         elsif nqp::can($routine, 'signature') {
-            $callee := nqp::p6trialbind($routine.signature, @types, @flags) == 1
-                ?? $routine
-                !! NQPMu;
+            $callee := $routine if nqp::iseq_i(
+              nqp::p6trialbind($routine.signature,@types,@flags),1
+            );
         }
-        if $callee && nqp::can($callee, 'returns') {
-            # An `is rw` routine yields an assignable container, not a value to
-            # unbox. Leave its result alone so lvalue use keeps working.
-            return NQPMu if nqp::can($callee, 'rw') && $callee.rw;
-            my $ret := $callee.returns;
-            return $ret if nqp::objprimspec($ret);
-        }
-        NQPMu
+
+        # An `is rw` routine yields an assignable container, not a value to
+        # unbox. Leave its result alone so lvalue use keeps working.
+        nqp::can($callee,'returns')  # fails for NQPMu
+          ?? nqp::can($callee,'rw') && $callee.rw
+            ?? NQPMu
+            !! nqp::objprimspec(my $ret := $callee.returns)
+              ?? $ret
+              !! NQPMu
+          !! NQPMu
     }
 
     # Attach a settled native return type to a call. The bare call stays the
@@ -1489,18 +1637,17 @@ role RakuAST::Lookup {
         my $native := $call.shallow_clone;
         $native.returns($type);
         QAST::Want.new(:named($call.named),
-            $call,
-            'Ii', $native,
-            'Nn', $native,
-            'Ss', $native)
+          $call,
+          'Ii', $native,
+          'Nn', $native,
+          'Ss', $native
+        )
     }
 
     # Returns information to report in an X::Undeclared::Symbols exception.
     # Returns Nil if it should not be reported there, otherwise should be
     # an instance of RakuAST::UndeclaredSymbolDescription.
-    method undeclared-symbol-details() {
-        Nil
-    }
+    method undeclared-symbol-details() { Nil }
 
     # Native variable arguments compile to lexicalref/attributeref scope so
     # a callee with an "is rw" parameter can write back through them. When
@@ -1520,15 +1667,20 @@ role RakuAST::Lookup {
     # link before it.
     method IMPL-SIMPLIFY-REF-ARGS(Mu $call) {
         return $call if $*COMPILING_CORE_SETTING || !$!value-args;
-        return $call unless self.is-resolved
-            && nqp::istype(self.resolution, RakuAST::CompileTimeValue);
+
+        return $call
+          unless self.is-resolved
+          && nqp::istype(self.resolution,RakuAST::CompileTimeValue);
+
         my $routine := self.resolved-value;
-        return $call unless nqp::isconcrete($routine)
-            && nqp::istype($routine, Code);
+        return $call
+          unless nqp::isconcrete($routine)
+          && nqp::istype($routine,Code);
 
         # The callee is the first child when the call is not made by name.
         my int $start := $call.name ?? 0 !! 1;
         my int $n     := $call.elems;
+
         # The positional count decides which candidates the call can
         # reach. A flattened argument makes it, and the positions of the
         # arguments after it, unknowable at compile time.
@@ -1540,9 +1692,15 @@ role RakuAST::Lookup {
             my $arg := $call.list[$scan];
             $flat := 1 if $arg.flat;
             unless $arg.named {
-                nqp::push(@object-args, !$flat && (nqp::istype($arg, QAST::WVal)
-                    || nqp::istype($arg, QAST::Var) && !$arg.decl
-                        && !nqp::objprimspec($arg.returns)) ?? 1 !! 0);
+                nqp::push(
+                  @object-args,
+                  !$flat
+                    && (nqp::istype($arg, QAST::WVal)
+                         || nqp::istype($arg, QAST::Var)
+                         && !$arg.decl
+                         && nqp::not_i(nqp::objprimspec($arg.returns))
+                       )
+                );
                 ++$positionals;
             }
             ++$scan;
@@ -1682,25 +1840,31 @@ role RakuAST::Lookup {
     # callee binds it anyway.
     method IMPL-ARG-IS-PURE(Mu $node) {
         if nqp::istype($node, QAST::Var) {
-            return !$node.decl;
+            !$node.decl
         }
-        if nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
+        elsif nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt) {
             for $node.list {
                 return 0 unless self.IMPL-ARG-IS-PURE($_);
             }
-            return 1;
+            1
         }
-        if nqp::istype($node, QAST::Want) {
+        elsif nqp::istype($node,QAST::Want) {
+            my @nodes := $node.list;
+            my int $n := nqp::elems(@nodes);
             my int $i;
-            my int $n := $node.elems;
-            while $i < $n {
-                return 0 unless self.IMPL-ARG-IS-PURE($node.list[$i]);
-                $i := $i + 2;
-            }
-            return 1;
+            nqp::while(
+              nqp::islt_i($i,$n)
+                && self.IMPL-ARG-IS-PURE(nqp::atpos(@nodes,$i)),
+              ($i := $i + 2)
+            );
+            nqp::isge_i($i,$n)  # no non-pure args found?
         }
-        nqp::istype($node, QAST::IVal) || nqp::istype($node, QAST::NVal)
-            || nqp::istype($node, QAST::SVal) || nqp::istype($node, QAST::WVal)
+        else {
+            nqp::istype($node,QAST::IVal)
+              || nqp::istype($node,QAST::NVal)
+              || nqp::istype($node,QAST::SVal)
+              || nqp::istype($node,QAST::WVal)
+        }
     }
 
 
@@ -1708,31 +1872,48 @@ role RakuAST::Lookup {
     # Such a slot ends in a settled value read, or in a two operand
     # conditional whose condition is one.
     method IMPL-ARG-IS-SLOT(Mu $node) {
-        return 0 unless nqp::istype($node, QAST::Stmts)
-            && $node.elems;
-        my $last := $node.list[$node.elems - 1];
-        $last := self.IMPL-ARG-CONDITION-READ($last) unless nqp::istype($last, QAST::Var);
-        nqp::istype($last, QAST::Var) && $last.ann('native-value-read') ?? 1 !! 0
+
+        if nqp::istype($node,QAST::Stmts)
+          && nqp::elems(my @nodes := $node.list) {
+            my $last := nqp::atpos(@nodes,-1);
+            $last := self.IMPL-ARG-CONDITION-READ($last)
+              unless nqp::istype($last,QAST::Var);
+
+            nqp::istype($last,QAST::Var)
+              && nqp::istrue($last.ann('native-value-read'))
+        }
+        else {
+            0
+        }
     }
 
     # The native variable a two operand conditional argument yields when its
     # branch does not run, behind any wrapper of a single statement, or Mu.
     # Only a pure branch, as an impure one could write the variable first.
     method IMPL-ARG-CONDITION-READ(Mu $node) {
-        while (nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt))
-            && $node.elems == 1 {
-            $node := $node.list[0];
+        nqp::while(
+          (nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt))
+            && nqp::iseq_i($node.elems,1),
+          ($node := nqp::atpos($node.list,0))
+        );
+
+        if nqp::istype($node,QAST::Op)
+          && ($node.op eq 'if' || $node.op eq 'unless')
+          && nqp::iseq_i(nqp::elems(my @nodes := $node.list),2)
+          && self.IMPL-ARG-IS-PURE(nqp::atpos(@nodes,1))
+          && nqp::istype((my $cond := nqp::atpos(@nodes,0)),QAST::Var)
+          && !$cond.decl
+          && nqp::objprimspec($cond.returns) {
+            my str $scope := $cond.scope;
+            $scope eq 'lexicalref'
+              || $scope eq 'attributeref'
+              || $cond.ann('native-value-read')
+              ?? $cond
+              !! Mu
         }
-        if nqp::istype($node, QAST::Op) && ($node.op eq 'if' || $node.op eq 'unless')
-            && $node.elems == 2 && self.IMPL-ARG-IS-PURE($node.list[1]) {
-            my $cond := $node.list[0];
-            if nqp::istype($cond, QAST::Var) && !$cond.decl && nqp::objprimspec($cond.returns) {
-                my str $scope := $cond.scope;
-                return $cond if $scope eq 'lexicalref' || $scope eq 'attributeref'
-                    || $cond.ann('native-value-read');
-            }
+        else {
+            Mu
         }
-        Mu
     }
 
     # Whether the given argument code's result may be a native reference,
@@ -1757,11 +1938,14 @@ role RakuAST::Lookup {
     # value read that never was a reference, the lookup of a read-only
     # native parameter among them, stays as it is.
     method IMPL-RESTORE-REF(Mu $node) {
-        $node := self.IMPL-ARG-CONDITION-READ($node) unless nqp::istype($node, QAST::Var);
-        if nqp::istype($node, QAST::Var) && nqp::objprimspec($node.returns)
-            && $node.ann('native-value-read') {
+        $node := self.IMPL-ARG-CONDITION-READ($node)
+          unless nqp::istype($node,QAST::Var);
+            
+        if nqp::istype($node,QAST::Var) 
+          && nqp::objprimspec($node.returns)
+          && $node.ann('native-value-read') {
             my str $scope := $node.scope;
-            $node.scope('lexicalref') if $scope eq 'lexical';
+            $node.scope('lexicalref')   if $scope eq 'lexical';
             $node.scope('attributeref') if $scope eq 'attribute';
         }
         Nil
@@ -1780,7 +1964,13 @@ role RakuAST::Lookup {
     # With :value the callee must bind a boxed value just as it binds the
     # reference, so no raw or container keeping parameter, and no candidate
     # within reach taking a native where @object-args knows of an object.
-    method IMPL-PARAM-NEVER-RW(Mu $routine, int $i, int $positionals, :$value, :@object-args) {
+    method IMPL-PARAM-NEVER-RW(
+       Mu  $routine,
+      int  $i,
+      int  $positionals,
+          :$value,
+          :@object-args
+    ) {
         # The routine and its candidates are read through their attributes:
         # a method lookup on a mixin type, which a candidate with a typed
         # return has, can miss where its method cache is not published.
@@ -1788,77 +1978,103 @@ role RakuAST::Lookup {
         # the onlystar method reads.
         my @candidates;
         my int $dispatcher;
-        if nqp::istype($routine, Routine)
-            && nqp::defined(nqp::getattr($routine, Routine, '@!dispatchees')) {
-            return 0 unless nqp::getattr_i($routine, Routine, '$!flags') +& 0x04;
+
+        if nqp::istype($routine,Routine)
+          && nqp::defined(nqp::getattr($routine,Routine,'@!dispatchees')) {
+            return 0 unless nqp::getattr_i($routine,Routine,'$!flags') +& 0x04;
+
             $dispatcher := 1;
-            for nqp::getattr($routine, Routine, '@!dispatchees') {
-                nqp::push(@candidates, $_);
+            for nqp::getattr($routine,Routine,'@!dispatchees') {
+                nqp::push(@candidates,$_);
             }
         }
         else {
-            nqp::push(@candidates, $routine);
+            nqp::push(@candidates,$routine);
         }
+
         for @candidates {
-            return 0 unless nqp::istype($_, Code);
-            my $sig := nqp::getattr($_, Code, '$!signature');
+            return 0 unless nqp::istype($_,Code);
+
+            my $sig := nqp::getattr($_,Code,'$!signature');
             return 0 unless nqp::isconcrete($sig);
+
             # The count is Inf for a slurpy, so the compares are numeric.
-            my int $arity := nqp::getattr_i($sig, Signature, '$!arity');
-            my $count := nqp::getattr($sig, Signature, '$!count');
+            my int $arity := nqp::getattr_i($sig,Signature,'$!arity');
+            my $count := nqp::getattr($sig,Signature,'$!count');
+
             if $positionals >= 0 {
-                next if nqp::islt_n($positionals, $arity)
-                    || nqp::isgt_n($positionals, $count);
+                next
+                  if nqp::islt_n($positionals,$arity)
+                  || nqp::isgt_n($positionals,$count);
             }
             else {
-                return 0 unless nqp::iseq_n($arity, $count);
+                return 0 unless nqp::iseq_n($arity,$count);
             }
+
             my $param;
             my int $pos;
             my int $object-miss;
-            for nqp::getattr($sig, Signature, '@!params') {
-                my int $flags := nqp::getattr_i($_, Parameter, '$!flags');
-                unless nqp::getattr($_, Parameter, '@!named_names')
-                    || $flags +& (nqp::const::SIG_ELEM_SLURPY_NAMED
+            for nqp::getattr($sig,Signature,'@!params') {
+                my int $flags := nqp::getattr_i($_,Parameter,'$!flags');
+                unless nqp::getattr($_,Parameter,'@!named_names')
+                  || $flags +& (nqp::const::SIG_ELEM_SLURPY_NAMED
                         +| nqp::const::SIG_ELEM_IS_CAPTURE) {
+
                     if $flags +& (nqp::const::SIG_ELEM_SLURPY_POS
-                        +| nqp::const::SIG_ELEM_SLURPY_LOL
-                        +| nqp::const::SIG_ELEM_SLURPY_ONEARG) {
+                      +| nqp::const::SIG_ELEM_SLURPY_LOL
+                      +| nqp::const::SIG_ELEM_SLURPY_ONEARG) {
                         $param := $_ unless nqp::isconcrete($param);
                         last;
                     }
+
                     if $pos == $i {
                         $param := $_;
                     }
-                    elsif $pos < nqp::elems(@object-args) && @object-args[$pos]
-                        && nqp::objprimspec(nqp::getattr($_, Parameter, '$!type')) {
+                    elsif $pos < nqp::elems(@object-args)
+                      && nqp::atpos(@object-args,$pos)
+                      && nqp::objprimspec(nqp::getattr($_,Parameter,'$!type')) {
                         $object-miss := 1;
                     }
                     ++$pos;
                 }
             }
+
             # A candidate with a native parameter where the call passes an
             # object is out of reach of the dispatch.
             next if $value && $dispatcher && $object-miss;
+
             return 0 unless nqp::isconcrete($param);
-            my int $pflags := nqp::getattr_i($param, Parameter, '$!flags');
+
+            my int $pflags := nqp::getattr_i($param,Parameter,'$!flags');
             return 0 if $pflags +& nqp::const::SIG_ELEM_IS_RW;
-            return 0 if $value && $pflags +& (nqp::const::SIG_ELEM_IS_RAW
-                +| nqp::const::SIG_ELEM_SLURPY_LOL +| nqp::const::SIG_ELEM_SLURPY_ONEARG);
-            return 0 if $value && $dispatcher
-                && nqp::objprimspec(nqp::getattr($param, Parameter, '$!type'));
+
+            return 0 if $value
+              && $pflags
+                +& (nqp::const::SIG_ELEM_IS_RAW
+                     +| nqp::const::SIG_ELEM_SLURPY_LOL
+                     +| nqp::const::SIG_ELEM_SLURPY_ONEARG
+                   );
+
+            return 0 if $value
+              && $dispatcher
+              && nqp::objprimspec(nqp::getattr($param,Parameter,'$!type'));
+
             # A slurpy that keeps its arguments' containers keeps the
             # reference, as a container argument stays a live view of the
             # variable there. A native sub's slurpy takes the value, since
             # the native call has no container to keep.
-            if ($pflags +& (nqp::const::SIG_ELEM_SLURPY_LOL
-                    +| nqp::const::SIG_ELEM_SLURPY_ONEARG)
-                || $pflags +& nqp::const::SIG_ELEM_SLURPY_POS
-                    && $pflags +& nqp::const::SIG_ELEM_IS_RAW)
-                && nqp::isnull(nqp::how_nd($_).find_method($_,
-                    'CUSTOM-DISPATCHER', :no_fallback)) {
-                return 0;
-            }
+            return 0
+              if ($pflags +& (nqp::const::SIG_ELEM_SLURPY_LOL
+                             +| nqp::const::SIG_ELEM_SLURPY_ONEARG
+                           )
+                    || $pflags +& nqp::const::SIG_ELEM_SLURPY_POS
+                         && $pflags +& nqp::const::SIG_ELEM_IS_RAW
+                 )
+              && nqp::isnull(
+                   nqp::how_nd($_).find_method(
+                     $_,'CUSTOM-DISPATCHER',:no_fallback
+                   )
+                 );
         }
         1
     }
@@ -1866,12 +2082,11 @@ role RakuAST::Lookup {
     # The node the given argument code yields, behind any statement
     # wrappers.
     method IMPL-ARG-RESULT-NODE(Mu $node) {
-        while nqp::istype($node, QAST::Stmts) || nqp::istype($node, QAST::Stmt) {
-            my int $n := $node.elems;
-            return $node unless $n;
-            my $rc := $node.resultchild;
-            $node := $node.list[nqp::defined($rc) ?? $rc !! $n - 1];
-        }
+        nqp::while(
+         (nqp::istype($node,QAST::Stmts) || nqp::istype($node,QAST::Stmt))
+            && $node.elems,
+          $node := nqp::atpos($node.list,$node.resultchild // -1)
+        );
         $node
     }
 
@@ -1912,19 +2127,15 @@ role RakuAST::Lookup {
     # where it has one.
     method IMPL-BIND-TEMPORARY(Mu $stmts, str $prefix, Mu $arg) {
         my str $name := QAST::Node.unique($prefix);
-        my $type := self.IMPL-ARG-NATIVE-TYPE($arg);
-        my $decl := QAST::Var.new( :$name, :scope('local'), :decl('var') );
-        my $use  := QAST::Var.new( :$name, :scope('local') );
-        if nqp::objprimspec($type) {
-            $decl.returns($type);
-            $use.returns($type);
-        }
-        else {
-            $decl.returns($arg.returns);
-            $use.returns($arg.returns);
-        }
-        $stmts.push(QAST::Op.new( :op('bind'), $decl, $arg ));
-        $use
+        my $type     := self.IMPL-ARG-NATIVE-TYPE($arg);
+        my $returns  := nqp::objprimspec($type) ?? $type !! $arg.returns;
+        $stmts.push(
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:$name, :scope<local>, :decl<var>, :$returns),
+            $arg
+          )
+        );
+        QAST::Var.new(:$name, :scope<local>, :$returns);
     }
 
     # Splice the given routine's inline info in place of a call to it, with
@@ -2040,26 +2251,40 @@ class RakuAST::UndeclaredSymbolDescription {
 
     method new(str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::UndeclaredSymbolDescription, '$!name', $name);
+        nqp::bindattr_s($obj,RakuAST::UndeclaredSymbolDescription,
+          '$!name',$name
+        );
         $obj
     }
 }
+
 class RakuAST::UndeclaredSymbolDescription::Routine
   is RakuAST::UndeclaredSymbolDescription
 {
-    method IMPL-REPORT(RakuAST::Lookup $node, Mu $types, Mu $routines, Mu $other) {
+    method IMPL-REPORT(
+      RakuAST::Lookup $node,
+                   Mu $types,
+                   Mu $routines,
+                   Mu $other
+    ) {
         # A synthesized node has no origin to take a line number from, so
         # fall back to the first line rather than derailing the report.
         my $line := try $node.origin.as-match.line;
-        nqp::bindkey($routines, self.name, [$line ?? $line !! 1]);
+        nqp::bindkey($routines,self.name,[$line || 1]);
     }
 }
+
 class RakuAST::UndeclaredSymbolDescription::Type
   is RakuAST::UndeclaredSymbolDescription
 {
-    method IMPL-REPORT(RakuAST::Lookup $node, Mu $types, Mu $routines, Mu $other) {
+    method IMPL-REPORT(
+      RakuAST::Lookup $node,
+                   Mu $types,
+                   Mu $routines,
+                   Mu $other
+    ) {
         my $line := try $node.origin.as-match.line;
-        nqp::bindkey($types, self.name, [$line ?? $line !! 1]);
+        nqp::bindkey($types,self.name,[$line || 1]);
     }
 }
 
@@ -2094,15 +2319,20 @@ role RakuAST::ImplicitLookups {
 
     # Take over the implicit lookups of another node.
     method IMPL-SET-IMPLICIT-LOOKUPS(List $lookups) {
-        nqp::bindattr(self, RakuAST::ImplicitLookups, '$!implicit-lookups-cache', $lookups);
+        nqp::bindattr(self,RakuAST::ImplicitLookups,
+          '$!implicit-lookups-cache',$lookups
+        )
     }
 
     # Drive the implicit lookups to their begin time.
-    method implicit-lookups-to-begin-time(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method implicit-lookups-to-begin-time(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        # We use null to pad out lookup lists so that they always
+        # have the same number of elements regardless of whether
+        # some lookups can only be conditionally included in the list
         for self.get-implicit-lookups {
-            # We use null to pad out lookup lists so that they always
-            # have the same number of elements regardless of whether
-            # some lookups can only be conditionally included in the list
             $_.to-begin-time($resolver, $context) unless nqp::isnull($_);
         }
     }
@@ -2140,22 +2370,26 @@ role RakuAST::PackageInstaller {
     }
 
     method IMPL-INSTALL-PACKAGE(
-        RakuAST::Resolver $resolver,
-        str $scope,
-        RakuAST::Name $name,
-        Mu $current-package,
-        Mu :$meta-object
+        RakuAST::Resolver  $resolver,
+                      str  $scope,
+            RakuAST::Name  $name,
+                       Mu  $current-package,
+                       Mu :$meta-object
     ) {
         # Anonymous declarations install no symbol, whether the name itself
         # is anonymous or the declaration is `anon`-scoped.
         return Nil unless $name.is-installable;
         return Nil if $scope eq 'anon';
+
         my $orig-scope := $scope;
         my $target;
         my $final;
         my $lexical;
         my $lexical-stub;
-        my $type-object := nqp::eqaddr($meta-object, Mu) ?? self.stubbed-meta-object !! $meta-object;
+        my $type-object := nqp::eqaddr($meta-object,Mu)
+          ?? self.stubbed-meta-object
+          !! $meta-object;
+
         # When the setting resolves the parent of a multi-part install,
         # the declaration is a cross-compunit reload. Capture which
         # parent that was and treat the install collision as silent
@@ -2164,16 +2398,19 @@ role RakuAST::PackageInstaller {
         # created intermediate stub, which is ours.
         my $setting-resolved-target;
 
-        my $illegal-pseudo-package := $name.contains-pseudo-package-illegal-for-declaration;
-        $resolver.add-sorry: $resolver.build-exception:
-            'X::PseudoPackage::InDeclaration',
-                pseudo-package => $illegal-pseudo-package,
-                action => self.dba ~ ' name'
-            if $illegal-pseudo-package;
+        my $illegal-pseudo-package :=
+          $name.contains-pseudo-package-illegal-for-declaration;
+        $resolver.add-sorry(
+          $resolver.build-exception('X::PseudoPackage::InDeclaration',
+            :pseudo-package($illegal-pseudo-package),
+            :action(self.dba ~ ' name')
+          )
+        ) if $illegal-pseudo-package;
 
         if $name.is-identifier {
             $final := $name.canonicalize(:colonpairs(0));
             $lexical := $resolver.resolve-lexical-constant($final);
+
             # Capture a stub package an import already installed under this
             # name. Resolving the name here finds this declaration itself,
             # and the lexical merge below rebinds the import to this
@@ -2181,42 +2418,52 @@ role RakuAST::PackageInstaller {
             # do it before that merge. The stash upgrade further down needs
             # the stub itself so this package can adopt its WHO, which other
             # compilation units may already share and write to.
-            my $generated := $resolver.current-scope.find-generated-lexical($final);
+            my $generated :=
+              $resolver.current-scope.find-generated-lexical($final);
             $lexical-stub := $generated.compile-time-value
-                if $generated
-                && nqp::istype($generated, RakuAST::CompileTimeValue)
-                && nqp::istype($generated.compile-time-value.HOW, Metamodel::PackageHOW);
+              if $generated
+              && nqp::istype($generated,RakuAST::CompileTimeValue)
+              && nqp::istype(
+                   $generated.compile-time-value.HOW,Metamodel::PackageHOW
+                 );
+
             # `my package EXPORT` names a package the compunit already declares
             # implicitly. Reuse that lexical, pointing it at the new package,
             # rather than declaring a second of the same name and colliding.
-            if $scope eq 'my'
-              && nqp::istype($lexical, RakuAST::VarDeclaration::Implicit::Constant)
-              && nqp::istype($lexical.compile-time-value.HOW, Metamodel::PackageHOW) {
-                $lexical.set-value($type-object);
-            }
-            else {
-                $resolver.current-scope.merge-generated-lexical-declaration:
-                    :$resolver,
-                    self.IMPL-GENERATE-LEXICAL-DECLARATION($final, $meta-object);
-            }
+            $scope eq 'my'
+              && nqp::istype(
+                   $lexical,RakuAST::VarDeclaration::Implicit::Constant
+            ) && nqp::istype(
+                   $lexical.compile-time-value.HOW, Metamodel::PackageHOW
+            ) ?? $lexical.set-value($type-object)
+              !! $resolver.current-scope.merge-generated-lexical-declaration(
+                   :$resolver,
+                   self.IMPL-GENERATE-LEXICAL-DECLARATION($final, $meta-object)
+                 );
+
             # If `our`-scoped, also put it into the current package.
             if $scope eq 'our' {
                 $target := $current-package;
 
-                my %stash := $resolver.IMPL-STASH-HASH($target);
-                if nqp::existskey(%stash, $final) {
-                    my $existing := %stash{$final};
-                    # An uncomposed existing type is an incomplete declaration
-                    # (a stub, or one whose body failed to compile); the new one
-                    # replaces it rather than colliding.
-                    $resolver.add-sorry: $resolver.build-exception:
-                        'X::Redeclaration', :symbol($final)
-                      unless $existing =:= $type-object
-                          || nqp::istype($existing.HOW, Metamodel::PackageHOW)
-                          || (nqp::can($existing.HOW, 'is_composed')
-                              && !$existing.HOW.is_composed($existing));
-                }
+                my $value := nqp::atkey(
+                  $resolver.IMPL-STASH-HASH($target),$final
+                );
+
+                # An uncomposed existing type is an incomplete declaration
+                # (a stub, or one whose body failed to compile); the new one
+                # replaces it rather than colliding.
+                $resolver.add-sorry(
+                  $resolver.build-exception('X::Redeclaration',
+                    :symbol($final)
+                  )
+                ) unless nqp::isnull($value)
+                  || nqp::eqaddr($value,$type-object)
+                  || nqp::istype($value.HOW,Metamodel::PackageHOW)
+                  || (nqp::can($value.HOW, 'is_composed')
+                       && !$value.HOW.is_composed($value)
+                     );
             }
+
             # Upgrade what the name resolved to before this declaration
             # to a top level GLOBALish entry, as the multi-part branch
             # below does for a resolved leading part. `use` merges
@@ -2235,36 +2482,55 @@ role RakuAST::PackageInstaller {
             # resolve without it. This runs after the collision check
             # above: when the current package is the global one, the
             # upgrade writes the very stash that check reads.
-            my $setting := $resolver.setting;
-            if !nqp::isnull($setting) && $setting {
-                my $replaces-global-entry := $scope eq 'our'
-                    && nqp::eqaddr($current-package, $resolver.get-global);
-                my $pre-existing := $generated && nqp::istype($generated, RakuAST::CompileTimeValue)
-                    ?? $generated
-                    !! $lexical;
-                if nqp::isconcrete($pre-existing) && nqp::istype($pre-existing, RakuAST::CompileTimeValue) {
+            if (my $setting := $resolver.setting) {
+                my int $replaces-global-entry := $scope eq 'our'
+                  && nqp::eqaddr($current-package, $resolver.get-global);
+                my $pre-existing := $generated
+                  && nqp::istype($generated,RakuAST::CompileTimeValue)
+                  ?? $generated
+                  !! $lexical;
+
+                if nqp::isconcrete($pre-existing)
+                  && nqp::istype($pre-existing,RakuAST::CompileTimeValue) {
+
                     $pre-existing := $replaces-global-entry
-                        ?? $resolver.resolve-shadowed-lexical-constant($final)
-                        !! $resolver.resolve-shadowed-lexical-constant-in-scopes($final)
-                        if nqp::eqaddr($pre-existing.compile-time-value, $type-object);
-                    if nqp::isconcrete($pre-existing)
-                        && !nqp::eqaddr($pre-existing.compile-time-value, $type-object)
-                        && ($replaces-global-entry
-                            || nqp::istype($pre-existing, RakuAST::Declaration::Import)
-                            || !nqp::istype($pre-existing, RakuAST::Declaration::External)) {
-                        self.IMPL-STASH-BIND(
-                          $resolver.get-global, $final, $pre-existing.compile-time-value
-                        );
-                    }
+                      ?? $resolver.resolve-shadowed-lexical-constant($final)
+                      !! $resolver.resolve-shadowed-lexical-constant-in-scopes(
+                           $final
+                    ) if nqp::eqaddr(
+                           $pre-existing.compile-time-value,$type-object
+                         );
+
+                    self.IMPL-STASH-BIND(
+                      $resolver.get-global,
+                      $final,
+                      $pre-existing.compile-time-value
+                    ) if nqp::isconcrete($pre-existing)
+                      && nqp::not_i(nqp::eqaddr(
+                           $pre-existing.compile-time-value,$type-object
+                         ))
+                      && ($replaces-global-entry
+                           || nqp::istype(
+                                $pre-existing,RakuAST::Declaration::Import
+                              )
+                           || nqp::not_i(nqp::istype(
+                                $pre-existing,RakuAST::Declaration::External
+                              ))
+                         );
                 }
             }
         }
         else {
             my @parts := nqp::clone(self.IMPL-UNWRAP-LIST($name.parts));
             $final := nqp::pop(@parts).name;
-            nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
-            my $first-read := @parts[0].name;
-            my $resolved := $resolver.partially-resolve-name-constant(RakuAST::Name.new(|@parts));
+            nqp::shift(@parts)
+              if nqp::istype(
+                   nqp::atpos(@parts,0),RakuAST::Name::Part::EmptyEdge
+                 );
+            my $first-read := nqp::atpos(@parts,0).name;
+            my $resolved := $resolver.partially-resolve-name-constant(
+              RakuAST::Name.new(|@parts)
+            );
 
             # In 6.e and later, detect when the resolved path would
             # install over the enclosing package (e.g. class Foo::Bar
@@ -2275,21 +2541,24 @@ role RakuAST::PackageInstaller {
             # silent-replace path below does the ModuleHOW steal_WHO
             # overwrite, matching the traditional grammar.
             if $resolved && self.IMPL-LANGUAGE-REVISION >= 3 {
-                my $check := self.IMPL-UNWRAP-LIST($resolved);
-                my $check-target := $check[0];
+                my $check           := self.IMPL-UNWRAP-LIST($resolved);
+                my $check-target    := nqp::atpos($check,0);
                 my $check-remaining := self.IMPL-UNWRAP-LIST($check[1]);
-                unless nqp::elems($check-remaining) {
-                    my %check-stash := $resolver.IMPL-STASH-HASH($check-target);
-                    if nqp::existskey(%check-stash, $final)
-                      && %check-stash{$final} =:= $current-package {
-                        $resolved := NQPMu;
-                    }
-                }
+
+                $resolved := NQPMu
+                  if nqp::not_i(nqp::elems($check-remaining))
+                  && nqp::eqaddr(
+                       nqp::atkey(
+                         $resolver.IMPL-STASH-HASH($check-target),$final
+                       ),
+                       $current-package
+                     );
             }
 
             if $resolved { # first parts of the name found
                 $resolved := self.IMPL-UNWRAP-LIST($resolved);
-                $target := $resolved[0];
+                $target := nqp::atpos($resolved,0);
+
                 # Capture the parent when the compilation unit's own scopes
                 # or the setting resolve the leading name part. The own
                 # scopes carry it for a class nested in a same-named unit
@@ -2299,68 +2568,94 @@ role RakuAST::PackageInstaller {
                 # caller's frame, such as an EVAL redeclaring a class its
                 # caller declared, is a plain redeclaration and must still
                 # reach the collision check.
-                if $resolved[2] eq 'lexical' {
-                    if nqp::isconcrete($resolver.resolve-lexical-constant-in-scopes($first-read)) {
+                my int $in-scopes;
+                if nqp::atpos($resolved,2) eq 'lexical' {
+                    if nqp::isconcrete(
+                         $resolver.resolve-lexical-constant-in-scopes(
+                           $first-read
+                         )
+                       ) {
+                        $in-scopes := 1;
                         $setting-resolved-target := $target;
                     }
                     else {
-                        my $lexical-first := $resolver.resolve-lexical-constant($first-read);
-                        my $in-setting := $resolver.resolve-lexical-constant-in-setting($first-read);
+                        my $lexical-first :=
+                          $resolver.resolve-lexical-constant($first-read);
+                        my $in-setting :=
+                          $resolver.resolve-lexical-constant-in-setting(
+                            $first-read
+                          );
+
                         $setting-resolved-target := $target
-                            if nqp::isconcrete($lexical-first)
-                            && nqp::isconcrete($in-setting)
-                            && nqp::eqaddr(
-                                $in-setting.compile-time-value,
-                                $lexical-first.compile-time-value);
+                          if nqp::isconcrete($lexical-first)
+                          && nqp::isconcrete($in-setting)
+                          && nqp::eqaddr(
+                               $lexical-first.compile-time-value,
+                               $in-setting.compile-time-value
+                             );
                     }
                 }
+
                 # Upgrade a lexically imported top level package to global.
                 # Only a name the compilation unit's own scopes carry
                 # qualifies, such as an import. A leading part resolved
                 # from the setting or outer context must not be published
                 # into this unit's GLOBALish, which every consumer merges
                 # in.
-                if $scope eq 'our' && nqp::elems(@parts) >= 1 && $resolved[2] eq 'lexical'
-                    && nqp::isconcrete($resolver.resolve-lexical-constant-in-scopes($first-read)) {
-                    ($resolver.get-global.WHO){$first-read} := $resolver.resolve-lexical($first-read).compile-time-value;
-                }
-                my $parts  := $resolved[1];
+                nqp::bindkey(
+                  $resolver.get-global.WHO,
+                  $first-read,
+                  $resolver.resolve-lexical($first-read).compile-time-value
+                ) if $scope eq 'our'
+                  && nqp::isge_i(nqp::elems(@parts),1)
+                  && $in-scopes;
+
+                my $parts  := nqp::atpos($resolved,1);
                 @parts := self.IMPL-UNWRAP-LIST($parts);
-                $scope := 'our'; # Ensure we install the package into the parent stash
+
+                # Ensure we install the package into the parent stash
+                $scope := 'our';
+
                 if nqp::elems(@parts) {
                     my $longname := $target.HOW.name($target);
 
                     for @parts {
                         $longname := $longname ~ '::' ~ $_.name;
-                        my $package := Metamodel::PackageHOW.new_type(name => $longname);
+                        my $package :=
+                          Metamodel::PackageHOW.new_type(name => $longname);
                         $package.HOW.compose($package);
-                        self.IMPL-STASH-BIND($target, $_.name, $package);
+                        self.IMPL-STASH-BIND($target,$_.name,$package);
                         $target := $package;
                     }
                 }
             }
             else {
                 my $first-read := nqp::shift(@parts).name;
-                $target := Metamodel::PackageHOW.new_type(name => $first-read);
+                $target := Metamodel::PackageHOW.new_type(:name($first-read));
                 $target.HOW.compose($target);
-                $resolver.current-scope.merge-generated-lexical-declaration:
-                    :$resolver,
-                    RakuAST::Declaration::LexicalPackage.new:
-                        :lexical-name($first-read),
-                        :compile-time-value($target),
-                        :package(self);
-                if $scope eq 'our' {
-                    # The slot is empty: the partial resolution above covers
-                    # the lexical scopes, GLOBAL, and the enclosing package's
-                    # stash, and an occupied slot takes the resolved branch.
-                    self.IMPL-STASH-BIND($current-package, $first-read, $target);
-                }
-                $scope := 'our'; # Ensure we install the package into the generated stub
+                $resolver.current-scope.merge-generated-lexical-declaration(
+                  :$resolver,
+                  RakuAST::Declaration::LexicalPackage.new(
+                    :lexical-name($first-read),
+                    :compile-time-value($target),
+                    :package(self)
+                  )
+                );
+
+                # The slot is empty: the partial resolution above covers
+                # the lexical scopes, GLOBAL, and the enclosing package's
+                # stash, and an occupied slot takes the resolved branch.
+                self.IMPL-STASH-BIND($current-package, $first-read, $target)
+                  if $scope eq 'our';
+
+                # Ensure we install the package into the generated stub
+                $scope := 'our';
 
                 my $longname := $first-read;
                 for @parts {
                     $longname := $longname ~ '::' ~ $_.name;
-                    my $package := Metamodel::PackageHOW.new_type(name => $longname);
+                    my $package :=
+                      Metamodel::PackageHOW.new_type(:name($longname));
                     $package.HOW.compose($package);
                     self.IMPL-STASH-BIND($target, $_.name, $package);
                     $target := $package;
@@ -2374,16 +2669,15 @@ role RakuAST::PackageInstaller {
         # an augment body (augment opens a fresh lexical scope). A
         # prior `package` declarator is itself a silent-replace target,
         # so do not flag it here either.
-        if $orig-scope eq 'our' || $orig-scope eq 'unit' {
-            my $existed := $resolver.declare-our-package($target, $final, self);
-            $resolver.add-sorry($resolver.build-exception:
-                'X::Redeclaration', :symbol($name.canonicalize(:colonpairs(0))))
-              if $existed
-              && (!$name.is-identifier || $resolver.in-augment-scope)
-              && $existed.declarator ne 'package';
-        }
+        $resolver.add-sorry(
+          $resolver.build-exception('X::Redeclaration',
+            :symbol($name.canonicalize(:colonpairs(0)))
+          )
+        ) if ($orig-scope eq 'our' || $orig-scope eq 'unit')
+          && (my $existed := $resolver.declare-our-package($target,$final,self))
+          && (!$name.is-identifier || $resolver.in-augment-scope)
+          && $existed.declarator ne 'package';
 
-        my %stash := $resolver.IMPL-STASH-HASH($target);
         # Upgrade a lexically imported package stub to package scope if it
         # exists, but only an actual PackageHOW stub. A name resolving to a
         # concrete builtin (e.g. `grammar Grammar` finding the CORE Grammar)
@@ -2392,23 +2686,33 @@ role RakuAST::PackageInstaller {
         # setting's serialization context, which breaks precompilation.
         # The stub was captured before the lexical merge, which rebinds the
         # resolved declaration to this declaration's own type object.
-        if !nqp::eqaddr($lexical-stub, NQPMu) && $scope eq 'our' {
+        if nqp::not_i(nqp::eqaddr($lexical-stub,NQPMu)) && $scope eq 'our' {
             self.IMPL-STASH-BIND($target, $final, $lexical-stub);
         }
+
         if $scope eq 'our' {
-            if nqp::existskey(%stash, $final) && !(%stash{$final} =:= $type-object) {
-                my $existing := %stash{$final};
+            if nqp::not_i(nqp::isnull(
+                 (my $existing := nqp::atkey(
+                   $resolver.IMPL-STASH-HASH($target),$final
+                 ))
+               )) && nqp::not_i(nqp::eqaddr($existing,$type-object)) {
+
                 if self.IMPL-SHOULD-SILENT-REPLACE(
-                    $existing, $current-package, $name, $orig-scope,
-                    nqp::eqaddr($target, $setting-resolved-target)
+                  $existing, $current-package, $name, $orig-scope,
+                  nqp::eqaddr($target,$setting-resolved-target)
                 ) {
                     self.IMPL-MAYBE-WORRY-SAME-NAME-AS-ENCLOSING(
-                        $resolver, $existing, $type-object, $current-package, $name);
-                    nqp::setwho($type-object, $existing.WHO);
+                      $resolver, $existing, $type-object, $current-package,
+                      $name
+                    );
+                    nqp::setwho($type-object,$existing.WHO);
                 }
                 else {
-                    $resolver.add-sorry: $resolver.build-exception:
-                        'X::Redeclaration', :symbol($name.canonicalize);
+                    $resolver.add-sorry(
+                      $resolver.build-exception('X::Redeclaration',
+                        :symbol($name.canonicalize)
+                      )
+                    );
                 }
             }
             self.IMPL-STASH-BIND($target, $final, $type-object);
@@ -2421,38 +2725,57 @@ role RakuAST::PackageInstaller {
     # enclosing-module replace; identifier and `my`-scope (caught
     # elsewhere); and cross-compunit reload (target resolved through
     # the setting), matching legacy `install_package`.
-    method IMPL-SHOULD-SILENT-REPLACE(Mu $existing, Mu $current-package, RakuAST::Name $name, str $orig-scope, int $target-from-setting) {
-        nqp::istype($existing.HOW, Metamodel::PackageHOW)
-        || (self.IMPL-LANGUAGE-REVISION < 3
-            && nqp::istype($existing.HOW, Metamodel::ModuleHOW)
-            && $existing =:= $current-package)
-        || $name.is-identifier
-        || $orig-scope eq 'my'
-        || $target-from-setting
+    method IMPL-SHOULD-SILENT-REPLACE(
+                 Mu $existing,
+                 Mu $current-package,
+      RakuAST::Name $name,
+                str $orig-scope,
+                int $target-from-setting
+    ) {
+        $target-from-setting
+          || $orig-scope eq 'my'
+          || nqp::istype($existing.HOW,Metamodel::PackageHOW)
+          || $name.is-identifier
+          || (self.IMPL-LANGUAGE-REVISION < 3
+               && nqp::istype($existing.HOW,Metamodel::ModuleHOW)
+               && nqp::eqaddr($existing,$current-package)
+             )
     }
 
     # Queue a SameNameAsEnclosing worry when a declaration silently
     # replaces its enclosing module or package with a non-container
     # kind on pre-6.e code. All gating lives here so the installer
     # call site stays readable.
-    method IMPL-MAYBE-WORRY-SAME-NAME-AS-ENCLOSING($resolver, $existing, $type-object, $current-package, $name) {
+    method IMPL-MAYBE-WORRY-SAME-NAME-AS-ENCLOSING(
+      $resolver, $existing, $type-object, $current-package, $name
+    ) {
         if self.IMPL-LANGUAGE-REVISION < 3
           && !$name.is-identifier
-          && $existing =:= $current-package {
-            my $enclosing-kind :=
-                nqp::istype($existing.HOW, Metamodel::ModuleHOW)  ?? 'module'  !!
-                nqp::istype($existing.HOW, Metamodel::PackageHOW) ?? 'package' !! '';
-            my $inner-is-containerlike :=
-                nqp::istype($type-object.HOW, Metamodel::ModuleHOW)
-                || nqp::istype($type-object.HOW, Metamodel::PackageHOW);
-            if $enclosing-kind ne '' && !$inner-is-containerlike {
-                nqp::bindattr(self, RakuAST::PackageInstaller, '$!install-worries', [])
-                  unless nqp::isconcrete($!install-worries);
-                nqp::push($!install-worries, $resolver.build-exception(
-                    'X::Package::SameNameAsEnclosing',
+          && nqp::eqaddr($existing,$current-package) {
+            my $existingHOW := $existing.HOW;
+            my $enclosing-kind := nqp::istype($existingHOW,Metamodel::ModuleHOW)
+              ?? 'module'
+              !! nqp::istype($existingHOW,Metamodel::PackageHOW)
+                ?? 'package'
+                !! '';
+
+            my int $inner-is-containerlike :=
+              nqp::istype($type-object.HOW,Metamodel::ModuleHOW)
+                || nqp::istype($type-object.HOW,Metamodel::PackageHOW);
+
+            if $enclosing-kind && nqp::not_i($inner-is-containerlike) {
+                nqp::bindattr(self,RakuAST::PackageInstaller,
+                  '$!install-worries',[]
+                ) unless nqp::isconcrete($!install-worries);
+
+                nqp::push(
+                  $!install-worries,
+                  $resolver.build-exception('X::Package::SameNameAsEnclosing',
                     :kind(self.declarator),
                     :enclosing-kind($enclosing-kind),
-                    :name($existing.HOW.name($existing))));
+                    :name($existing.HOW.name($existing))
+                  )
+                );
             }
         }
     }

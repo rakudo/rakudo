@@ -64,19 +64,19 @@ class RakuAST::Resolver {
     # module gave it.
     has Mu $!exporthow;
 
-    method register-compunit-role-group(Mu $group) {
-        $!compunit-role-groups{nqp::objectid($group)} := $group;
-        Nil
-    }
-    method is-compunit-role-group(Mu $group --> Bool) {
-        nqp::existskey($!compunit-role-groups, nqp::objectid($group))
-    }
-
     # Count of begin-time errors that were deferred as sorries rather than
     # aborting (a trait that died, or a begin-time evaluation on a CheckTime
     # node). A package whose body raises one must not be composed, so a later
     # redeclaration of the same name silently replaces the incomplete one.
     has int $!deferred-begin-sorries;
+
+    method register-compunit-role-group(Mu $group) {
+        nqp::bindkey($!compunit-role-groups,nqp::objectid($group),$group);
+        Nil
+    }
+    method is-compunit-role-group(Mu $group --> Bool) {
+        nqp::existskey($!compunit-role-groups,nqp::objectid($group))
+    }
 
     method note-deferred-begin-sorry() {
         nqp::bindattr_i(self, RakuAST::Resolver, '$!deferred-begin-sorries',
@@ -87,13 +87,19 @@ class RakuAST::Resolver {
 
     method in-augment-scope() {
         my int $i := nqp::elems($!packages);
-        while $i-- {
-            return 1 if $!packages[$i].augmented;
-        }
-        0
+        nqp::until(
+          nqp::islt_i(--$i,0)
+            || nqp::atpos($!packages,$i).augmented,
+          nqp::null
+        );
+        nqp::isge_i($i,0)
     }
 
-    method declare-our-package(Mu $target, str $final, RakuAST::Declaration $pkg) {
+    method declare-our-package(
+                        Mu $target,
+                       str $final,
+      RakuAST::Declaration $pkg
+    ) {
         # Skip the 6.d `module Foo::Bar { class Foo::Bar { } }`
         # pattern: silent-replace at install time, no tracker entry.
         # Canonical name is only needed when we have an enclosing
@@ -102,74 +108,92 @@ class RakuAST::Resolver {
         if $i {
             my str $full-name := $pkg.name.canonicalize(:colonpairs(0));
             while $i-- {
-                my $enclosing := $!packages[$i].compile-time-value;
+                my $enclosing := nqp::atpos($!packages,$i).compile-time-value;
                 return NQPMu
-                  if nqp::can($enclosing.HOW, 'name')
+                  if nqp::can($enclosing.HOW,'name')
                   && $enclosing.HOW.name($enclosing) eq $full-name;
             }
         }
+
         my str $key := nqp::objectid($target) ~ '::' ~ $final;
         my $existed := nqp::atkey($!our-package-decl-map, $key);
-        $!our-package-decl-map{$key} := $pkg;
+        nqp::bindkey($!our-package-decl-map,$key,$pkg);
+
         # Allow stub-then-real: `class Foo { ... }` followed by the
         # real body. Flag only when both sides are non-stub.
         $existed && !$pkg.is-stub && !$existed.is-stub
-            ?? $existed
-            !! NQPMu
+          ?? $existed
+          !! NQPMu
     }
 
+    method IMPL-PACKAGES() { $!packages }
+
     # The outermost package body between the current scope and the one that
-    # declares the name, or among all active scopes when none does, leaving out
-    # the body of the declaring package. With $wrapped each entry wraps its scope.
+    # declares the name, or among all active scopes when none does, leaving
+    # out the body of the declaring package. With $wrapped each entry wraps
+    # its scope.
     method IMPL-PACKAGE-BODY-AROUND-IN(Mu $scopes, Str $name, int $wrapped) {
         my @bodies;
         my int $i := nqp::elems($scopes);
         while $i-- {
-            my $scope := $wrapped ?? $scopes[$i].scope !! $scopes[$i];
-            if nqp::isconcrete($scopes[$i].find-lexical($name)) {
+            my $scope := $wrapped
+              ?? nqp::atpos($scopes,$i).scope
+              !! nqp::atpos($scopes,$i);
+            if nqp::isconcrete(nqp::atpos($scopes,$i).find-lexical($name)) {
                 nqp::pop(@bodies) if nqp::elems(@bodies)
-                  && nqp::eqaddr(@bodies[nqp::elems(@bodies) - 1].IMPL-HEADER, $scope);
+                  && nqp::eqaddr(nqp::atpos(@bodies,-1).IMPL-HEADER,$scope);
                 last;
             }
-            nqp::push(@bodies, $scope) if nqp::isconcrete($scope.IMPL-HEADER);
+            nqp::push(@bodies,$scope) if nqp::isconcrete($scope.IMPL-HEADER);
         }
-        nqp::elems(@bodies) ?? @bodies[nqp::elems(@bodies) - 1] !! Mu
+        nqp::elems(@bodies) ?? nqp::atpos(@bodies,-1) !! Mu
     }
 
     # Create a shallow clone, but deep clone attach targets and packages
     method clone() {
         my $clone := nqp::clone(self);
-        nqp::bindattr_i($clone, RakuAST::Resolver, '$!ahead-of-unit-walk', 0);
-        nqp::bindattr_i($clone, RakuAST::Resolver, '$!structural-walk', 0);
-        nqp::bindattr($clone,RakuAST::Resolver,'$!attach-targets',
-          nqp::clone($!attach-targets));
-        nqp::bindattr($clone,RakuAST::Resolver,'$!packages',
-          nqp::clone($!packages));
-        nqp::bindattr($clone,RakuAST::Resolver,'$!our-package-decl-map',
-          nqp::clone($!our-package-decl-map));
-        nqp::bindattr($clone,RakuAST::Resolver,'$!compunit-role-groups',
-          nqp::clone($!compunit-role-groups));
-        nqp::bindattr($clone,RakuAST::Resolver,'$!exporthow',
-          nqp::clone($!exporthow));
+        nqp::bindattr_i($clone,RakuAST::Resolver,'$!ahead-of-unit-walk',0);
+        nqp::bindattr_i($clone,RakuAST::Resolver,'$!structural-walk',0);
+        nqp::bindattr($clone,RakuAST::Resolver,
+          '$!attach-targets',nqp::clone($!attach-targets)
+        );
+        nqp::bindattr($clone,RakuAST::Resolver,
+          '$!packages',nqp::clone($!packages)
+        );
+        nqp::bindattr($clone,RakuAST::Resolver,
+          '$!our-package-decl-map',nqp::clone($!our-package-decl-map)
+        );
+        nqp::bindattr($clone,RakuAST::Resolver,
+          '$!compunit-role-groups',nqp::clone($!compunit-role-groups)
+        );
+        nqp::bindattr($clone,RakuAST::Resolver,
+          '$!exporthow',nqp::clone($!exporthow)
+        );
         $clone
     }
 
     method IMPL-CLONE-ATTACH-TARGETS() {
         my %attach-targets;
-        for $!attach-targets {
-            %attach-targets{$_.key} := nqp::clone($_.value);
-        }
+        my $iter := nqp::iterator($!attach-targets);
+        nqp::while(
+          $iter,
+          nqp::bindkey(
+            %attach-targets,
+            nqp::iterkey_s(nqp::shift($iter)),
+            nqp::clone(nqp::iterval($iter))
+          )
+        );
         %attach-targets
     }
 
     # Push an attachment target, so children can attach to it.
     method push-attach-target(RakuAST::AttachTarget $target) {
+        my %attach-targets := $!attach-targets;
+
         for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
-            my @stack := $!attach-targets{$name};
-            unless nqp::isconcrete(@stack) {
-                @stack := [];
-                $!attach-targets{$name} := @stack;
-            }
+            my @stack := nqp::atkey(%attach-targets,$name);
+            nqp::bindkey(%attach-targets,$name,@stack := [])
+              unless nqp::isconcrete(@stack);
             nqp::push(@stack, $target);
         }
         Nil
@@ -178,11 +202,11 @@ class RakuAST::Resolver {
     # Pop an attachment target, so it will no longer be found.
     method pop-attach-target(RakuAST::AttachTarget $target) {
         for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
-            my @stack := $!attach-targets{$name};
-            unless nqp::eqaddr(nqp::pop(@stack),$target) {
-                nqp::die('Inconsistent attachment target stack for '
-                  ~ $target.HOW.name($target));
-            }
+            my @stack := nqp::atkey($!attach-targets,$name);
+            nqp::die(
+              'Inconsistent attachment target stack for '
+                ~ $target.HOW.name($target)
+            ) unless nqp::eqaddr(nqp::pop(@stack),$target)
         }
         Nil
     }
@@ -191,11 +215,11 @@ class RakuAST::Resolver {
     # pushed 'block' target that is not an inlined control-flow branch. Returns
     # Nil if there is none (for example at compilation-unit top level).
     method find-block-variable-target() {
-        my @stack := $!attach-targets<block>;
+        my @stack := nqp::atkey($!attach-targets,'block');
         if nqp::isconcrete(@stack) {
             my int $i := nqp::elems(@stack);
             while $i-- {
-                my $target := @stack[$i];
+                my $target := nqp::atpos(@stack,$i);
                 return $target unless $target.is-immediate-block-user-body;
             }
         }
@@ -206,10 +230,10 @@ class RakuAST::Resolver {
     # specified name, or return Nil if there is no target by the given name,
     # or no targets left for the given name.
     method find-attach-target(str $name, Bool :$skip-first) {
-        my @stack := $!attach-targets{$name};
+        my @stack := nqp::atkey($!attach-targets,$name);
         my int $skip := ?$skip-first;
         nqp::isconcrete(@stack) && nqp::elems(@stack) > $skip
-          ?? @stack[nqp::elems(@stack) - (1 + $skip)]
+          ?? nqp::atpos(@stack,nqp::elems(@stack) - (1 + $skip))
           !! Nil
     }
 
@@ -218,10 +242,10 @@ class RakuAST::Resolver {
     # use statement makes known.
     method declare-exporthow(str $declarator, Mu $how, Bool :$unit) {
         my str $key := $unit ?? '' !! nqp::objectid(self.current-scope);
-        my $declarators := nqp::atkey($!exporthow, $key);
-        $!exporthow{$key} := $declarators := nqp::hash
+        my $declarators := nqp::atkey($!exporthow,$key);
+        nqp::bindkey($!exporthow,$key,$declarators := nqp::hash)
           unless nqp::isconcrete($declarators);
-        $declarators{$declarator} := $how;
+        nqp::bindkey($declarators,$declarator,$how);
         Nil
     }
 
@@ -232,15 +256,17 @@ class RakuAST::Resolver {
     method resolve-exporthow(str $declarator) {
         my $declarators := $!exporthow;
         my $found := self.find-scope-property(-> $scope {
-            my $known := nqp::atkey($declarators, nqp::objectid($scope));
-            nqp::isconcrete($known) && nqp::existskey($known, $declarator)
-              ?? nqp::list($known{$declarator})
+            my $known := nqp::atkey($declarators,nqp::objectid($scope));
+            nqp::isconcrete($known)
+              && nqp::existskey($known,$declarator)
+              ?? nqp::list(nqp::atkey($known,$declarator))
               !! Nil
         });
         unless $found {
-            my $unit := nqp::atkey($declarators, '');
-            $found := nqp::list($unit{$declarator})
-              if nqp::isconcrete($unit) && nqp::existskey($unit, $declarator);
+            my $unit := nqp::atkey($declarators,'');
+            $found := nqp::list(nqp::atkey($unit,$declarator))
+              if nqp::isconcrete($unit)
+              && nqp::existskey($unit,$declarator);
         }
         $found
     }
@@ -249,7 +275,7 @@ class RakuAST::Resolver {
     method set-global(Mu $global) {
         nqp::die("This resolver's GLOBAL is already set")
           unless nqp::eqaddr($!global,Mu);
-        nqp::bindattr(self, RakuAST::Resolver, '$!global', $global);
+        nqp::bindattr(self,RakuAST::Resolver,'$!global',$global);
         Nil
     }
 
@@ -258,8 +284,8 @@ class RakuAST::Resolver {
     method IMPL-AHEAD-OF-UNIT-WALK() { $!ahead-of-unit-walk }
     method IMPL-STRUCTURAL-WALK() { $!structural-walk }
     method IMPL-SET-AHEAD-OF-UNIT-WALK(int $ahead, int $structural) {
-        nqp::bindattr_i(self, RakuAST::Resolver, '$!ahead-of-unit-walk', $ahead);
-        nqp::bindattr_i(self, RakuAST::Resolver, '$!structural-walk', $structural);
+        nqp::bindattr_i(self,RakuAST::Resolver,'$!ahead-of-unit-walk',$ahead);
+        nqp::bindattr_i(self,RakuAST::Resolver,'$!structural-walk',$structural);
         Nil
     }
 
@@ -267,7 +293,7 @@ class RakuAST::Resolver {
     # earlier, for a walk that may throw between its pushes and pops.
     method IMPL-PACKAGE-DEPTH() { nqp::elems($!packages) }
     method IMPL-UNWIND-PACKAGES(int $depth) {
-        self.pop-package() while nqp::elems($!packages) > $depth;
+        self.pop-package() while nqp::elems($!packages) > $depth;  # XXX splice?
         Nil
     }
 
@@ -286,7 +312,7 @@ class RakuAST::Resolver {
 
     # Push a package, intended to be used at a point a new package is "entered"
     method push-package(RakuAST::Package $package) {
-        nqp::push($!packages, $package);
+        nqp::push($!packages,$package);
         self.push-attach-target($package);
         Nil
     }
@@ -299,14 +325,14 @@ class RakuAST::Resolver {
     # setting check only matches when the outer context is the setting.
     method current-package() {
         if nqp::elems($!packages) {
-            $!packages[nqp::elems($!packages) - 1].compile-time-value
+            nqp::atpos($!packages,-1).compile-time-value
         }
         else {
             my $current := $!outer;
-            until nqp::isnull($current) || nqp::eqaddr($current, $!setting) {
-                return nqp::atkey($current, '$?PACKAGE')
-                  if nqp::existskey($current, '$?PACKAGE');
-                $current := nqp::ctxouterskipthunks($current);
+            until nqp::isnull($current) || nqp::eqaddr($current,$!setting) {
+                nqp::existskey($current,'$?PACKAGE')
+                  ?? (return nqp::atkey($current,'$?PACKAGE'))
+                  !! ($current := nqp::ctxouterskipthunks($current));
             }
             $!global
         }
@@ -366,7 +392,7 @@ class RakuAST::Resolver {
         my $found;
         if $Rname.is-identifier {
             my str $name := $Rname.canonicalize;
-            return self.global-package() if $name eq 'GLOBAL';
+            return self.global-package if $name eq 'GLOBAL';
 
             # Single-part name, so look lexically.
             $name  := $sigil ~ $name if $sigil;
@@ -383,10 +409,16 @@ class RakuAST::Resolver {
     }
 
     # Resolve a RakuAST::Name to a constant.
-    method resolve-name-constant(RakuAST::Name $Rname, str :$sigil, Bool :$current-scope-only) {
+    method resolve-name-constant(
+      RakuAST::Name  $Rname,
+                str :$sigil,
+               Bool :$current-scope-only
+    ) {
         self.IMPL-RESOLVE-NAME-CONSTANT($Rname, :$sigil, :$current-scope-only)
           // ($current-scope-only
-                || $Rname.is-identifier && self.IMPL-HEREDOC-REFUSED($sigil ~ $Rname.canonicalize)
+                || ($Rname.is-identifier
+                     && self.IMPL-HEREDOC-REFUSED($sigil ~ $Rname.canonicalize)
+                   )
                 ?? Nil
                 !! self.IMPL-RESOLVE-NAME-IN-PACKAGES($Rname, :$sigil))
     }
@@ -399,8 +431,8 @@ class RakuAST::Resolver {
     # Directly convert given name part(s) to setting type object
     method type-from-setting(*@parts) {
         self.resolve-name-constant-in-setting(
-          +@parts == 1
-            ?? RakuAST::Name.from-identifier(@parts[0])
+          nqp::elems(@parts) == 1
+            ?? RakuAST::Name.from-identifier(nqp::atpos(@parts,0))
             !! RakuAST::Name.from-identifier-list(@parts)
         ).compile-time-value
     }
@@ -423,9 +455,9 @@ class RakuAST::Resolver {
         for $!packages {
             my $stash := self.IMPL-STASH-HASH($_.compile-time-value);
             return $partial
-                ?? ($stash{$name}, List.new, 'global')
-                !! self.external-constant($stash, $name)
-                if nqp::existskey($stash,$name);
+              ?? (nqp::atkey($stash,$name), List.new, 'global')
+              !! self.external-constant($stash, $name)
+              if nqp::existskey($stash,$name);
         }
 
         my $symbol := $!global;
@@ -454,13 +486,13 @@ class RakuAST::Resolver {
             $symbol := $next;
         }
 
-        $symbol =:= $!global
+        nqp::eqaddr($symbol,$!global)
             ?? Nil
             !! $partial
-                ?? ($symbol, List.new, 'global')
-                !! RakuAST::Declaration::External::Constant.new(
-                    lexical-name => $name, compile-time-value => $symbol
-                )
+              ?? ($symbol, List.new, 'global')
+              !! RakuAST::Declaration::External::Constant.new(
+                  :lexical-name($name), :compile-time-value($symbol)
+              )
     }
 
     method IMPL-RESOLVE-NAME-CONSTANT(
@@ -473,7 +505,8 @@ class RakuAST::Resolver {
         nqp::die('Empty name lookup not possible as a constant')
             if $constant.is-empty;
         my @parts := nqp::clone($constant.IMPL-UNWRAP-LIST($constant.parts));
-        nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
+        nqp::shift(@parts)
+          if nqp::istype(nqp::atpos(@parts,0),RakuAST::Name::Part::EmptyEdge);
 
         my $root := @parts.shift;
         # Only CORE, GLOBAL and EXPORT roots get special treatment here; any
@@ -481,33 +514,38 @@ class RakuAST::Resolver {
         # not final: the code generation of an unresolved name falls back to
         # a run time lookup, which is where pseudo-package roots and symbols
         # only present in GLOBAL's stash are found, as in the legacy frontend.
-        if nqp::istype($root, RakuAST::Name::Part::EmptyEdge) {
+        if nqp::istype($root,RakuAST::Name::Part::EmptyEdge) {
             return Nil;
         }
-        elsif nqp::istype($root, RakuAST::Name::Part::Expression) && !$root.has-compile-time-name {
+        elsif nqp::istype($root,RakuAST::Name::Part::Expression)
+          && !$root.has-compile-time-name {
             return Nil;
         }
 
         # Resolve the root part.
-        my $name     := $root.name;
+        my $name := $root.name;
         my str $setting-rev;
-        if ($name eq 'CORE') {
-            return Nil unless @parts;  # bare CORE has nothing to resolve
+        if $name eq 'CORE' {
+            # bare CORE has nothing to resolve
+            return Nil unless nqp::elems(@parts);
+
             $root := nqp::shift(@parts);
-            if nqp::istype($root, RakuAST::Name::Part::EmptyEdge) {
+            if nqp::istype($root,RakuAST::Name::Part::EmptyEdge) {
                 return Nil;
             }
-            elsif nqp::istype($root, RakuAST::Name::Part::Expression) && !$root.has-compile-time-name {
+            elsif nqp::istype($root,RakuAST::Name::Part::Expression)
+              && !$root.has-compile-time-name {
                 return Nil;
             }
             $name := $root.name;
             $setting := True;
-            if (nqp::chars($name) == 3 && nqp::index($name, 'v6') == 0) {
+            if nqp::chars($name) == 3 && nqp::eqat($name,'v6',0) {
                 $setting-rev := $name;
                 $root := nqp::shift(@parts);
                 $name := $root.name;
             }
         }
+
         my $resolved := $name eq 'GLOBAL'
           ?? self.global-package()
           !! $name eq 'EXPORT'
@@ -524,14 +562,15 @@ class RakuAST::Resolver {
         # Other parts to resolve.
         if @parts {
             # Chase down through the packages until we find something.
-            while @parts {
+            while nqp::elems(@parts) {
                 my $part := @parts.shift;
                 $name    := nqp::istype($part,RakuAST::Name::Part::Simple)
                   ?? $part.name
                   !! '';
 
                 # Add any sigil for last iteration
-                $name := $sigil ~ $name ~ $constant.colonpair-suffix unless @parts;
+                $name := $sigil ~ $name ~ $constant.colonpair-suffix
+                  unless @parts;
 
                 # Lookup in the current symbol's stash
                 my $next := nqp::atkey(self.IMPL-STASH-HASH($symbol),$name);
@@ -550,21 +589,13 @@ class RakuAST::Resolver {
 
             # Wrap it.
             $resolved := RakuAST::Declaration::ResolvedConstant.new(
-              compile-time-value => $symbol
+              :compile-time-value($symbol)
             );
         }
 
         $partial
-            ?? (
-                $symbol,
-                nqp::stmts(
-                    (my $list := nqp::create(List)),
-                    nqp::bindattr($list, List, '$!reified', nqp::create(IterationBuffer)),
-                    $list
-                ),
-                'lexical'
-            )
-            !! $resolved
+          ?? ($symbol, [], 'lexical')
+          !! $resolved
     }
 
     # Resolve a RakuAST::Name to a constant.
@@ -600,17 +631,17 @@ class RakuAST::Resolver {
 
             # found it!
             if nqp::existskey($context,$name) {
-                my $prim-spec := nqp::lexprimspec($context,$name);
+                my $primspec := nqp::lexprimspec($context,$name);
                 # A native holds no object. A null value says so, where an
                 # unset one would read as the NQPMu type object.
-                if $prim-spec {
+                if $primspec {
                     # Compiled code reaches a native only along its own outer
                     # chain, which leads from the frame of a begin-time effect
                     # to the setting rather than here.
                     return Nil if $walked-past-begin-time;
                     return RakuAST::Declaration::External.new(
                       :lexical-name($name),
-                      :native-type(PRIMSPEC-TO-TYPE[$prim-spec]),
+                      :native-type(nqp::atpos(PRIMSPEC-TO-TYPE,$primspec)),
                       :maybe-compile-time-value(nqp::null())
                     );
                 }
@@ -680,7 +711,8 @@ class RakuAST::Resolver {
           && nqp::existskey($context, '!BEGIN_TIME_MARKER') {
             my $marker := nqp::atkey($context, '!BEGIN_TIME_MARKER');
             for $!begin-time-outers {
-                return nqp::atpos($_, 1) if nqp::eqaddr(nqp::atpos($_, 0), $marker);
+                return nqp::atpos($_,1)
+                  if nqp::eqaddr(nqp::atpos($_,0),$marker);
             }
         }
         nqp::null()
@@ -688,7 +720,10 @@ class RakuAST::Resolver {
 
     # The context to walk to from the given one when looking for a lexical.
     method IMPL-OUTER-OF(Mu $context) {
-        nqp::ifnull(self.IMPL-BEGIN-TIME-JUMP($context), nqp::ctxouter($context))
+        nqp::ifnull(
+          self.IMPL-BEGIN-TIME-JUMP($context),
+          nqp::ctxouter($context)
+        )
     }
 
     method outer-context() { $!outer }
@@ -710,7 +745,8 @@ class RakuAST::Resolver {
         my $found := self.resolve-lexical-in-outer($name);
         nqp::istype($found, RakuAST::CompileTimeValue)
           ?? $found
-          !! nqp::isconcrete($found) && !nqp::isnull($found.maybe-compile-time-value)
+          !! nqp::isconcrete($found)
+               && nqp::not_i(nqp::isnull($found.maybe-compile-time-value))
             ?? RakuAST::Declaration::External::Constant.new(
                  :lexical-name($name),
                  :compile-time-value($found.maybe-compile-time-value))
@@ -721,10 +757,13 @@ class RakuAST::Resolver {
     # compile-time value.
     method resolve-lexical-constant-in-setting(Str $name, str :$setting-rev) {
         if $setting-rev {
+            my str $rev := nqp::substr($setting-rev, 2, 1);
             my $setting := $!setting;
-            my $rev := nqp::substr($setting-rev, 2, 1);
             until nqp::isnull($setting) {
-                nqp::existskey(nqp::ctxlexpad($setting), 'CORE-SETTING-REV') && nqp::ctxlexpad($setting)<CORE-SETTING-REV> eq $rev
+                nqp::existskey(nqp::ctxlexpad($setting),'CORE-SETTING-REV')
+                  && nqp::atkey(
+                       nqp::ctxlexpad($setting),'CORE-SETTING-REV'
+                     ) eq $rev
                   ?? (return self.external-constant($setting, $name))
                   !! ($setting := nqp::ctxouter($setting));
             }
@@ -732,8 +771,8 @@ class RakuAST::Resolver {
         }
         else {
             $!setting
-                ?? self.resolve-lexical-constant-in-context($!setting, $name)
-                !! self.resolve-lexical-constant($name) # Compiling CORE.setting
+              ?? self.resolve-lexical-constant-in-context($!setting, $name)
+              !! self.resolve-lexical-constant($name) # Compiling CORE.setting
         }
     }
 
@@ -781,25 +820,18 @@ class RakuAST::Resolver {
         return False if $Rname.is-indirect-lookup;
 
         my $constant := self.resolve-name($Rname);
-        my $meta-object;
-        if nqp::istype($constant, RakuAST::CompileTimeValue) {
-            $meta-object := $constant.compile-time-value;
-        }
-        # A lexical from the outer context of an EVAL or REPL line is not
-        # assumed constant, so check the value it holds now.
-        elsif nqp::istype($constant, RakuAST::Declaration::External) {
-            $meta-object := $constant.maybe-compile-time-value;
-        }
-        else {
-            # Name doesn't resolve to a constant or an outer lexical, so
-            # can't be a type.
-            return False;
-        }
+        my $meta-object := nqp::istype($constant,RakuAST::CompileTimeValue)
+          ?? $constant.compile-time-value
+          # A lexical from the outer context of an EVAL or REPL line is not
+          # assumed constant, so check the value it holds now.
+          !! nqp::istype($constant,RakuAST::Declaration::External)
+            ?? $constant.maybe-compile-time-value
+            !! nqp::null;
 
-        # Name resolves, but is it an instance or a type object?
-        nqp::isnull($meta-object) || nqp::isconcrete_nd($meta-object)
-            ?? False
-            !! True
+        # Did the name resolve and is it a type object
+        nqp::not_i(
+          nqp::isnull($meta-object) || nqp::isconcrete_nd($meta-object)
+        )
     }
 
     # Check if a name resolves to a lexical from the outer context of an
@@ -813,12 +845,10 @@ class RakuAST::Resolver {
     # Check if an identifier is known (declared) at all.
     method is-identifier-known(Str $identifier, :$exact) {
         nqp::isconcrete(self.resolve-lexical($identifier))
-          ?? True
+          ?? 1
           !! $exact
-            ?? False
+            ?? 0
             !! nqp::isconcrete(self.resolve-lexical('&' ~ $identifier))
-              ?? True
-              !! False
     }
 
     # Check if a name is known (declared) at all.
@@ -829,41 +859,49 @@ class RakuAST::Resolver {
 
     # Build an exception object for a check-time exception.
     method build-exception(Str $type-name, *%opts) {
-        my $name := RakuAST::Name.from-identifier-list(nqp::split('::', $type-name));
-        my $type-res := self.resolve-name-constant-in-setting($name);
-        my $XComp-res := self.resolve-name-constant-in-setting:
-            RakuAST::Name.from-identifier-parts('X', 'Comp');
+        my $name := RakuAST::Name.from-identifier-list(
+          nqp::split('::', $type-name)
+        );
+        my $type-res  := self.resolve-name-constant-in-setting($name);
+        my $XComp-res := self.resolve-name-constant-in-setting(
+          RakuAST::Name.from-identifier-parts('X', 'Comp')
+        );
+
         if $type-res && $XComp-res {
             # Successfully resolved. Maka sure it is an X::Comp.
-            my $type := $type-res.compile-time-value;
+            my $type  := $type-res.compile-time-value;
             my $XComp := $XComp-res.compile-time-value;
 
             # During CORE.setting compilation, the resolved type may be a
             # forward-declared stub that isn't composed yet. Mixing X::Comp
             # into an uncomposed type would fail, so bail out to the
             # BOOTException fallback below.
-            if nqp::can($type.HOW, 'is_composed') && $type.HOW.is_composed($type)
-              && (!nqp::can($type.HOW, 'repr_composed') || $type.HOW.repr_composed($type)) {
-                unless nqp::istype($type, $XComp) {
-                    $type := $type.HOW.mixin($type, $XComp);
-                }
+            if nqp::can($type.HOW,'is_composed')
+              && $type.HOW.is_composed($type)
+              && (nqp::not_i(nqp::can($type.HOW,'repr_composed'))
+                   || $type.HOW.repr_composed($type)
+                 ) {
+                $type := $type.HOW.mixin($type, $XComp)
+                  unless nqp::istype($type,$XComp);
 
                 # Ensure that the options are Raku types.
                 for %opts -> $p {
                     if nqp::islist($p.value) {
                         my @a := [];
                         for $p.value {
-                            nqp::push(@a, nqp::hllizefor($_, 'Raku'));
+                            nqp::push(@a,nqp::hllizefor($_, 'Raku'));
                         }
-                        %opts{$p.key} := nqp::hllizefor(@a, 'Raku');
+                        nqp::bindkey(%opts,$p.key,nqp::hllizefor(@a, 'Raku'));
                     }
                     else {
-                        %opts{$p.key} := nqp::hllizefor($p.value, 'Raku');
+                        nqp::bindkey(
+                          %opts,$p.key,nqp::hllizefor($p.value,'Raku')
+                        );
                     }
                 }
 
                 # Construct the exception object and return it.
-                %opts<is-compile-time> := True;
+                nqp::bindkey(%opts,'is-compile-time',True);
                 return $type.new(|%opts);
             }
         }
@@ -874,21 +912,28 @@ class RakuAST::Resolver {
     }
 
     method convert-exception(Mu $ex) {
-        my $Exception := self.resolve-name-constant-in-setting(RakuAST::Name.from-identifier('Exception'));
+        my $Exception := self.resolve-name-constant-in-setting(
+          RakuAST::Name.from-identifier('Exception')
+        );
         nqp::rethrow($ex) unless $Exception;
+
         unless nqp::istype($ex, $Exception.compile-time-value) {
-            my $coercer := self.resolve-name-constant-in-setting(RakuAST::Name.from-identifier('&COMP_EXCEPTION'));
-            if $coercer {
-                $ex := $coercer.compile-time-value()($ex);
-            }
-            else {
-                nqp::rethrow($ex);
-            }
+            my $coercer := self.resolve-name-constant-in-setting(
+              RakuAST::Name.from-identifier('&COMP_EXCEPTION')
+            );
+            $coercer
+              ?? ($ex := $coercer.compile-time-value()($ex))
+              !! nqp::rethrow($ex);
         }
-        unless nqp::can($ex, 'SET_FILE_LINE') {
+
+        unless nqp::can($ex,'SET_FILE_LINE') {
             try {
-                my $XComp := self.resolve-name-constant-in-setting(RakuAST::Name.from-identifier-parts('X', 'Comp'));
-                $ex.HOW.mixin($ex, $XComp.compile-time-value).BUILD_LEAST_DERIVED(nqp::hash());
+                my $XComp := self.resolve-name-constant-in-setting(
+                  RakuAST::Name.from-identifier-parts('X', 'Comp')
+                );
+                $ex.HOW.mixin(
+                  $ex, $XComp.compile-time-value
+                ).BUILD_LEAST_DERIVED(nqp::hash);
             }
         }
         $ex
@@ -896,37 +941,46 @@ class RakuAST::Resolver {
 
     method convert-begin-time-exception(Mu $ex) {
         $ex := self.convert-exception($ex);
-        my $xcbt := self.resolve-name(RakuAST::Name.from-identifier-parts('X', 'Comp', 'BeginTime'));
-        $ex := $xcbt.compile-time-value.new(:exception($ex), :use-case('evaluating a BEGIN')) if $xcbt;
-        $ex
+
+        my $xcbt := self.resolve-name(
+          RakuAST::Name.from-identifier-parts('X', 'Comp', 'BeginTime')
+        );
+        $xcbt
+          ?? $xcbt.compile-time-value.new(
+               :exception($ex),
+               :use-case('evaluating a BEGIN')
+             )
+          !! $ex
     }
 
     # Add a node to the list of those with check-time problems.
     method add-node-with-check-time-problems(RakuAST::CheckTime $node) {
-        unless $!nodes-with-check-time-problems {
-            nqp::bindattr(self, RakuAST::Resolver, '$!nodes-with-check-time-problems', []);
-        }
+        my @nodes := $!nodes-with-check-time-problems
+          // nqp::bindattr(self,RakuAST::Resolver,
+               '$!nodes-with-check-time-problems',[]
+             );
+
         # A node's sorries and worries are gathered once per entry, so a node
         # more than one check reaches is listed once.
-        for $!nodes-with-check-time-problems {
-            return Nil if nqp::eqaddr($_, $node);
+        for @nodes {
+            return Nil if nqp::eqaddr($_,$node);
         }
-        nqp::push($!nodes-with-check-time-problems, $node);
+        nqp::push(@nodes,$node);
         Nil
     }
 
     # Add a node to the list of those unresolved at check time.
     method add-node-unresolved-after-check-time(RakuAST::Lookup $node) {
-        unless $!nodes-unresolved-after-check-time {
-            nqp::bindattr(self, RakuAST::Resolver, '$!nodes-unresolved-after-check-time', []);
-        }
-        nqp::push($!nodes-unresolved-after-check-time, $node);
+        my @nodes := $!nodes-unresolved-after-check-time
+          // nqp::bindattr(self,RakuAST::Resolver,
+               '$!nodes-unresolved-after-check-time',[]
+             );
+        nqp::push(@nodes,$node);
         Nil
     }
 
     method have-check-time-problems() {
-        ($!nodes-with-check-time-problems || $!nodes-unresolved-after-check-time)
-            ?? True !! False
+        $!nodes-with-check-time-problems || $!nodes-unresolved-after-check-time
     }
 
     # Produce an exception with any compile-time errors, optionally using the
@@ -940,45 +994,52 @@ class RakuAST::Resolver {
         my int $num-sorries := nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST($sorries));
         my int $num-worries := nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST($worries));
 
-        if 1 < $num-sorries {
-            my $XPackageStubbed := self.resolve-name-constant-in-setting:
-                RakuAST::Name.from-identifier-parts('X', 'Package', 'Stubbed');
+        if $num-sorries > 1 {
+            my $XPackageStubbed := self.resolve-name-constant-in-setting(
+              RakuAST::Name.from-identifier-parts('X', 'Package', 'Stubbed')
+            );
+
             if $XPackageStubbed {
                 $XPackageStubbed := $XPackageStubbed.compile-time-value;
                 my @stubbed;
                 my @others;
                 for RakuAST::Node.IMPL-UNWRAP-LIST($sorries) {
-                    nqp::push(nqp::istype($_, $XPackageStubbed) ?? @stubbed !! @others, $_);
+                    nqp::push(nqp::istype($_,$XPackageStubbed)
+                      ?? @stubbed
+                      !! @others,
+                      $_
+                    );
                 }
                 if nqp::elems(@stubbed) {
                     my $stubbed := nqp::shift(@stubbed);
                     while nqp::elems(@stubbed) {
-                        $stubbed.packages.append: nqp::shift(@stubbed).packages;
+                        $stubbed.packages.append(nqp::shift(@stubbed).packages);
                     }
-                    nqp::push(@others, $stubbed);
+                    nqp::push(@others,$stubbed);
                 }
-                $sorries := RakuAST::Node.IMPL-WRAP-LIST(@others);
+                $sorries     := RakuAST::Node.IMPL-WRAP-LIST(@others);
                 $num-sorries := nqp::elems(@others);
             }
         }
 
-        if $panic && $num-sorries == 0 && $num-worries == 0 {
+        if $panic && nqp::not_i($num-sorries) && nqp::not_i($num-worries) {
             # There's just the panic, so return it without an enclosing group.
             $panic
         }
-        elsif !$panic && $num-sorries == 1 && $num-worries == 0 {
+        elsif !$panic && $num-sorries == 1 && nqp::not_i($num-worries) {
             # Only one sorry and no worries, so no need to wrap that either.
             RakuAST::Node.IMPL-UNWRAP-LIST($sorries)[0];
         }
         elsif $num-sorries || $num-worries {
             # Resolve the group exception type.
-            my $XCompGroup-res := self.resolve-name-constant-in-setting:
-                RakuAST::Name.from-identifier-parts('X', 'Comp', 'Group');
+            my $XCompGroup-res := self.resolve-name-constant-in-setting(
+              RakuAST::Name.from-identifier-parts('X', 'Comp', 'Group')
+            );
             if $XCompGroup-res {
                 my $XCompGroup := $XCompGroup-res.compile-time-value;
-                if !$panic && $num-sorries {
-                    $panic := nqp::pop(RakuAST::Node.IMPL-UNWRAP-LIST($sorries));
-                }
+                $panic := nqp::pop(RakuAST::Node.IMPL-UNWRAP-LIST($sorries))
+                  if !$panic && $num-sorries;
+
                 $panic
                   ?? $XCompGroup.new(:$panic, :$sorries, :$worries)
                   !! $XCompGroup.new(         :$sorries, :$worries)
@@ -995,25 +1056,27 @@ class RakuAST::Resolver {
 
     # Returns True if there are any compilation errors (worries don't count).
     method has-compilation-errors() {
-        nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST(self.all-sorries)) ?? True !! False
+        nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST(self.all-sorries))
     }
 
     # Add a sorry check-time problem produced by the compiler.
     method add-sorry(Any $exception) {
-        nqp::push($!sorries, $exception);
+        nqp::push($!sorries,$exception);
         Nil
     }
-    method has-sorries(--> Bool) { nqp::elems($!sorries) > 0 }
+    method has-sorries(--> Bool) { nqp::elems($!sorries) }
 
     # Add a worry check-time problem produced by the compiler.
     method add-worry(Any $exception) {
-        my $worries := self.find-scope-property(-> $scope { $scope.tell-worries });
-        if !nqp::isconcrete($worries) || $worries {
-            nqp::push($!worries, $exception);
-        }
+        my $worries := self.find-scope-property(
+          -> $scope { $scope.tell-worries }
+        );
+        nqp::push($!worries,$exception)
+          if nqp::not_i(nqp::isconcrete($worries))
+          || $worries;
         Nil
     }
-    method has-worries(--> Bool) { nqp::elems($!worries) > 0 }
+    method has-worries(--> Bool) { nqp::elems($!worries) }
 
     # Panic with the specified exception. This immediately throws it,
     # incorporating any sorries and worries.
@@ -1067,64 +1130,90 @@ class RakuAST::Resolver {
             for $!nodes-unresolved-after-check-time -> $node {
                 if nqp::isnull($filename) {
                     $filename := $node.origin
-                        ?? $node.origin.source.original-file
-                        !! '<unknown file>';
+                      ?? $node.origin.source.original-file
+                      !! '<unknown file>';
                 }
-                my $problem := $node.undeclared-symbol-details();
-                if $problem {
-                    $problem.IMPL-REPORT($node, %types, %routines, @exceptions);
-                }
+                my $problem := $node.undeclared-symbol-details;
+                $problem.IMPL-REPORT($node, %types, %routines, @exceptions)
+                  if $problem;
             }
         }
+
         if %routines || %types {
             my %routine-suggestion;
             my %type-suggestion;
             my %post-types;
             for %routines {
-                my $name := $_.key;
+                my str $name := $_.key;
                 # no sigil or &
-                if nqp::eqat($name, '&', 0) || $name ge 'a' {
-                    my @suggestions := self.suggest-routines($name);
-                    %routine-suggestion{$name} := @suggestions;
+                if nqp::eqat($name,'&',0) || $name ge 'a' {
+                    nqp::bindkey(
+                      %routine-suggestion,
+                      $name,
+                      self.suggest-routines($name)
+                    );
                 }
                 else { # Unknown types may get parsed as routine names
-                    my @suggestions := self.suggest-typename($name);
-                    %type-suggestion{$name} := @suggestions;
+                    nqp::bindkey(
+                      %type-suggestion,
+                      $name,
+                      self.suggest-typename($name)
+                    );
                 }
 
-                my $constant := self.resolve-name(RakuAST::Name.from-identifier($name));
-                if nqp::istype($constant, RakuAST::CompileTimeValue) {
+                my $constant := self.resolve-name(
+                  RakuAST::Name.from-identifier($name)
+                );
+                if nqp::istype($constant,RakuAST::CompileTimeValue) {
                     # Name resolves, but is it an instance or a type object?
                     my $meta-object := $constant.compile-time-value;
-                    unless nqp::isnull($meta-object) || nqp::isconcrete_nd($meta-object) {
-                        %post-types{$name} := [] unless nqp::existskey(%post-types, $name);
-                        nqp::push(%post-types{$name}, $constant.origin ?? $constant.origin.from !! -1);
+                    unless nqp::isnull($meta-object)
+                      || nqp::isconcrete_nd($meta-object) {
+                        nqp::bindkey(%post-types,$name,[])
+                          unless nqp::existskey(%post-types,$name);
+                        nqp::push(
+                          nqp::atkey(%post-types,$name),
+                          $constant.origin ?? $constant.origin.from !! -1
+                        );
                     }
                 }
             }
             for %types {
-                my $name := $_.key;
-                my @suggestions := self.suggest-typename($name);
-                %type-suggestion{$name} := @suggestions;
+                my str $name := $_.key;
+                nqp::bindkey(
+                  %type-suggestion,
+                  $name,
+                  self.suggest-typename($name)
+                );
             }
 
-            if nqp::elems(%routines) == 0 && nqp::elems(%types) == 1 && nqp::elems(%post-types) == 0 {
+            if nqp::not_i(nqp::elems(%routines))
+              && nqp::elems(%types) == 1
+              && nqp::not_i(nqp::elems(%post-types)) {
                 for %types {
-                    @exceptions.push: self.build-exception: 'X::Undeclared',
+                    @exceptions.push(
+                      self.build-exception('X::Undeclared',
                         :$filename,
                         :what<Type>,
-                        :suggestions(nqp::hllizefor(%type-suggestion, 'Raku')),
-                        :symbol($_.key),
+                        :suggestions(nqp::hllizefor(%type-suggestion,'Raku')),
+                        :symbol($_.key)
+                      )
+                    );
                 }
             }
             else {
-                @exceptions.push: self.build-exception: 'X::Undeclared::Symbols',
+                @exceptions.push(
+                  self.build-exception('X::Undeclared::Symbols',
                     :$filename,
-                    :routine_suggestion(nqp::hllizefor(%routine-suggestion, 'Raku')),
-                    :type_suggestion(nqp::hllizefor(%type-suggestion, 'Raku')),
-                    :unk_types(nqp::hllizefor(%types, 'Raku')),
-                    :unk_routines(nqp::hllizefor(%routines, 'Raku')),
-                    :post_types(nqp::hllizefor(%post-types, 'Raku'));
+                    :routine_suggestion(
+                      nqp::hllizefor(%routine-suggestion,'Raku')
+                    ),
+                    :type_suggestion(nqp::hllizefor(%type-suggestion,'Raku')),
+                    :unk_types(nqp::hllizefor(%types,'Raku')),
+                    :unk_routines(nqp::hllizefor(%routines,'Raku')),
+                    :post_types(nqp::hllizefor(%post-types,'Raku'))
+                  )
+                );
             }
         }
         RakuAST::Node.IMPL-WRAP-LIST(@exceptions)
@@ -1251,24 +1340,27 @@ class RakuAST::Resolver {
     method suggest-lexicals(Str $name) {
         my @suggestions;
         my @candidates := [[], [], []];
-        my &inner-evaluator := self.make_levenshtein_evaluator($name, @candidates);
-        my %seen;
-        %seen{$name} := 1;
+        my &inner-evaluator :=
+          self.make_levenshtein_evaluator($name, @candidates);
+        my %seen := nqp::hash($name,1);
 
         self.walk-scopes(%seen, &inner-evaluator);
 
         self.levenshtein_candidate_heuristic(@candidates, @suggestions);
-        return @suggestions;
+        @suggestions
     }
 
     method suggest-routines(Str $name) {
-        my $with_sigil := nqp::eqat($name, '&', 0);
-        $name := '&' ~ $name unless $with_sigil;
+        unless (my str $sigil := nqp::substr($name,0,1)) eq '&' {
+            $sigil := '';
+            $name  := '&' ~ $name;
+        }
+
         my @suggestions;
         my @candidates := [[], [], []];
-        my &inner-evaluator := self.make_levenshtein_evaluator($name, @candidates);
-        my %seen;
-        %seen{$name} := 1;
+        my &inner-evaluator :=
+          self.make_levenshtein_evaluator($name, @candidates);
+        my %seen := nqp::hash($name,1);
 
         # RT 126264
         # Since there's no programmatic way to get a list of all phasers
@@ -1281,7 +1373,8 @@ class RakuAST::Resolver {
         self.walk-scopes(%seen, &inner-evaluator);
 
         self.levenshtein_candidate_heuristic(@candidates, @suggestions);
-        unless $with_sigil {
+
+        unless $sigil {
             my @no_sigils;  # can't do in-place $_ alteration
             for @suggestions {
                 my str $name := nqp::eqat($_,'&',0) ?? nqp::substr($_,1) !! $_;
@@ -1290,9 +1383,9 @@ class RakuAST::Resolver {
             @suggestions := @no_sigils;
         }
         if $name eq '&length' {
-            @suggestions.push: $with_sigil ?? '&elems'  !! 'elems';
-            @suggestions.push: $with_sigil ?? '&chars'  !! 'chars';
-            @suggestions.push: $with_sigil ?? '&codes'  !! 'codes';
+            @suggestions.push: $sigil ~ 'elems';
+            @suggestions.push: $sigil ~ 'chars';
+            @suggestions.push: $sigil ~ 'codes';
         }
         elsif $name eq '&bytes' {
             @suggestions.push: '.encode($encoding).bytes';
@@ -1324,25 +1417,26 @@ class RakuAST::Resolver {
           'string',    ('Str','str'),
         );
 
-        my %seen;
-        %seen{$name} := 1;
+        my %seen := nqp::hash($name,1);
         my @candidates := [[], [], []];
-        my &inner-evaluator := self.make_levenshtein_evaluator($name, @candidates);
+        my &inner-evaluator :=
+          self.make_levenshtein_evaluator($name, @candidates);
         my @suggestions;
 
-        if (my @alternates := nqp::atkey(NEWBIES, $name)) {
+        if (my @alternates := nqp::atkey(NEWBIES,$name)) {
             for @alternates {
-                nqp::push(@suggestions, $_);
+                nqp::push(@suggestions,$_);  # XXX splice?
             }
         }
 
         my &evaluator := -> $name {
+            my constant NO-INNER := nqp::hash(
+              '$', 0, '%', 0, '@', 0, '&', 0, ':', 0
+            );
+
             # only care about type objects
-            my $first := nqp::substr($name, 0, 1);
-            unless $first eq '$' || $first eq '%' || $first eq '@' || $first eq '&' || $first eq ':' {
-                #unless !$has_object || (nqp::isconcrete($object) && !nqp::istype($object.HOW, Metamodel::EnumHOW)) {
-                &inner-evaluator($name);
-            }
+            &inner-evaluator($name)
+              unless nqp::existskey(NO-INNER,nqp::substr($name,0,1));
         }
         self.walk-scopes(%seen, &evaluator);
 
@@ -1358,7 +1452,7 @@ class RakuAST::Resolver {
         until nqp::isnull($ctx) {
             for $ctx -> $name {
                 unless nqp::existskey($seen, $name) {
-                    $seen{$name} := 1;
+                    nqp::bindkey($seen,$name,1);
                     $inner-evaluator($name);
                 }
             }
@@ -1379,36 +1473,48 @@ class RakuAST::Resolver::EVAL
 
     method new(Mu :$global!, Mu :$context!, Mu :$setting, Mu :$outer-resolver) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!outer', $context);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!setting',
-            nqp::defined($setting)
-              ?? $setting
-              !! self.IMPL-SETTING-FROM-CONTEXT($context));
-        nqp::bindattr($obj, RakuAST::Resolver, '$!global', $global);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!attach-targets', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!our-package-decl-map', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!compunit-role-groups', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!sorries', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!worries', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!exporthow', nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!outer',$context);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!setting',nqp::defined($setting)
+          ?? $setting
+          !! self.IMPL-SETTING-FROM-CONTEXT($context)
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,'$!global',$global);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!attach-targets',nqp::hash);
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!our-package-decl-map',nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!compunit-role-groups', nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,'$!sorries',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!worries',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!exporthow',nqp::hash);
+
         my $cur-package := $obj.resolve-lexical-constant-in-outer('$?PACKAGE');
-        nqp::bindattr($obj, RakuAST::Resolver, '$!packages',
+        nqp::bindattr($obj,RakuAST::Resolver,'$!packages',
             $cur-package
               ?? [$cur-package]
               !! nqp::isconcrete($outer-resolver)
-                ?? nqp::clone(nqp::getattr($outer-resolver, RakuAST::Resolver, '$!packages'))
-                !! []);
-        nqp::bindattr($obj, RakuAST::Resolver::EVAL, '$!scopes', []);
+                ?? nqp::clone(
+                    nqp::getattr($outer-resolver,RakuAST::Resolver,'$!packages')
+                   )
+                !! []
+        );
+
+        nqp::bindattr($obj,RakuAST::Resolver::EVAL,'$!scopes',[]);
         $obj
     }
 
     # Return a clone, with a clone of all scopes
     method clone() {
-        my $clone := nqp::findmethod(RakuAST::Resolver, 'clone')(self);
-        nqp::bindattr($clone, RakuAST::Resolver::EVAL, '$!scopes', nqp::clone($!scopes));
+        my $clone := nqp::findmethod(RakuAST::Resolver,'clone')(self);
+        nqp::bindattr($clone,RakuAST::Resolver::EVAL,
+          '$!scopes', nqp::clone($!scopes)
+        );
         $clone
     }
 
+    method IMPL-SCOPES() { $!scopes }
     method IMPL-PACKAGE-BODY-AROUND(Str $name) {
         self.IMPL-PACKAGE-BODY-AROUND-IN($!scopes, $name, 0)
     }
@@ -1418,41 +1524,38 @@ class RakuAST::Resolver::EVAL
         my @scopes := $!scopes;
         my int $i := nqp::elems(@scopes);
         while $i-- {
-            for @scopes[$i].lexical-declarations {
-                my $name := $_.lexical-name;
-                next if nqp::existskey($seen, $name)
-                  || @scopes[$i].IMPL-HIDES-META-NAME($name);
-                $seen{$name} := 1;
-                $inner-evaluator($name);
+            for nqp::atpos(@scopes,$i).lexical-declarations {
+                my str $name := $_.lexical-name;
+                unless nqp::existskey($seen,$name)
+                  || nqp::atpos(@scopes,$i).IMPL-HIDES-META-NAME($name) {
+                    nqp::bindkey($seen,$name,0);
+                    $inner-evaluator($name);
+                }
             }
         }
 
-        nqp::findmethod(RakuAST::Resolver, 'walk-scopes')(
-          self, $seen, $inner-evaluator);
+        nqp::findmethod(RakuAST::Resolver,'walk-scopes')(
+          self, $seen, $inner-evaluator
+        );
     }
 
     # Pushes an active lexical scope to be considered in lookup.
     method push-scope(RakuAST::LexicalScope $scope) {
         $!scopes.push($scope);
-        if nqp::istype($scope, RakuAST::AttachTarget) {
-            self.push-attach-target($scope);
-        }
+        self.push-attach-target($scope)
+          if nqp::istype($scope,RakuAST::AttachTarget);
         Nil
     }
 
     # Gets the current RakuAST::LexicalScope we are in during resolution.
-    method current-scope() {
-        nqp::atpos($!scopes,nqp::elems($!scopes) - 1)
-    }
-    method outer-scope() {
-        nqp::atpos($!scopes,nqp::elems($!scopes) - 2)
-    }
+    method current-scope() { nqp::atpos($!scopes,-1) }
+    method outer-scope()   { nqp::atpos($!scopes,nqp::elems($!scopes) - 2) }
 
     # Pops the top active lexical scope.
     method pop-scope() {
         my $scope := $!scopes.pop;
         self.pop-attach-target($scope)
-          if nqp::istype($scope, RakuAST::AttachTarget);
+          if nqp::istype($scope,RakuAST::AttachTarget);
         Nil
     }
 
@@ -1568,20 +1671,24 @@ class RakuAST::Resolver::EVAL
     # that a same-named declaration in the current scope shadows.
     method resolve-shadowed-lexical-constant-in-scopes(Str $name) {
         if $name eq 'GLOBAL' {
-            return self.global-package;
+            self.global-package;
         }
-        my @scopes := $!scopes;
-        my int $i  := nqp::elems(@scopes);
-        if $i > 1 {
-            $i := $i - 1;
-            while $i-- {
-                my $found := @scopes[$i].find-lexical($name);
-                if nqp::isconcrete($found) {
-                    return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+        else {
+            my @scopes := $!scopes;
+            my int $i  := nqp::elems(@scopes);
+            if $i > 1 {
+                $i := $i - 1;
+                while $i-- {
+                    my $found := nqp::atpos(@scopes,$i).find-lexical($name);
+                    if nqp::isconcrete($found) {
+                        return nqp::istype($found,RakuAST::CompileTimeValue)
+                          ?? $found
+                          !! Nil;
+                    }
                 }
             }
+            Nil
         }
-        Nil
     }
 
     # Resolves a name to the lexical constant it refers to in the
@@ -1590,23 +1697,27 @@ class RakuAST::Resolver::EVAL
     # scope shadows. The fallback chain matches resolve-lexical-constant
     # below.
     method resolve-shadowed-lexical-constant(Str $name) {
-        if $name eq 'GLOBAL' {
-            return self.global-package;
-        }
+        return self.global-package
+          if $name eq 'GLOBAL';
+
         my @scopes := $!scopes;
         my int $i  := nqp::elems(@scopes);
         if $i > 1 {
             $i := $i - 1;
             while $i-- {
-                my $found := @scopes[$i].find-lexical($name);
+                my $found := nqp::atpos(@scopes,$i).find-lexical($name);
                 if nqp::isconcrete($found) {
-                    return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+                    return nqp::istype($found,RakuAST::CompileTimeValue)
+                      ?? $found
+                      !! Nil;
                 }
             }
         }
+
         my $found := self.resolve-lexical-constant-in-outer($name);
         return $found if nqp::isconcrete($found);
-        my $setting := nqp::getattr(self, RakuAST::Resolver, '$!setting');
+
+        my $setting := nqp::getattr(self,RakuAST::Resolver,'$!setting');
         nqp::isnull($setting) || !$setting
           ?? Nil
           !! self.IMPL-RESOLVE-LEXICAL-IN-SETTING($setting, $name)
@@ -1619,9 +1730,11 @@ class RakuAST::Resolver::EVAL
         my @scopes := $!scopes;
         my int $i  := nqp::elems(@scopes);
         while $i-- {
-            my $found := @scopes[$i].find-lexical($name);
+            my $found := nqp::atpos(@scopes,$i).find-lexical($name);
             if nqp::isconcrete($found) {
-                return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+                return nqp::istype($found,RakuAST::CompileTimeValue)
+                  ?? $found
+                  !! Nil;
             }
         }
         self.IMPL-BEGIN-TIME-CONSTANT-IN-OUTER($name)
@@ -1633,7 +1746,7 @@ class RakuAST::Resolver::EVAL
         my @scopes := $!scopes;
         my int $i  := nqp::elems(@scopes);
         while $i-- {
-            my $found := @scopes[$i].find-lexical($name);
+            my $found := nqp::atpos(@scopes,$i).find-lexical($name);
             return $found if nqp::isconcrete($found);
         }
         Nil
@@ -1644,17 +1757,21 @@ class RakuAST::Resolver::EVAL
     # not consulted.
     method resolve-lexical-constant-in-scopes(Str $name) {
         if $name eq 'GLOBAL' {
-            return self.global-package;
+            self.global-package
         }
-        my @scopes := $!scopes;
-        my int $i  := nqp::elems(@scopes);
-        while $i-- {
-            my $found := @scopes[$i].find-lexical($name);
-            if nqp::isconcrete($found) {
-                return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+        else {
+            my @scopes := $!scopes;
+            my int $i  := nqp::elems(@scopes);
+            while $i-- {
+                my $found := nqp::atpos(@scopes,$i).find-lexical($name);
+                if nqp::isconcrete($found) {
+                    return nqp::istype($found,RakuAST::CompileTimeValue)
+                      ?? $found
+                      !! Nil;
+                }
             }
+            Nil
         }
-        Nil
     }
 
     # Resolves a name to its lexical declaration if that declaration has a
@@ -1665,16 +1782,17 @@ class RakuAST::Resolver::EVAL
 
         # No need to look further
         if $name eq 'GLOBAL' {
-            self.global-package;
+            self.global-package
         }
 
         # If it's in the current scope only, just look at the top one, if any
         elsif $current-scope-only {
             my @scopes := $!scopes;
             my $found := nqp::elems(@scopes)
-                ?? @scopes[nqp::elems(@scopes) - 1].find-lexical($name)
+                ?? nqp::atpos(@scopes,-1).find-lexical($name)
                 !! Nil;
-            nqp::isconcrete($found) && nqp::istype($found, RakuAST::CompileTimeValue)
+            nqp::isconcrete($found)
+              && nqp::istype($found,RakuAST::CompileTimeValue)
               ?? $found
               !! Nil
         }
@@ -1684,9 +1802,11 @@ class RakuAST::Resolver::EVAL
             my @scopes := $!scopes;
             my int $i  := nqp::elems(@scopes);
             while $i-- {
-                my $found := @scopes[$i].find-lexical($name);
+                my $found := nqp::atpos(@scopes,$i).find-lexical($name);
                 if nqp::isconcrete($found) {
-                    return nqp::istype($found, RakuAST::CompileTimeValue) ?? $found !! Nil;
+                    return nqp::istype($found,RakuAST::CompileTimeValue)
+                      ?? $found
+                      !! Nil;
                 }
             }
 
@@ -1698,6 +1818,7 @@ class RakuAST::Resolver::EVAL
             # dynamically-compiled Code bodies.
             my $found := self.resolve-lexical-constant-in-outer($name);
             return $found if nqp::isconcrete($found);
+
             my $setting := nqp::getattr(self, RakuAST::Resolver, '$!setting');
             nqp::isnull($setting) || !$setting
               ?? Nil
@@ -1731,76 +1852,107 @@ class RakuAST::Resolver::Compile
     has Mu $!after-heredoc-bodies;
 
     # Create a resolver from given arguments
-    method new(Mu :$setting!, Mu :$outer!, Mu :$global!, Mu :$scopes, Mu :$attach-targets) {
+    method new(
+      Mu :$setting!,
+      Mu :$outer!,
+      Mu :$global!,
+      Mu :$scopes,
+      Mu :$attach-targets
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!setting', $setting);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!outer', $outer);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!attach-targets', $attach-targets // nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!global', $global);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!packages', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!our-package-decl-map', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!compunit-role-groups', nqp::hash());
-        nqp::bindattr($obj, RakuAST::Resolver, '$!exporthow', nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!setting',$setting);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!outer',$outer);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!attach-targets',$attach-targets // nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!global',$global);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!packages',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!our-package-decl-map', nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,
+          '$!compunit-role-groups',nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::Resolver,'$!exporthow',nqp::hash());
+        nqp::bindattr($obj,RakuAST::Resolver,'$!sorries',[]);
+        nqp::bindattr($obj,RakuAST::Resolver,'$!worries',[]);
 
-        nqp::bindattr($obj, RakuAST::Resolver::Compile, '$!scopes',
-          $scopes // []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!sorries', []);
-        nqp::bindattr($obj, RakuAST::Resolver, '$!worries', []);
+        nqp::bindattr($obj,RakuAST::Resolver::Compile,'$!scopes',$scopes // []);
         $obj
     }
 
     # Create a resolver from a context and existing global. Used when we are
     # compiling a textual EVAL.
-    method from-context(Mu :$context!, Mu :$global!, RakuAST::Resolver :$resolver) {
+    method from-context(
+                     Mu :$context!,
+                     Mu :$global!,
+      RakuAST::Resolver :$resolver
+    ) {
         my $setting := $resolver
-            ?? nqp::getattr($resolver, RakuAST::Resolver, '$!setting')
-            !! self.IMPL-SETTING-FROM-CONTEXT($context);
+          ?? nqp::getattr($resolver,RakuAST::Resolver,'$!setting')
+          !! self.IMPL-SETTING-FROM-CONTEXT($context);
+
         # The cloned scopes of an enclosing compilation are consulted
         # first, but lexicals living in an already-running caller frame
         # (like $/ and $!) are only reachable through the runtime context
         # chain, which also ends in the setting.
         my $obj := self.new(
-            :$setting,
-            :outer($context),
-            :$global,
-            :scopes($resolver ?? nqp::clone(nqp::getattr($resolver, RakuAST::Resolver::Compile, '$!scopes')) !! Mu),
-            :attach-targets($resolver ?? $resolver.IMPL-CLONE-ATTACH-TARGETS !! Mu),
+          :$setting,
+          :outer($context),
+          :$global,
+          :scopes(
+             $resolver ?? nqp::clone($resolver.IMPL-SCOPES) !! Mu
+          ),
+          :attach-targets(
+            $resolver ?? $resolver.IMPL-CLONE-ATTACH-TARGETS !! Mu
+          ),
         );
-        nqp::bindattr($obj, RakuAST::Resolver, '$!enclosing-export-package',
-          $resolver.export-package) if $resolver;
+
         # The EVAL is in the package its context declares, and otherwise in
         # the package of the enclosing compilation, which a setting context
         # cannot name.
         if $resolver {
+            nqp::bindattr($obj,RakuAST::Resolver,
+              '$!enclosing-export-package',$resolver.export-package
+            );
+
             my $package := $obj.resolve-lexical-constant-in-outer('$?PACKAGE');
-            nqp::bindattr($obj, RakuAST::Resolver, '$!packages', $package
-                ?? [RakuAST::Declaration::External::Package.new(
-                      lexical-name => '$?PACKAGE',
-                      compile-time-value => $package.compile-time-value
-                    )]
-                !! nqp::clone(nqp::getattr($resolver, RakuAST::Resolver, '$!packages')));
+            nqp::bindattr($obj,RakuAST::Resolver,'$!packages',$package
+              ?? [RakuAST::Declaration::External::Package.new(
+                    :lexical-name('$?PACKAGE'),
+                    :compile-time-value($package.compile-time-value)
+                 )]
+              !! nqp::clone($resolver.IMPL-PACKAGES)
+            );
         }
         $obj
     }
+
+    method IMPL-SCOPES() { $!scopes }
 
     # An EVAL nested in a compilation running a begin-time effect walks out
     # of the frames of that compilation into the context the compilation is
     # compiled in. Only a nested EVAL binds what it finds there into its code.
     method IMPL-WALK-PAST-BEGIN-TIME() {
         my $state := nqp::getlexdyn('$*BEGIN-TIME-LOOKUP');
+
         unless nqp::isnull($state) {
-            my $compiling := nqp::atpos($state, 0);
+            my $compiling := nqp::atpos($state,0);
             my @outers    := nqp::clone($compiling.IMPL-BEGIN-TIME-OUTERS);
-            nqp::unshift(@outers,
-              nqp::list(nqp::atpos($state, 1), $compiling.outer-context));
-            nqp::bindattr(self, RakuAST::Resolver, '$!begin-time-outers', @outers);
+            nqp::unshift(
+              @outers,
+              nqp::list(
+                nqp::atpos($state,1),$compiling.outer-context
+              )
+            );
+            nqp::bindattr(self,RakuAST::Resolver,'$!begin-time-outers',@outers);
         }
         Nil
     }
 
     method clone() {
-        my $clone := nqp::findmethod(RakuAST::Resolver, 'clone')(self);
-        nqp::bindattr($clone, RakuAST::Resolver::Compile, '$!scopes', nqp::clone($!scopes));
+        my $clone := nqp::findmethod(RakuAST::Resolver,'clone')(self);
+        nqp::bindattr($clone,RakuAST::Resolver::Compile,
+          '$!scopes',nqp::clone($!scopes)
+        );
         $clone
     }
 
@@ -1811,8 +1963,10 @@ class RakuAST::Resolver::Compile
     # Create a resolver for a fresh compilation unit of the specified language
     # version.
     method from-setting(Str :$setting-name!) {
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
-        my $setting := $setting-name eq 'NULL.c' ?? nqp::null !! $loader.load_setting($setting-name);
+        my $setting := $setting-name eq 'NULL.c'
+          ?? nqp::null
+          !! nqp::gethllsym('Raku','ModuleLoader').load_setting($setting-name);
+
         # We can't actually have the global yet, since the resolver is
         # needed in order to look up the package meta-object used to
         # create it. Thus it's set later.
@@ -1820,25 +1974,27 @@ class RakuAST::Resolver::Compile
     }
 
     method set-setting(Str :$setting-name!) {
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
-        my $setting := $loader.load_setting($setting-name);
-        nqp::bindattr(self, RakuAST::Resolver, '$!setting', $setting);
-        nqp::bindattr(self, RakuAST::Resolver, '$!outer', $setting);
+        my $setting :=
+          nqp::gethllsym('Raku','ModuleLoader').load_setting($setting-name);
+        nqp::bindattr(self,RakuAST::Resolver,'$!setting',$setting);
+        nqp::bindattr(self,RakuAST::Resolver,'$!outer',$setting);
     }
 
     # Pushes an active lexical scope to be considered in lookup. Used only in
     # batch resolve mode.
     method push-scope(RakuAST::LexicalScope $scope) {
-        nqp::push($!scopes, RakuAST::Resolver::Compile::Scope.new(:$scope, :batch-mode));
-        if nqp::istype($scope, RakuAST::AttachTarget) {
-            self.push-attach-target($scope);
-        }
+        nqp::push(
+          $!scopes,
+          RakuAST::Resolver::Compile::Scope.new(:$scope, :batch-mode)
+        );
+        self.push-attach-target($scope)
+          if nqp::istype($scope,RakuAST::AttachTarget);
         Nil
     }
 
     # Gets the current RakuAST::LexicalScope we are in during resolution.
     method current-scope() {
-        nqp::atpos($!scopes,nqp::elems($!scopes) - 1).scope
+        nqp::atpos($!scopes,-1).scope
     }
     method outer-scope() {
         nqp::atpos($!scopes,nqp::elems($!scopes) - 2).scope
@@ -1847,11 +2003,11 @@ class RakuAST::Resolver::Compile
     # Pops the top active lexical scope. Used only in batch resolve mode.
     method pop-scope() {
         my $scope := nqp::pop($!scopes);
-        $scope.batch-mode ||
-            nqp::die('pop-scope should only be used on batch mode scopes');
-        if nqp::istype($scope.scope, RakuAST::AttachTarget) {
-            self.pop-attach-target($scope.scope);
-        }
+        $scope.batch-mode
+          || nqp::die('pop-scope should only be used on batch mode scopes');
+
+        self.pop-attach-target($scope.scope)
+          if nqp::istype($scope.scope,RakuAST::AttachTarget);
         Nil
     }
 
@@ -2429,32 +2585,40 @@ class RakuAST::Resolver::Compile::Scope
 
     method new(RakuAST::LexicalScope :$scope!, int :$batch-mode) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Resolver::Compile::Scope, '$!scope', $scope);
-        nqp::bindattr_i($obj, RakuAST::Resolver::Compile::Scope, '$!batch-mode', $batch-mode);
-        unless $batch-mode {
-            nqp::bindattr($obj, RakuAST::Resolver::Compile::Scope, '$!live-decl-map', {});
-        }
+        nqp::bindattr($obj,RakuAST::Resolver::Compile::Scope,'$!scope',$scope);
+        nqp::bindattr_i($obj,RakuAST::Resolver::Compile::Scope,
+          '$!batch-mode',$batch-mode
+        );
+        nqp::bindattr($obj,RakuAST::Resolver::Compile::Scope,
+          '$!live-decl-map',nqp::hash
+        ) unless $batch-mode;
         $obj
     }
 
-    method batch-mode() {
-        $!batch-mode ?? True !! False
-    }
+    method batch-mode() { $!batch-mode }
 
     # A copy of the scope holding only the declarations made so far. A scope
     # in batch mode is returned as it is.
     method IMPL-SNAPSHOT() {
-        return self if $!batch-mode;
-        my $snapshot := nqp::clone(self);
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!live-decl-map', nqp::clone($!live-decl-map));
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!snapshot-of', self);
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!declared-through', nqp::hash());
-        nqp::bindattr($snapshot, RakuAST::Resolver::Compile::Scope,
-          '$!declared-by-bodies', Mu);
-        $snapshot
+        if $!batch-mode {
+            self
+        }
+        else {
+            my $snapshot := nqp::clone(self);
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!live-decl-map',nqp::clone($!live-decl-map)
+            );
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!snapshot-of',self
+            );
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!declared-through',nqp::hash
+            );
+            nqp::bindattr($snapshot,RakuAST::Resolver::Compile::Scope,
+              '$!declared-by-bodies',Mu
+            );
+            $snapshot
+        }
     }
 
     # Declares on behalf of a heredoc body parsed in a snapshot of this scope.
@@ -2463,23 +2627,27 @@ class RakuAST::Resolver::Compile::Scope
         nqp::bindattr(self, RakuAST::Resolver::Compile::Scope,
           '$!declared-by-bodies', nqp::hash())
           unless nqp::isconcrete($!declared-by-bodies);
-        nqp::bindkey($!declared-by-bodies, $decl.lexical-name, $decl);
+        nqp::bindkey($!declared-by-bodies,$decl.lexical-name,$decl);
         $existed
     }
 
     # Takes in what earlier heredoc bodies declared through snapshots of the
     # same scope, as a body that starts later on the line runs after them.
     method IMPL-TAKE-BODY-DECLARATIONS() {
-        return Nil unless nqp::isconcrete($!snapshot-of);
-        $!snapshot-of.IMPL-TAKE-BODY-DECLARATIONS;
-        my $declared := nqp::getattr($!snapshot-of,
-          RakuAST::Resolver::Compile::Scope, '$!declared-by-bodies');
-        if nqp::isconcrete($declared) {
-            for $declared {
-                my str $name := $_.key;
-                unless nqp::existskey($!live-decl-map, $name) {
-                    $!live-decl-map{$name} := $_.value;
-                    nqp::bindkey($!declared-through, $name, 1);
+        if nqp::isconcrete($!snapshot-of) {
+            $!snapshot-of.IMPL-TAKE-BODY-DECLARATIONS;
+            my $declared := nqp::getattr(
+              $!snapshot-of,
+              RakuAST::Resolver::Compile::Scope,
+              '$!declared-by-bodies'
+            );
+            if nqp::isconcrete($declared) {
+                for $declared {
+                    my str $name := $_.key;
+                    unless nqp::existskey($!live-decl-map,$name) {
+                        nqp::bindkey($!live-decl-map,$name,$_.value);
+                        nqp::bindkey($!declared-through,$name,0);
+                    }
                 }
             }
         }
@@ -2488,24 +2656,26 @@ class RakuAST::Resolver::Compile::Scope
 
     # For a snapshot, a declaration its scope made after the snapshot.
     method IMPL-FIND-LATER-LEXICAL(Str $name) {
-        nqp::isconcrete($!snapshot-of) ?? $!snapshot-of.find-lexical($name) !! Nil
+        nqp::isconcrete($!snapshot-of)
+          ?? $!snapshot-of.find-lexical($name)
+          !! Nil
     }
 
     method IMPL-DECLARED-THROUGH(Str $name) {
         nqp::isconcrete($!declared-through)
-          && nqp::existskey($!declared-through, $name)
+          && nqp::existskey($!declared-through,$name)
     }
 
     method find-lexical(Str $name) {
-        if $!batch-mode {
-            $!scope.find-lexical($name) // Nil
-        }
-        elsif $!scope.IMPL-HIDES-META-NAME($name) {
-            Nil
-        }
-        else {
-            $!live-decl-map{$name} // $!scope.find-generated-lexical($name) // Nil
-        }
+        my $scope := $!scope;
+        $!batch-mode
+          ?? ($scope.find-lexical($name) // Nil)
+          !! $scope.IMPL-HIDES-META-NAME($name)
+            ??  Nil
+            !! nqp::ifnull(
+                 nqp::atkey($!live-decl-map,$name),
+                 $scope.find-generated-lexical($name) // Nil
+               )
     }
 
     method lexical-declarations() {
@@ -2513,7 +2683,7 @@ class RakuAST::Resolver::Compile::Scope
         my @declarations := $!scope.IMPL-UNWRAP-LIST($declarations);
         unless $!batch-mode {
             for $!live-decl-map {
-                nqp::push(@declarations, $_.value);
+                nqp::push(@declarations,$_.value);
             }
         }
         @declarations
@@ -2522,14 +2692,16 @@ class RakuAST::Resolver::Compile::Scope
     method declare-lexical(RakuAST::Node $decl) {
         nqp::die('Should not be calling declare-lexical in batch mode')
           if $!batch-mode;
-        my $name    := $decl.lexical-name;
-        my $existed := nqp::atkey($!live-decl-map, $name);
-        $!live-decl-map{$decl.lexical-name} := $decl;
+
+        my str $name := $decl.lexical-name;
+        my $existed  := nqp::atkey($!live-decl-map,$name);
+        nqp::bindkey($!live-decl-map,$name,$decl);
+
         if nqp::isconcrete($!snapshot-of) {
             # The original scope may hold a declaration made after the snapshot.
             my $original := $!snapshot-of.IMPL-DECLARE-FROM-BODY($decl);
             $existed := $original if nqp::isnull($existed);
-            nqp::bindkey($!declared-through, $name, 1);
+            nqp::bindkey($!declared-through,$name,0);
         }
         $existed
     }
@@ -2537,11 +2709,12 @@ class RakuAST::Resolver::Compile::Scope
     method create-implicits() {
         nqp::die('Should not be calling create-implicits in batch mode')
           if $!batch-mode;
-        if nqp::istype($!scope, RakuAST::ImplicitDeclarations) {
-            for $!scope.IMPL-UNWRAP-LIST($!scope.get-implicit-declarations) -> $decl {
-                if $decl.is-lexical {
-                    $!live-decl-map{$decl.lexical-name} := $decl;
-                }
+
+        my $scope := $!scope;
+        if nqp::istype($scope,RakuAST::ImplicitDeclarations) {
+            for $scope.IMPL-UNWRAP-LIST($scope.get-implicit-declarations) {
+                nqp::bindkey($!live-decl-map,$_.lexical-name,$_)
+                  if $_.is-lexical;
             }
         }
         Nil

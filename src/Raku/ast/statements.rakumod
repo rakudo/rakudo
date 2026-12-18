@@ -37,7 +37,7 @@ class RakuAST::Label
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $label-type :=
-          self.get-implicit-lookups[0].resolution.compile-time-value;
+          self.get-implicit-lookups[0].resolved-value;
         my int $line;
         my str $prematch  := '';
         my str $postmatch := '';
@@ -975,7 +975,7 @@ class RakuAST::StatementSequence
         }
         elsif $n == 0 {
             my $empty-list :=
-              self.get-implicit-lookups[0].resolution.compile-time-value;
+              self.get-implicit-lookups[0].resolved-value;
             $empty-list()
         }
         else {
@@ -2967,7 +2967,7 @@ class RakuAST::Statement::Import
         # Evaluate the argument to the import, if any.
         my $arglist := self.IMPL-BEGIN-TIME-ARGLIST($!argument, $resolver, $context);
 
-        my $module := self.resolution.compile-time-value;
+        my $module := self.resolved-value;
         my $CompUnitHandle := self.get-implicit-lookups[0].compile-time-value;
         my $handle := $CompUnitHandle.from-unit($module.WHO);
         self.IMPL-IMPORT($resolver, $handle, $arglist, :module($!module-name.canonicalize));

@@ -2795,10 +2795,10 @@ class RakuAST::Block
             my $lookups := $param.get-implicit-lookups;
             if nqp::eqaddr(
                  $nominal,
-                 nqp::atpos($lookups,0).resolution.compile-time-value
+                 nqp::atpos($lookups,0).resolved-value
                ) {
                 my $failover :=
-                  nqp::atpos($lookups,1).resolution.compile-time-value;
+                  nqp::atpos($lookups,1).resolved-value;
                 $context.ensure-sc($failover);
                 $dispatch := QAST::Stmts.new(
                   QAST::Op.new(:op<if>,
@@ -2988,7 +2988,7 @@ class RakuAST::Block
     }
 
     method IMPL-FATALIZE() {
-        nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value
+        nqp::atpos(self.get-implicit-lookups,1).resolved-value
     }
 
     method IMPL-FATALIZE-RESOLVED() {
@@ -3423,7 +3423,7 @@ class RakuAST::PointyBlock
     }
 
     method IMPL-FATALIZE() {
-        nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value;
+        nqp::atpos(self.get-implicit-lookups,1).resolved-value;
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
@@ -3678,7 +3678,7 @@ class RakuAST::Routine
     }
 
     method IMPL-FATALIZE() {
-        nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value
+        nqp::atpos(self.get-implicit-lookups,1).resolved-value
     }
 
     method PRODUCE-STUBBED-META-OBJECT(:$resolver, :$context) {
@@ -6956,7 +6956,7 @@ class RakuAST::Transliteration
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $Pair := nqp::atpos(
           self.get-implicit-lookups,0
-        ).resolution.compile-time-value;
+        ).resolved-value;
 
         my $trans := QAST::Op.new(:op<callmethod>, :name<trans>,
           QAST::Var.new(:name<$_>, :scope<lexical>),
@@ -6977,7 +6977,7 @@ class RakuAST::Transliteration
         if $!destructive {
             my $StrDistance := nqp::atpos(
               self.get-implicit-lookups,1
-            ).resolution.compile-time-value;
+            ).resolved-value;
             my str $name := QAST::Node.unique('original_value_to_trans');
 
             QAST::Stmt.new(

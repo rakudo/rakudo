@@ -3770,7 +3770,7 @@ class RakuAST::Node {
             }
             # The junction a topic that turns out to be a concrete
             # Junction falls back to matching against.
-            my $routine := $constructor.resolution.compile-time-value;
+            my $routine := $constructor.resolved-value;
             return nqp::null() unless nqp::isconcrete($routine);
 
             my @args;
@@ -5117,7 +5117,7 @@ class RakuAST::Node {
         # keeps such operators at runtime.
         CATCH { return 0 }
 
-        nqp::can($operator.resolution.compile-time-value,'is-pure')
+        nqp::can($operator.resolved-value,'is-pure')
     }
 
     # Whether an operator is pure. A pure operator has no effect, so the
@@ -5675,7 +5675,7 @@ class RakuAST::Node {
         if $callee.is-resolved
           && nqp::istype($callee.resolution,RakuAST::CompileTimeValue)
           && $args.IMPL-CAN-INTERPRET {
-            my $resolved := $callee.resolution.compile-time-value;
+            my $resolved := $callee.resolved-value;
             return Nil if nqp::isnull(
               my $interpreted := self.IMPL-BEGIN-TIME-INTERPRET-ARGS(
                 $args, $resolver, $context

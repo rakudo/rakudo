@@ -554,7 +554,7 @@ class RakuAST::ApplyInfix
         return Nil if $infix.short-circuit;
 
         return Nil unless nqp::can($infix.resolution, 'compile-time-value');
-        my $routine := $infix.resolution.compile-time-value;
+        my $routine := $infix.resolved-value;
         return Nil unless nqp::isconcrete($routine) && nqp::istype($routine, Code);
 
         my $left := self.left;

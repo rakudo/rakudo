@@ -381,7 +381,7 @@ class RakuAST::Infix
     # sink, but the count is not always known at compile time.
     method IMPL-RESULT-NEEDS-ITERATION() { $!operator eq 'xx' }
 
-    method IMPL-OPERATOR() { self.resolution.compile-time-value }
+    method IMPL-OPERATOR() { self.resolved-value }
 
     method IMPL-THUNK-ARGUMENTS(
                RakuAST::Resolver  $resolver,
@@ -977,7 +977,7 @@ class RakuAST::Infix
            ) && (!nqp::can($right,'match-immediately')
                    || $right.match-immediately) {
             my $match-type :=
-              self.get-implicit-lookups[0].resolution.compile-time-value;
+              self.get-implicit-lookups[0].resolved-value;
             my str $name := QAST::Node.unique('!sm-result');
             my $rhs      := $right.IMPL-EXPR-QAST($context);
 
@@ -1029,7 +1029,7 @@ class RakuAST::Infix
             }
             $op.push(QAST::WVal.new(
               :value(
-                nqp::atpos(self.get-implicit-lookups,1).resolution.compile-time-value
+                nqp::atpos(self.get-implicit-lookups,1).resolved-value
               ),
               :named<false>
             ));
@@ -1119,7 +1119,7 @@ class RakuAST::Infix
                   self.IMPL-INTERPRET-OPERAND($ctx, @operands[$i++])
                 );
                 if nqp::istrue($value) {
-                    return self.get-implicit-lookups[1].resolution.compile-time-value
+                    return self.get-implicit-lookups[1].resolved-value
                       unless nqp::isnull($true);
                     $true := $value;
                 }
@@ -1153,7 +1153,7 @@ class RakuAST::Infix
             $kind eq 'then'
               ?? self.IMPL-INTERPRET-CALL(
                    $ctx,
-                   self.resolution.compile-time-value,
+                   self.resolved-value,
                    self.IMPL-UNWRAP-LIST($operands),
                    :box
                  )
@@ -1167,7 +1167,7 @@ class RakuAST::Infix
                 nqp::push(@operands, $_.IMPL-INTERPRET($ctx));
             }
             if self.is-resolved {
-                self.resolution.compile-time-value()(|@operands)
+                self.resolved-value()(|@operands)
             }
             elsif $!operator eq ',' && $*COMPILING_CORE_SETTING {
                 my $list := nqp::create(List);
@@ -1734,7 +1734,7 @@ class RakuAST::MetaInfix
     }
 
     method IMPL-HOP-INFIX() {
-        self.get-implicit-lookups[0].resolution.compile-time-value()(
+        self.get-implicit-lookups[0].resolved-value()(
             self.infix.IMPL-HOP-INFIX
         )
     }
@@ -1911,7 +1911,7 @@ class RakuAST::MetaInfix::Assign
     }
 
     method IMPL-OPERATOR() {
-        self.get-implicit-lookups[0].resolution.compile-time-value
+        self.get-implicit-lookups[0].resolved-value
     }
 
     method IMPL-SET-NATIVE-STEP(int $step) {
@@ -2292,7 +2292,7 @@ class RakuAST::MetaInfix::Negate
     }
 
     method IMPL-OPERATOR() {
-        self.get-implicit-lookups[0].resolution.compile-time-value
+        self.get-implicit-lookups[0].resolved-value
     }
 
     method IMPL-CALLS-OPERATOR() { $!negate-not ?? True !! False }
@@ -2391,7 +2391,7 @@ class RakuAST::MetaInfix::Reverse
     }
 
     method IMPL-OPERATOR() {
-        self.get-implicit-lookups[0].resolution.compile-time-value
+        self.get-implicit-lookups[0].resolved-value
     }
 
     method IMPL-CALLS-OPERATOR() { True }
@@ -2593,7 +2593,7 @@ class RakuAST::MetaInfix::CrossZip
     }
 
     method IMPL-OPERATOR() {
-        self.get-implicit-lookups[0].resolution.compile-time-value
+        self.get-implicit-lookups[0].resolved-value
     }
 
     method IMPL-LIST-INFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operands) {
@@ -2616,9 +2616,9 @@ class RakuAST::MetaInfix::CrossZip
 
     method IMPL-HOP-INFIX() {
         my $lookups := self.get-implicit-lookups;
-        $lookups[0].resolution.compile-time-value()(
+        $lookups[0].resolved-value()(
             self.infix.IMPL-HOP-INFIX,
-            $lookups[1].resolution.compile-time-value,
+            $lookups[1].resolved-value,
         )
     }
 
@@ -2716,7 +2716,7 @@ class RakuAST::MetaInfix::Hyper
     }
 
     method IMPL-OPERATOR() {
-        self.get-implicit-lookups[0].resolution.compile-time-value
+        self.get-implicit-lookups[0].resolved-value
     }
 
     method IMPL-INFIX-QAST(
@@ -2763,7 +2763,7 @@ class RakuAST::MetaInfix::Hyper
     }
 
     method IMPL-HOP-INFIX() {
-        self.get-implicit-lookups[0].resolution.compile-time-value()(
+        self.get-implicit-lookups[0].resolved-value()(
           self.infix.IMPL-HOP-INFIX,
           :dwim-left($!dwim-left),
           :dwim-right($!dwim-right)

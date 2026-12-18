@@ -118,7 +118,7 @@ class RakuAST::Statement::For
         if $mode eq 'serial' && $after-mode eq 'sink'
           && self.IMPL-CAN-USE-STATEMENT-FORM($!body) {
             my @lookups := self.get-implicit-lookups;
-            my $Nil := nqp::atpos(@lookups,1).resolution.compile-time-value;
+            my $Nil := nqp::atpos(@lookups,1).resolved-value;
 
             my int $flatten  := $!body.IMPL-FLATTEN-APPROVED;
             my $flatten-body := $flatten ?? $!body !! Mu;
@@ -141,7 +141,7 @@ class RakuAST::Statement::For
               $!source.IMPL-TO-QAST($context),
               $body-qast,
               $label,
-              nqp::atpos(@lookups,0).resolution.compile-time-value,
+              nqp::atpos(@lookups,0).resolved-value,
               $Nil,
               :$flatten-body
             );

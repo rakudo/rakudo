@@ -343,7 +343,7 @@ class RakuAST::QuotedString
             }
             elsif $_ eq 'val' {
                 my $val-lookup := nqp::atpos(self.get-implicit-lookups, 0);
-                $part := $val-lookup.resolution.compile-time-value()(
+                $part := $val-lookup.resolved-value()(
                   nqp::hllizefor($part,'Raku')
                 ) if $val-lookup.is-resolved;
             }
@@ -390,7 +390,7 @@ class RakuAST::QuotedString
               && $_.is-resolved
               && ($force || nqp::istype($_.resolution,RakuAST::VarDeclaration::Constant)) {
                 return Nil unless self.IMPL-PROCESS-PART(
-                  @parts, $_.resolution.compile-time-value.Str
+                  @parts, $_.resolved-value.Str
                 );
             }
             elsif $force
@@ -454,7 +454,7 @@ class RakuAST::QuotedString
 
             # format string
             if $!processors && $!processors[0] eq 'format' {
-                my $Format := self.get-implicit-lookups[0].resolution.compile-time-value;
+                my $Format := self.get-implicit-lookups[0].resolved-value;
                 my $format := $Format.new($literal-value);
                 $context.ensure-sc($format);
                 QAST::WVal.new(:value($format));
@@ -582,7 +582,7 @@ class RakuAST::QuotedString
                 );
             }
             elsif $_ eq 'format' {
-                my $Format := self.get-implicit-lookups[0].resolution.compile-time-value;
+                my $Format := self.get-implicit-lookups[0].resolved-value;
                 $qast := QAST::Op.new(
                   :op('callmethod'), :name('new'),
                   QAST::WVal.new( :value($Format)),

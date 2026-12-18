@@ -1512,6 +1512,8 @@ role RakuAST::Lookup {
             );
         }
     }
+    
+    method resolved-value() { self.resolution.compile-time-value }
 
     method set-resolution(RakuAST::Node $resolution) {
         nqp::bindattr(self, RakuAST::Lookup,'$!resolution',$resolution)
@@ -1670,7 +1672,7 @@ role RakuAST::Lookup {
           unless self.is-resolved
           && nqp::istype(self.resolution,RakuAST::CompileTimeValue);
 
-        my $routine := self.resolution.compile-time-value;
+        my $routine := self.resolved-value;
         return $call
           unless nqp::isconcrete($routine)
           && nqp::istype($routine,Code);

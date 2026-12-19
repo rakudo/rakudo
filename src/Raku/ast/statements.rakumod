@@ -1733,9 +1733,10 @@ class RakuAST::Statement::IfWith
     }
 
     method IMPL-BRANCH-QAST(RakuAST::IMPL::QASTContext $context, Mu $body) {
-        nqp::istype($body, RakuAST::Block) && $body.IMPL-FLATTEN-APPROVED
-            ?? $body.IMPL-QAST-FLATTENED($context)
-            !! $body.IMPL-TO-QAST($context, :immediate)
+        nqp::istype($body,RakuAST::Block)
+          && $body.IMPL-FLATTEN-APPROVED
+          ?? $body.IMPL-QAST-FLATTENED($context)
+          !! $body.IMPL-TO-QAST($context, :immediate)
     }
 
     # Set by the optimize pass, allowing a native-int condition of a
@@ -1743,7 +1744,7 @@ class RakuAST::Statement::IfWith
     has int $!native-condition;
 
     method IMPL-SET-NATIVE-CONDITION() {
-        nqp::bindattr_i(self, RakuAST::Statement::IfWith, '$!native-condition', 1)
+        nqp::bindattr_i(self,RakuAST::Statement::IfWith,'$!native-condition',1);
     }
 
     method IMPL-CONDITIONAL-QAST(
@@ -1755,41 +1756,35 @@ class RakuAST::Statement::IfWith
     ) {
         my $cond-qast := $condition.IMPL-TO-QAST($context);
         my $then-qast := self.IMPL-BRANCH-QAST($context, $then);
-        $cond-qast := self.IMPL-NATIVE-CONDITION-QAST($cond-qast, $then-qast, $else)
-            if $!native-condition && $type eq 'if';
+        $cond-qast := self.IMPL-NATIVE-CONDITION-QAST(
+          $cond-qast, $then-qast, $else
+        ) if $!native-condition && $type eq 'if';
         QAST::Op.new(:op($type), $cond-qast, $then-qast, $else)
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         # Start with the else (or Empty).
-        my $cur-end;
-        if $!else {
-            $cur-end := self.IMPL-BRANCH-QAST($context, $!else);
-        }
-        else {
-            $cur-end := self.get-implicit-lookups[0].IMPL-TO-QAST($context);
-        }
+        my $cur-end := $!else
+          ?? self.IMPL-BRANCH-QAST($context, $!else)
+          !! nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context);
 
         # Add the branches.
-        my int $i := nqp::elems($!elsifs);
-        while $i-- > 0 {
-            my $branch := $!elsifs[$i];
+        my $elsifs := $!elsifs;
+        my int $i  := nqp::elems($elsifs);
+        nqp::while(
+          nqp::isge_i(--$i,0),
+          nqp::stmts(
+            (my $branch := nqp::atpos($elsifs,$i)),
             $cur-end := self.IMPL-CONDITIONAL-QAST(
-                $context,
-                $branch.condition,
-                $branch.IMPL-QAST-TYPE,
-                $branch.then,
-                $cur-end
-            );
-        }
+              $context, $branch.condition, $branch.IMPL-QAST-TYPE,
+              $branch.then, $cur-end
+            )
+          )
+        );
 
         # Finally, the initial condition.
         self.IMPL-CONDITIONAL-QAST(
-            $context,
-            $!condition,
-            self.IMPL-QAST-TYPE,
-            $!then,
-            $cur-end
+          $context, $!condition, self.IMPL-QAST-TYPE, $!then, $cur-end
         )
     }
 
@@ -1800,9 +1795,7 @@ class RakuAST::Statement::IfWith
             $_.condition.apply-sink(False);
             $_.then.apply-sink($is-sunk);
         }
-        if $!else {
-            $!else.apply-sink($is-sunk);
-        }
+        $!else.apply-sink($is-sunk) if nqp::isconcrete($!else);
     }
 
     method visit-children(Code $visitor) {
@@ -1812,18 +1805,27 @@ class RakuAST::Statement::IfWith
             $visitor($_.condition);
             $visitor($_.then);
         }
-        if $!else {
-            $visitor($!else);
-        }
+        $visitor($!else) if nqp::isconcrete($!else);
         self.visit-labels($visitor);
     }
 
     method IMPL-IMMEDIATELY-USES(RakuAST::Node $node) {
-        return False if $node =:= $!condition;
-        for $!elsifs {
-            return False if $node =:= $_.condition;
+        if nqp::eqaddr($node,$!condition) {
+            False
         }
-        True
+        else {
+            my $elsifs := $!elsifs;
+            my int $n  := nqp::elems($elsifs);
+            my int $i  := -1;
+
+            nqp::until(
+              nqp::iseq_i(++$i,$n)
+                || nqp::eqaddr($node,nqp::atpos($elsifs,$i).condition),
+              nqp::null
+            );
+
+            $i == $n
+        }
     }
 }
 
@@ -1849,21 +1851,25 @@ class RakuAST::Statement::Elsif {
 
     method new(RakuAST::Expression :$condition!, RakuAST::Expression :$then!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Elsif, '$!condition', $condition);
-        nqp::bindattr($obj, RakuAST::Statement::Elsif, '$!then', $then);
+        nqp::bindattr($obj,RakuAST::Statement::Elsif,
+          '$!condition',$condition
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Elsif,
+          '$!then',$then
+        );
         $obj
     }
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         $!then.set-implicit-topic(False, :local);
-        $!then.set-immediate-block-user-body();
+        $!then.set-immediate-block-user-body;
     }
 
     method IMPL-QAST-TYPE() { 'if' }
 }
 
-# An orwith part. Not a standalone RakuAST node; can only be used inside of an If
-# or With node.
+# An orwith part. Not a standalone RakuAST node; can only be used inside of
+# an If or With node.
 class RakuAST::Statement::Orwith
   is RakuAST::Statement::Elsif
 {
@@ -1871,7 +1877,7 @@ class RakuAST::Statement::Orwith
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         self.then.set-implicit-topic(True, :required);
-        self.then.set-immediate-block-user-body();
+        self.then.set-immediate-block-user-body;
     }
 }
 
@@ -1885,45 +1891,52 @@ class RakuAST::Statement::Unless
   does RakuAST::IMPL::Optimizable
 {
     has RakuAST::Expression $.condition;
-    has RakuAST::Block $.body;
+    has RakuAST::Block      $.body;
 
-    method new(RakuAST::Expression :$condition!, RakuAST::Block :$body!, List :$labels) {
+    # Set by the optimize pass, allowing a native-int condition to be
+    # tested directly.
+    has int $!native-condition;
+
+    method new(
+      RakuAST::Expression :$condition!,
+           RakuAST::Block :$body!,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Unless, '$!condition', $condition);
-        nqp::bindattr($obj, RakuAST::Statement::Unless, '$!body', $body);
+        nqp::bindattr($obj,RakuAST::Statement::Unless,
+          '$!condition', $condition
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Unless,'$!body',$body);
         $obj.set-labels($labels);
         $obj
     }
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         $!body.set-implicit-topic(False, :local);
-        $!body.set-immediate-block-user-body();
+        $!body.set-immediate-block-user-body;
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [ RakuAST::Type::Setting.from-identifier('Empty') ]
     }
 
-    # Set by the optimize pass, allowing a native-int condition to be
-    # tested directly.
-    has int $!native-condition;
-
     method IMPL-SET-NATIVE-CONDITION() {
-        nqp::bindattr_i(self, RakuAST::Statement::Unless, '$!native-condition', 1)
+        nqp::bindattr_i(self,RakuAST::Statement::Unless,'$!native-condition',1);
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         my $cond-qast := $!condition.IMPL-TO-QAST($context);
         my $body-qast := $!body.IMPL-FLATTEN-APPROVED
-            ?? $!body.IMPL-QAST-FLATTENED($context)
-            !! $!body.IMPL-TO-QAST($context, :immediate);
+          ?? $!body.IMPL-QAST-FLATTENED($context)
+          !! $!body.IMPL-TO-QAST($context, :immediate);
+
         $cond-qast := self.IMPL-NATIVE-CONDITION-QAST($cond-qast, $body-qast)
-            if $!native-condition;
-        QAST::Op.new(
-            :op('unless'),
-            $cond-qast,
-            $body-qast,
-            self.get-implicit-lookups[0].IMPL-TO-QAST($context)
+          if $!native-condition;
+
+        QAST::Op.new(:op<unless>,
+          $cond-qast,
+          $body-qast,
+          nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
         )
     }
 
@@ -1939,7 +1952,7 @@ class RakuAST::Statement::Unless
     }
 
     method IMPL-IMMEDIATELY-USES(RakuAST::Node $node) {
-        $node =:= $!body
+        nqp::eqaddr($node,$!body)
     }
 }
 
@@ -1952,19 +1965,25 @@ class RakuAST::Statement::Without
   does RakuAST::IMPL::ImmediateBlockUser
 {
     has RakuAST::Expression $.condition;
-    has RakuAST::Block $.body;
+    has RakuAST::Block      $.body;
 
-    method new(RakuAST::Expression :$condition!, RakuAST::Block :$body!, List :$labels) {
+    method new(
+      RakuAST::Expression :$condition!,
+           RakuAST::Block :$body!,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Without, '$!condition', $condition);
-        nqp::bindattr($obj, RakuAST::Statement::Without, '$!body', $body);
+        nqp::bindattr($obj,RakuAST::Statement::Without,
+          '$!condition',$condition
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Without,'$!body',$body);
         $obj.set-labels($labels);
         $obj
     }
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         $!body.set-implicit-topic(True, :required);
-        $!body.set-immediate-block-user-body();
+        $!body.set-immediate-block-user-body;
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -1972,11 +1991,10 @@ class RakuAST::Statement::Without
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new(
-            :op('without'),
-            $!condition.IMPL-TO-QAST($context),
-            $!body.IMPL-TO-QAST($context, :immediate),
-            self.get-implicit-lookups[0].IMPL-TO-QAST($context)
+        QAST::Op.new(:op<without>,
+          $!condition.IMPL-TO-QAST($context),
+          $!body.IMPL-TO-QAST($context, :immediate),
+          nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
         )
     }
 
@@ -1992,7 +2010,7 @@ class RakuAST::Statement::Without
     }
 
     method IMPL-IMMEDIATELY-USES(RakuAST::Node $node) {
-        $node =:= $!body
+        nqp::eqaddr($node,$!body)
     }
 }
 

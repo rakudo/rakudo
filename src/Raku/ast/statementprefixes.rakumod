@@ -628,7 +628,7 @@ class RakuAST::StatementPrefix::Supply
             my $blorst := self.blorst;
             my $stmt;
             if nqp::istype($blorst, RakuAST::Block) {
-                my @stmts := $blorst.body.statement-list.IMPL-NON-EMPTY-CODE-STATEMENTS;
+                my @stmts := $blorst.body.statement-list.code-statements;
                 $stmt := @stmts[0] if nqp::elems(@stmts) == 1;
             }
             else {

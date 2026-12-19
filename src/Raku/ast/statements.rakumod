@@ -719,40 +719,21 @@ class RakuAST::StatementList
             ~ " statements"
         ) if $i < 0 || $i > nqp::elems($statements);
 
-        my int $code;
-        my int $j := -1;
-        nqp::while(
-          nqp::islt_i(++$j,$i),
-          nqp::unless(
-            nqp::istype(nqp::atpos($statements,$j),RakuAST::Doc::Block),
-            ++$code
-          )
-        );
-
+        if nqp::istype($statement,RakuAST::Doc::Block) {
+            my int $code;
+            my int $j := -1;
+            nqp::while(
+              nqp::islt_i(++$j,$i),
+              nqp::unless(
+                nqp::istype(nqp::atpos($statements,$j),RakuAST::Doc::Block),
+                ++$code
+              )
+            );
+            nqp::splice($!code-statements,nqp::list($statement),$code,0);
+        }
         nqp::splice($statements,nqp::list($statement),$i,0);
-        nqp::splice($!code-statements,nqp::list($statement),$code,0)
-          unless nqp::istype($statement, RakuAST::Doc::Block);
     }
     method statements() { self.IMPL-WRAP-LIST($!statements) }
-
-    method IMPL-NON-EMPTY-CODE-STATEMENTS() {
-        my @codes := $!code-statements;
-        my @non-empty;
-
-        my int $n := nqp::elems(@codes);
-        my int $i := -1;
-        nqp::while(
-          nqp::islt_i(++$i,$n),
-          nqp::unless(
-            nqp::istype(
-              (my $node := nqp::atpos(@codes,$i)),
-              RakuAST::Statement::Empty
-            ),
-            nqp::push(@non-empty,$node)
-          )
-        );
-        @non-empty
-    }
 
     # Return whether there are any whenevers
     method any-whenevers(--> Bool) {
@@ -832,21 +813,21 @@ class RakuAST::StatementList
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, :$immediate) {
-        my $stmts      := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
-        my @statements := self.IMPL-NON-EMPTY-CODE-STATEMENTS;
-        my $comping    := nqp::not_i(try $*CU.precompilation-mode);
-        my $Nil := nqp::atpos(self.get-implicit-lookups,0);
+        my $qast := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
+        my @code := $!code-statements;
+        my $comp := nqp::not_i(try $*CU.precompilation-mode);
+        my $Nil  := nqp::atpos(self.get-implicit-lookups,0);
 
-        for @statements {
-            my $qast := $_.IMPL-TO-QAST($context);
+        for @code {
+            my $stmt-qast := $_.IMPL-TO-QAST($context);
 
             if nqp::isconcrete(my $origin := $_.origin) {
-                $qast := QAST::Stmt.new(
+                $stmt-qast := QAST::Stmt.new(
                   :node($origin.as-match),
-                  $qast
+                  $stmt-qast
                 ) if $origin.is-key;
 
-                if $comping && $_.trace {
+                if $comp && $_.trace {
                     my $source   := $origin.source;
                     my int $from := $origin.from;
                     my int $to   := $origin.to;
@@ -856,7 +837,7 @@ class RakuAST::StatementList
                         my $id   := $_.statement-id;
                         my $file := $source.original-file;
                         my $line := $source.original-line($from);
-                        $stmts.push(
+                        $qast.push(
                           QAST::Op.new(:op<callmethod>, :name<note>,
                             QAST::WVal.new(:value(RakuAST::Node)),
                             QAST::SVal.new(
@@ -867,42 +848,108 @@ class RakuAST::StatementList
                     }
                 }
             }
-            $stmts.push($qast);
+
+            # CATCH and CONTROL block should really always be put at
+            # the start of scopes, but aren't in some cases because
+            # they need to refer to variables.  In other cases people
+            # would put CATCH/CONTROL blocks at the end of a scope,
+            # which would then interfere with return values.  Since
+            # the QAST of CATCH/CONTROL blocks can live anywhere in
+            # the scope, move them to the start so at least we can be
+            # sure they won't interfere with any return value.
+            nqp::istype($_,RakuAST::Statement::Catch)
+              || nqp::istype($_,RakuAST::Statement::Control)
+              ?? $qast.unshift($stmt-qast)
+              !! $qast.push($stmt-qast);
         }
 
-        if nqp::elems(@statements) {
-            my $last-stmt := nqp::atpos(@statements,-1);
-            if $!is-sunk || $last-stmt.IMPL-DISCARD-RESULT {
-                $stmts.push($Nil.IMPL-TO-QAST($context));
+        my sub Nillify() {
+            $qast.push($Nil.IMPL-TO-QAST($context));
+        }
+
+        if nqp::elems(@code) {
+            my $last-node := nqp::atpos(@code,-1);
+            if $!is-sunk || $last-node.IMPL-DISCARD-RESULT {
+                Nillify();
             }
             else {
-                my $last := nqp::atpos($stmts,-1);
-                $last.final(1);
-                $stmts.returns($last.returns);
+                my int $i := nqp::elems(@code) - 1;
+                nqp::while(
+                  nqp::isge_i($i,0)
+                    && nqp::istype($last-node,RakuAST::Statement::Empty),
+                  nqp::stmts(
+                    $qast.pop,
+                    $last-node := nqp::atpos(@code,--$i)
+                  )
+                );
+
+                if nqp::isge_i($i,0) {
+                    my $last := nqp::atpos($qast,-1);
+                    $last.final(1);
+                    $qast.returns($last.returns);
+                }
+                else {
+                    Nillify();
+                }
             }
         }
         else {
-            $stmts.push($Nil.IMPL-TO-QAST($context));
+            Nillify();
         }
-        $stmts
+        $qast
     }
 
     method propagate-sink(Bool $is-sunk, Bool :$has-block-parent) {
-        # Sink all statements, with the possible exception of the last one (only if
-        # we are not sunk).
-        my @statements := self.IMPL-NON-EMPTY-CODE-STATEMENTS;
-        my int $i;
-        my int $n := nqp::elems(@statements);
-        my int $wanted-statement := $is-sunk ?? -1 !! $n - 1;
-        while $i < $n {
-            my $cur-statement := @statements[$i];
-            $cur-statement.apply-sink($i == $wanted-statement ?? False !! True);
-            if $has-block-parent && nqp::istype($cur-statement, RakuAST::BlockStatementSensitive) {
-                $cur-statement.mark-block-statement();
-            }
-            ++$i;
+        # Sink all statements, with the possible exception of the last one
+        # (only if we are not sunk).
+        my @code  := $!code-statements;
+        my int $n := nqp::elems(@code);
+        my int $i      := -1;
+
+        if $is-sunk {
+            nqp::if(
+              $has-block-parent,
+              nqp::while(
+                nqp::islt_i(++$i,$n),
+                nqp::stmts(
+                  (my $node := nqp::atpos(@code,$i)).apply-sink(True),
+                  nqp::if(
+                    nqp::istype($node,RakuAST::BlockStatementSensitive),
+                    $node.mark-block-statement
+                  )
+                )
+              ),
+              nqp::while(
+                nqp::islt_i(++$i,$n),
+                nqp::atpos(@code,$i).apply-sink(True)
+              )
+            );
         }
-        nqp::bindattr_i(self, RakuAST::StatementList, '$!is-sunk', $is-sunk ?? 1 !! 0);
+        else {
+            my int $last := $n - 1;
+            nqp::if(
+              $has-block-parent,
+              nqp::while(
+                nqp::islt_i(++$i,$n),
+                nqp::stmts(
+                  (my $node := nqp::atpos(@code,$i)).apply-sink(
+                    $i != $last
+                  ),
+                  nqp::if(
+                    nqp::istype($node,RakuAST::BlockStatementSensitive),
+                    $node.mark-block-statement
+                  )
+                )
+              ),
+              nqp::while(
+                nqp::islt_i(++$i,$n),
+                nqp::atpos(@code,$i).apply-sink($i != $last)
+              )
+            );
+        }
+        nqp::bindattr_i(self,RakuAST::StatementList,
+          '$!is-sunk',$is-sunk ?? 1 !! 0
+        );
         Nil
     }
 
@@ -917,35 +964,45 @@ class RakuAST::StatementList
     }
 
     method has-compile-time-value(--> Bool) {
-        self.IMPL-IS-SINGLE-EXPRESSION && ?$!statements[0].has-compile-time-value
+        self.IMPL-IS-SINGLE-EXPRESSION
+          && nqp::atpos($!statements,0).has-compile-time-value
     }
 
     method maybe-compile-time-value() {
-        $!statements[0].maybe-compile-time-value
+        nqp::atpos($!statements,0).maybe-compile-time-value
     }
 
     method IMPL-IS-SINGLE-EXPRESSION {
         nqp::elems($!statements) == 1
-        && nqp::istype($!statements[0], RakuAST::Statement::Expression)
+          && nqp::istype(
+               nqp::atpos($!statements,0),RakuAST::Statement::Expression
+             )
     }
 
     method IMPL-CAN-INTERPRET() {
-        for self.code-statements {
-            return False unless $_.IMPL-CAN-INTERPRET;
-        }
-        True
+        my @code := self.code-statements;
+        my int $n := nqp::elems(@code);
+        my int $i := -1;
+
+        nqp::while(
+          nqp::islt_i(++$i,$n)
+            && nqp::atpos(@code,$i).IMPL-CAN-INTERPRET,
+          nqp::null
+        );
+
+        nqp::iseq_i($i,$n)
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         my $result;
-        my @statements := self.code-statements;
-        for @statements {
+        my @code := self.code-statements;
+        for @code {
             $result := $_.IMPL-INTERPRET($ctx);
         }
         $!is-sunk
-          || !@statements
-          || @statements[nqp::elems(@statements) - 1].IMPL-DISCARD-RESULT
-            ?? self.get-implicit-lookups[1].compile-time-value
+          || !@code
+          || nqp::atpos(@code,-1).IMPL-DISCARD-RESULT
+            ?? nqp::atpos(self.get-implicit-lookups,0).compile-time-value
             !! $result
     }
 }

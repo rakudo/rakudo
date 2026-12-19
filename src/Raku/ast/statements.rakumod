@@ -1149,28 +1149,38 @@ class RakuAST::StatementSequence
     # Mirror IMPL-TO-QAST rather than inherit StatementList's sink-value
     # logic, which reaches a second implicit lookup this node does not have.
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        my @statements;
-        for self.code-statements {
-            nqp::push(@statements, $_)
-              unless nqp::istype($_, RakuAST::Statement::Empty);
+        my @code := self.code-statements;
+        my sub no-node-value() {
+            nqp::atpos(self.get-implicit-lookups,0).resolved-value()()
         }
- 
-        my int $n := nqp::elems(@statements);
+
+        my int $n := nqp::elems(@code);
         if $n == 1 {
-            nqp::atpos(@statements, 0).IMPL-INTERPRET($ctx)
+            nqp::istype(
+              (my $node := nqp::atpos(@code,0)),RakuAST::Statement::Empty
+            ) ?? no-node-value()
+              !! $node.IMPL-INTERPRET($ctx)
         }
-        elsif $n == 0 {
-            my $empty-list :=
-              self.get-implicit-lookups[0].resolved-value;
-            $empty-list()
+        elsif $n {
+            my $result := nqp::null;
+            my int $i := -1;
+
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::unless(
+                nqp::istype(
+                  (my $node := nqp::atpos(@code,$i)),RakuAST::Statement::Empty
+                ),
+                $result := $node.IMPL-INTERPRET($ctx)
+              )
+            );
+
+            # If all just empty statement, produce the no-node-value
+            nqp::ifnull($result,no-node-value())
         }
         else {
-            my $result;
-            for @statements {
-                $result := $_.IMPL-INTERPRET($ctx);
-            }
-            $result
-         }
+            no-node-value()
+        }
     }
 }
 
@@ -1228,28 +1238,38 @@ class RakuAST::Statement::Also
         self.visit-traits($visitor);
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Statement::Also, '$!target',
-          $resolver.find-attach-target('also'));
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Statement::Also,
+          '$!target',$resolver.find-attach-target('also')
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if $!target {
-            self.apply-traits($resolver, $context, $!target);
-        }
-        else {
-            self.add-sorry:
-              $resolver.build-exception: 'X::AdHoc',
-                :payload("Could not find target for 'also'");
-        }
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $!target
+          ?? self.apply-traits($resolver, $context, $!target)
+          !! self.add-sorry(
+               $resolver.build-exception('X::AdHoc',
+                 :payload("Could not find target for 'also'")
+               )
+             )
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        self.add-sorry:
-          $resolver.build-exception: 'X::AdHoc',
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context) {
+        self.add-sorry(
+          $resolver.build-exception('X::AdHoc',
             :payload("No valid trait found after 'also'")
-          unless self.num-traits;
+          )
+        ) unless self.num-traits;
         self.add-trait-sorries;
+
         True
     }
 }
@@ -1269,8 +1289,9 @@ class RakuAST::Statement::Trusts
 
     method new(RakuAST::Type :$type!, List :$labels) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Trusts, '$!trait',
-          RakuAST::Trait::Trusts.new(:$type));
+        nqp::bindattr($obj,RakuAST::Statement::Trusts,
+          '$!trait',RakuAST::Trait::Trusts.new(:$type)
+        );
         $obj.set-labels($labels);
         $obj
     }
@@ -1282,23 +1303,30 @@ class RakuAST::Statement::Trusts
         $visitor($!trait);
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Statement::Trusts, '$!target',
-          $resolver.find-attach-target('package'));
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Statement::Trusts,
+          '$!target',$resolver.find-attach-target('package')
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        if $!target {
-            $!trait.apply($resolver, $context, $!target);
-        }
-        else {
-            self.add-sorry:
-              $resolver.build-exception: 'X::AdHoc',
-                :payload("Could not find target for 'trusts'");
-        }
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $!target
+          ?? $!trait.apply($resolver, $context, $!target)
+          !! self.add-sorry(
+               $resolver.build-exception('X::AdHoc',
+                 :payload("Could not find target for 'trusts'")
+               )
+             )
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+      RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         True
     }
 }

@@ -1325,7 +1325,7 @@ class RakuAST::Statement::Trusts
              )
     }
 
-    method PERFORM-CHECK(
+    method PERFORM-CHECK(  # XXX needed to prevent error in error handling
       RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         True
     }
@@ -1343,102 +1343,147 @@ class RakuAST::Statement::Expression
   does RakuAST::CheckTime
   does RakuAST::IMPL::Optimizable
 {
-    has RakuAST::Expression $.expression;
+    has RakuAST::Expression                   $.expression;
+    has RakuAST::ExpressionThunk              $.expression-thunk;
     has RakuAST::StatementModifier::Condition $.condition-modifier;
-    has RakuAST::StatementModifier::Loop $.loop-modifier;
-    has RakuAST::ExpressionThunk $.loop-thunk;
-    has RakuAST::ExpressionThunk $.condition-thunk;
-    has RakuAST::ExpressionThunk $.expression-thunk;
+    has RakuAST::ExpressionThunk              $.condition-thunk;
+    has RakuAST::StatementModifier::Loop      $.loop-modifier;
+    has RakuAST::ExpressionThunk              $.loop-thunk;
 
-    method new(RakuAST::Expression :$expression!, List :$labels,
-               RakuAST::StatementModifier::Condition :$condition-modifier,
-               RakuAST::StatementModifier::Loop :$loop-modifier) {
+    method new(
+                        RakuAST::Expression :$expression!,
+                                       List :$labels,
+      RakuAST::StatementModifier::Condition :$condition-modifier,
+           RakuAST::StatementModifier::Loop :$loop-modifier
+    ) {
+
         my $obj := nqp::create(self);
         $obj.set-expression($expression);
         $obj.set-labels($labels);
-        nqp::bindattr($obj, RakuAST::Statement::Expression, '$!condition-modifier',
-            $condition-modifier // RakuAST::StatementModifier::Condition);
-        nqp::bindattr($obj, RakuAST::Statement::Expression, '$!loop-modifier',
-            $loop-modifier // RakuAST::StatementModifier::Loop);
+        nqp::bindattr($obj,RakuAST::Statement::Expression,
+          '$!condition-modifier',
+          $condition-modifier // RakuAST::StatementModifier::Condition
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Expression,
+          '$!loop-modifier',
+          $loop-modifier // RakuAST::StatementModifier::Loop
+        );
         $obj
     }
 
     method set-expression(RakuAST::Expression $expression) {
-        nqp::bindattr(self, RakuAST::Statement::Expression, '$!expression',
-          $expression // RakuAST::Expression);
+        nqp::bindattr(self,RakuAST::Statement::Expression,
+          '$!expression',$expression // RakuAST::Expression
+        );
         Nil
     }
 
-    method replace-condition-modifier(RakuAST::StatementModifier::Condition $condition-modifier) {
-        nqp::bindattr(self, RakuAST::Statement::Expression, '$!condition-modifier',
-            $condition-modifier);
+    method replace-condition-modifier(
+      RakuAST::StatementModifier::Condition $condition-modifier
+    ) {
+        nqp::bindattr(self,RakuAST::Statement::Expression,
+          '$!condition-modifier',$condition-modifier
+        );
         Nil
     }
 
-    method replace-loop-modifier(RakuAST::StatementModifier::Loop $loop-modifier) {
-        nqp::bindattr(self, RakuAST::Statement::Expression, '$!loop-modifier',
-            $loop-modifier);
+    method replace-loop-modifier(
+      RakuAST::StatementModifier::Loop $loop-modifier
+    ) {
+        nqp::bindattr(self,RakuAST::Statement::Expression,
+          '$!loop-modifier',$loop-modifier
+        );
         Nil
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
+        my $expression         := $!expression;
+        my $condition-modifier := $!condition-modifier;
+        my $loop-modifier      := $!loop-modifier;
+
         # A condition modifier wraps the statement here unless it went into
         # the thunk a loop modifier puts around the expression.
-        my int $wrap-condition := $!condition-modifier && !$!condition-thunk ?? 1 !! 0;
+        my int $wrap-condition := $condition-modifier
+          && !$!condition-thunk
+          ?? 1
+          !! 0;
+
         my $qast;
-        if $wrap-condition && $!condition-modifier.IMPL-IMMEDIATE-BLOCK($!expression) {
-            $qast := $!expression.IMPL-TO-QAST($context, :immediate);
+        if $wrap-condition
+          && $condition-modifier.IMPL-IMMEDIATE-BLOCK($expression) {
+            $qast := $expression.IMPL-TO-QAST($context, :immediate);
         }
-        elsif self.sunk && !$!condition-modifier && !$!loop-modifier
-                && nqp::istype($!expression, RakuAST::Routine)
-                && !$!expression.outer-most-thunk {
-            # Sunk, so the closure clone this would form is discarded. The
-            # declaration walk installs the routine and captures its frame.
-            $qast := QAST::Op.new( :op('null') );
+
+        # Sunk, so the closure clone this would form is discarded. The
+        # declaration walk installs the routine and captures its frame.
+        elsif self.sunk
+          && !$condition-modifier
+          && !$loop-modifier
+          && nqp::istype($expression, RakuAST::Routine)
+          && !$expression.outer-most-thunk {
+            $qast := QAST::Op.new(:op<null>);
         }
+
         else {
-            $qast := $!expression.IMPL-TO-QAST($context);
-            if self.sunk && $!expression.needs-sink-call {
-                # A routine strips the container off a containerized return;
-                # an `is rw` one skips that strip; a bare block does neither.
-                # So a sunk postfix `()` call of a block must decont its
-                # result, else a returned Failure stays wrapped in a Scalar
-                # and sinking a container is a no-op. A routine callee has a
-                # `rw` method and is left alone.
-                if nqp::istype($!expression, RakuAST::ApplyPostfix)
-                  && nqp::istype($!expression.postfix, RakuAST::Call::Term)
-                  && nqp::istype($qast, QAST::Op) && $qast.op eq 'call' {
+            $qast := $expression.IMPL-TO-QAST($context);
+
+            # A routine strips the container off a containerized return;
+            # an `is rw` one skips that strip; a bare block does neither.
+            # So a sunk postfix `()` call of a block must decont its
+            # result, else a returned Failure stays wrapped in a Scalar
+            # and sinking a container is a no-op. A routine callee has a
+            # `rw` method and is left alone.
+            if self.sunk
+              && $expression.needs-sink-call {
+                if nqp::istype($expression, RakuAST::ApplyPostfix)
+                  && nqp::istype($expression.postfix, RakuAST::Call::Term)
+                  && nqp::istype($qast,QAST::Op)
+                  && $qast.op eq 'call' {
                     my $callee := $qast.shift;
                     my str $tc  := QAST::Node.unique('sink_callee');
                     my str $tr  := QAST::Node.unique('sink_result');
                     $qast.unshift(QAST::Var.new(:name($tc), :scope<local>));
                     $qast := QAST::Stmts.new(
-                        QAST::Op.new(:op<bind>,
-                            QAST::Var.new(:name($tc), :scope<local>, :decl<var>), $callee),
-                        QAST::Op.new(:op<bind>,
-                            QAST::Var.new(:name($tr), :scope<local>, :decl<var>), $qast),
-                        QAST::Op.new(:op('p6sink'),
-                            QAST::Op.new(:op<if>,
-                                QAST::Op.new(:op('can'),
-                                    QAST::Var.new(:name($tc), :scope<local>),
-                                    QAST::SVal.new(:value('rw'))),
-                                QAST::Var.new(:name($tr), :scope<local>),
-                                QAST::Op.new(:op<decont>,
-                                    QAST::Var.new(:name($tr), :scope<local>)))));
+                      QAST::Op.new(:op<bind>,
+                        QAST::Var.new(:name($tc), :scope<local>, :decl<var>),
+                        $callee
+                      ),
+                      QAST::Op.new(:op<bind>,
+                        QAST::Var.new(:name($tr), :scope<local>, :decl<var>),
+                        $qast
+                      ),
+                      QAST::Op.new(:op<p6sink>,
+                        QAST::Op.new(:op<if>,
+                          QAST::Op.new(:op<can>,
+                            QAST::Var.new(:name($tc), :scope<local>),
+                            QAST::SVal.new(:value('rw'))
+                          ),
+                          QAST::Var.new(:name($tr), :scope<local>),
+                          QAST::Op.new(:op<decont>,
+                            QAST::Var.new(:name($tr), :scope<local>)
+                          )
+                        )
+                      )
+                    );
                 }
                 else {
-                    $qast := QAST::Op.new( :op('p6sink'), $qast );
+                    $qast := QAST::Op.new(:op<p6sink>, $qast);
                 }
             }
         }
-        $qast := $!condition-modifier.IMPL-WRAP-QAST($context, $qast) if $wrap-condition;
-        if $!loop-modifier {
-            my $sink := self.IMPL-DISCARD-RESULT;
-            $qast := $!loop-modifier.IMPL-WRAP-QAST($context, $qast, :$sink,
-                :block(self.IMPL-BLOCK-IS-LOOP-BODY),
-                :expression($!expression));
-        }
-        $qast
+
+        $qast := $condition-modifier.IMPL-WRAP-QAST($context, $qast)
+          if $wrap-condition;
+
+        $loop-modifier
+          ?? $loop-modifier.IMPL-WRAP-QAST(
+               $context,
+               $qast,
+               :sink(self.IMPL-DISCARD-RESULT),
+               :block(self.IMPL-BLOCK-IS-LOOP-BODY),
+               :$expression
+             )
+          !! $qast
     }
 
     # A loop modifier takes a block as its body, unless a condition modifier

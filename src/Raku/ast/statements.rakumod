@@ -996,9 +996,13 @@ class RakuAST::StatementList
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         my $result;
         my @code := self.code-statements;
-        for @code {
-            $result := $_.IMPL-INTERPRET($ctx);
-        }
+
+        my int $n := nqp::elems(@code);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          ($result := nqp::atpos(@code,$i).IMPL-INTERPRET($ctx))
+        );
         $!is-sunk
           || !@code
           || nqp::atpos(@code,-1).IMPL-DISCARD-RESULT
@@ -1014,25 +1018,29 @@ class RakuAST::SemiList
 {
     method propagate-sink(Bool $is-sunk, Bool :$has-block-parent) {
         # Sink all statements only if the whole list is sunk
-        # If not, we're gonna need all values as they are used for creating an indexing list.
-        my @statements := self.code-statements;
-        my int $i;
-        my int $n := nqp::elems(@statements);
-        while $i < $n {
-            my $cur-statement := @statements[$i];
-            $cur-statement.apply-sink($is-sunk);
-            ++$i;
-        }
-        nqp::bindattr_i(self, RakuAST::StatementList, '$!is-sunk', $is-sunk ?? 1 !! 0);
+        # If not, we're gonna need all values as they are used for
+        # creating an indexing list.
+        my @code  := self.code-statements;
+        my int $n := nqp::elems(@code);
+        my int $i := -1;
+
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::atpos(@code,$i).apply-sink($is-sunk)
+        );
+        nqp::bindattr_i(self,RakuAST::StatementList,
+          '$!is-sunk', $is-sunk ?? 1 !! 0
+        );
         Nil
     }
 
     # Tries to get a literal value for a quoted string. If that is not
     # possible, returns Nil.
     method literal-value() {
-        if self.IMPL-IS-SINGLE-EXPRESSION && self.IMPL-CAN-INTERPRET {
-            return self.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new);
-        }
+        self.IMPL-IS-SINGLE-EXPRESSION
+          && self.IMPL-CAN-INTERPRET
+          ?? self.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
+          !! Nil
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -1040,38 +1048,48 @@ class RakuAST::SemiList
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
-        my @statements := self.code-statements;
-        my int $n := nqp::elems(@statements);
-        if $n == 0 && $*COMPILING_CORE_SETTING == 1 {
+        my @code := self.code-statements;
+        my int $n := nqp::elems(@code);
+
+        if $n == 0 && $*COMPILING_CORE_SETTING {
             my $list := nqp::create(List);
             $context.ensure-sc($list);
             QAST::WVal.new(:value($list));
         }
         elsif $n == 1 {
-            nqp::atpos(@statements, 0).IMPL-TO-QAST($context)
+            nqp::atpos(@code,0).IMPL-TO-QAST($context)
         }
         else {
-            my $comma := self.get-implicit-lookups[0];
-            my $name := $comma.is-resolved ?? $comma.resolution.lexical-name !! '&infix:<,>';
-            my $list := QAST::Op.new(:op<call>, :$name);
-            for @statements {
-                $list.push($_.IMPL-TO-QAST($context));
-            }
-            $list
+            my $comma := nqp::atpos(self.get-implicit-lookups,0);
+            my $name := $comma.is-resolved
+              ?? $comma.resolution.lexical-name
+              !! '&infix:<,>';
+            my $qast := QAST::Op.new(:op<call>, :$name);
+
+            my int $i := -1;
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              $qast.push(nqp::atpos(@code,$i).IMPL-TO-QAST($context))
+            );
+            $qast
         }
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        my @statements := self.code-statements;
-        my int $n := nqp::elems(@statements);
+        my @code := self.code-statements;
+        my int $n := nqp::elems(@code);
+
         if $n == 1 {
-            nqp::atpos(@statements, 0).IMPL-INTERPRET($ctx)
+            nqp::atpos(@code, 0).IMPL-INTERPRET($ctx)
         }
         else {
             my @list;
-            for @statements {
-                nqp::push(@list, $_.IMPL-INTERPRET($ctx));
-            }
+            my int $n := nqp::elems(@code);
+            my int $i := -1;
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::push(@list,nqp::atpos(@code,$i).IMPL-INTERPRET($ctx))
+            );
             self.IMPL-WRAP-LIST(@list)
         }
     }
@@ -1090,26 +1108,41 @@ class RakuAST::StatementSequence
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
-        my @statements;
-        for self.code-statements {
-            @statements.push($_)
-              unless nqp::istype($_,RakuAST::Statement::Empty);
+        my @code := self.code-statements;
+        my sub no-node-qast() {
+            QAST::Op.new(:op<call>, :name(
+              nqp::atpos(self.get-implicit-lookups,0).resolution.lexical-name
+            ))
         }
 
-        my int $n := nqp::elems(@statements);
+        my int $n := nqp::elems(@code);
         if $n == 1 {
-            nqp::atpos(@statements, 0).IMPL-TO-QAST($context)
+            nqp::istype(
+              (my $node := nqp::atpos(@code,0)),RakuAST::Statement::Empty
+            ) ?? no-node-qast()
+              !! $node.IMPL-TO-QAST($context)
         }
-        elsif $n == 0 {
-            my $name := self.get-implicit-lookups[0].resolution.lexical-name;
-            QAST::Op.new(:op<call>, :$name);
+        elsif $n {
+            my $qast := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
+            my int $i := -1;
+
+            nqp::while(
+              nqp::islt_i(++$i,$n),
+              nqp::unless(
+                nqp::istype(
+                  (my $node := nqp::atpos(@code,$i)),RakuAST::Statement::Empty
+                ),
+                $qast.push($node.IMPL-TO-QAST($context))
+              )
+            );
+
+            # If all just empty statement, produce the no-node-qast
+            nqp::elems($qast)
+              ?? $qast
+              !! no-node-qast()
         }
         else {
-            my $stmts := self.IMPL-SET-NODE(QAST::Stmts.new, :key);
-            for @statements {
-                $stmts.push($_.IMPL-TO-QAST($context));
-            }
-            $stmts
+            no-node-qast()
         }
     }
 
@@ -1121,7 +1154,7 @@ class RakuAST::StatementSequence
             nqp::push(@statements, $_)
               unless nqp::istype($_, RakuAST::Statement::Empty);
         }
-
+ 
         my int $n := nqp::elems(@statements);
         if $n == 1 {
             nqp::atpos(@statements, 0).IMPL-INTERPRET($ctx)
@@ -1137,7 +1170,7 @@ class RakuAST::StatementSequence
                 $result := $_.IMPL-INTERPRET($ctx);
             }
             $result
-        }
+         }
     }
 }
 

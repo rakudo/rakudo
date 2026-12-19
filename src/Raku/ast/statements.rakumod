@@ -1419,7 +1419,7 @@ class RakuAST::Statement::Expression
         elsif self.sunk
           && !$condition-modifier
           && !$loop-modifier
-          && nqp::istype($expression, RakuAST::Routine)
+          && nqp::istype($expression,RakuAST::Routine)
           && !$expression.outer-most-thunk {
             $qast := QAST::Op.new(:op<null>);
         }
@@ -1489,77 +1489,110 @@ class RakuAST::Statement::Expression
     # A loop modifier takes a block as its body, unless a condition modifier
     # has to be tested before the block runs.
     method IMPL-BLOCK-IS-LOOP-BODY() {
-        nqp::istype($!expression, RakuAST::Block) && !$!condition-modifier ?? True !! False
+        nqp::istype($!expression, RakuAST::Block)
+          && !$!condition-modifier
     }
 
-    # StatementModifier::WhileUntil needs us to thunk loop-condition, condition-modifier and expression
-    # but crucially it only needs this if we're not a block statement and we're not sunk. The problem is
-    # that at BEGIN time we don't know that yet. But BEGIN time is the latest that we can thunk those
-    # expressions. We may not even get a CHECK time if this statement is executed at BEGIN time. Thus
-    # we thunk just in case and if it turns out we're sunk, we have to undo that thunking again.
+    # StatementModifier::WhileUntil needs us to thunk loop-condition,
+    # condition-modifier and expression but crucially it only needs this
+    # if we're not a block statement and we're not sunk. The problem is
+    # that at BEGIN time we don't know that yet. But BEGIN time is the
+    # latest that we can thunk those expressions. We may not even get a
+    # CHECK time if this statement is executed at BEGIN time. Thus we
+    # thunk just in case and if it turns out we're sunk, we have to undo
+    # that thunking again.
     method IMPL-UNTHUNK() {
-        if $!loop-modifier && nqp::istype($!loop-modifier, RakuAST::StatementModifier::WhileUntil) && nqp::defined($!loop-thunk) {
-            $!loop-modifier.expression.IMPL-REMOVE-THUNK($!loop-thunk);
-            nqp::bindattr(self, RakuAST::Statement::Expression, '$!loop-thunk', RakuAST::ExpressionThunk);
+        my $loop-modifier := $!loop-modifier;
+
+        if $loop-modifier
+          && nqp::istype($loop-modifier,RakuAST::StatementModifier::WhileUntil)
+          && nqp::defined($!loop-thunk) {
+
+            $loop-modifier.expression.IMPL-REMOVE-THUNK($!loop-thunk);
+            nqp::bindattr(self,RakuAST::Statement::Expression,
+              '$!loop-thunk',RakuAST::ExpressionThunk
+            );
+
             if nqp::defined($!condition-thunk) {
                 $!expression.IMPL-REMOVE-THUNK($!condition-thunk);
-                nqp::bindattr(self, RakuAST::Statement::Expression, '$!condition-thunk', RakuAST::ExpressionThunk);
+                nqp::bindattr(self,RakuAST::Statement::Expression,
+                  '$!condition-thunk',RakuAST::ExpressionThunk
+                );
             }
+
             if nqp::defined($!expression-thunk) {
                 $!expression.IMPL-REMOVE-THUNK($!expression-thunk);
-                nqp::bindattr(self, RakuAST::Statement::Expression, '$!expression-thunk', RakuAST::ExpressionThunk);
+                nqp::bindattr(self,RakuAST::Statement::Expression,
+                  '$!expression-thunk',RakuAST::ExpressionThunk
+                );
             }
         }
     }
 
     method IMPL-DISCARD-RESULT() {
-        (
-            self.is-block-statement
-                && $!loop-modifier
-                && !nqp::istype($!loop-modifier, RakuAST::StatementModifier::Given)
-            || self.sunk
-        ) ?? 1 !! 0
+        self.is-block-statement
+          && $!loop-modifier
+          && nqp::not_i(
+               nqp::istype($!loop-modifier,RakuAST::StatementModifier::Given)
+             )
+          || self.sunk
     }
 
     method propagate-sink(Bool $is-sunk) {
-        self.IMPL-UNTHUNK() if $is-sunk;
-        $!expression.apply-sink($is-sunk, :okifnil($!loop-modifier ?? True !! False));
+        self.IMPL-UNTHUNK if $is-sunk;
+        $!expression.apply-sink($is-sunk, :okifnil(?$!loop-modifier));
         $!condition-modifier.apply-sink(False) if $!condition-modifier;
-        $!loop-modifier.apply-sink(False) if $!loop-modifier;
+        $!loop-modifier.apply-sink(False)      if $!loop-modifier;
     }
 
     method IMPL-ON-BLOCK-STATEMENT() {
-        self.IMPL-UNTHUNK();
-        if nqp::istype($!expression, RakuAST::BlockStatementSensitive) {
-            $!expression.mark-block-statement();
-        }
+        self.IMPL-UNTHUNK;
+        $!expression.mark-block-statement
+          if nqp::istype($!expression, RakuAST::BlockStatementSensitive);
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $loop-modifier := $!loop-modifier;
+
         # A bare block under a condition or given modifier runs where it
         # stands, as a block statement does.
         $!expression.mark-block-statement
-            if nqp::istype($!expression, RakuAST::Block)
-            && ($!condition-modifier
-                || nqp::istype($!loop-modifier, RakuAST::StatementModifier::Given));
+          if nqp::istype($!expression,RakuAST::Block)
+          && ($!condition-modifier
+               || nqp::istype($loop-modifier,RakuAST::StatementModifier::Given)
+             );
 
-        if $!loop-modifier {
-            my $thunk := $!loop-modifier.expression-thunk;
+        # Thunk the loop modifier, as we don't have a chance to do this
+        # later, only a chance to undo it with IMPL-UNTHUNK
+        if $loop-modifier {
+            my $thunk := $loop-modifier.expression-thunk;
+
             self.IMPL-THUNK-LOOP-BODY($resolver, $context, $thunk)
-                if $thunk && !self.IMPL-BLOCK-IS-LOOP-BODY;
+              if $thunk
+              && !self.IMPL-BLOCK-IS-LOOP-BODY;
 
-            # See IMPL-UNTHUNK for important information
-            if (nqp::istype($!loop-modifier, RakuAST::StatementModifier::WhileUntil)) {
+            if nqp::istype(
+                 $loop-modifier,RakuAST::StatementModifier::WhileUntil
+               ) {
                 my $loop-thunk := RakuAST::ExpressionThunk.new;
-                $loop-thunk.IMPL-SET-NEGATED if $!loop-modifier.negate;
-                $!loop-modifier.expression.wrap-with-thunk($loop-thunk);
+                $loop-thunk.IMPL-SET-NEGATED if $loop-modifier.negate;
+                $loop-modifier.expression.wrap-with-thunk($loop-thunk);
                 $loop-thunk.ensure-begin-performed($resolver, $context);
-                nqp::bindattr(self, RakuAST::Statement::Expression, '$!loop-thunk', $loop-thunk);
+                nqp::bindattr(self,RakuAST::Statement::Expression,
+                  '$!loop-thunk',$loop-thunk
+                );
 
                 unless self.IMPL-BLOCK-IS-LOOP-BODY {
                     my $expression-thunk := RakuAST::ExpressionThunk.new;
-                    self.IMPL-THUNK-LOOP-BODY($resolver, $context, $expression-thunk);
-                    nqp::bindattr(self, RakuAST::Statement::Expression, '$!expression-thunk', $expression-thunk);
+                    self.IMPL-THUNK-LOOP-BODY(
+                      $resolver, $context, $expression-thunk
+                    );
+                    nqp::bindattr(self,RakuAST::Statement::Expression,
+                      '$!expression-thunk',$expression-thunk
+                    );
                 }
             }
         }
@@ -1568,21 +1601,27 @@ class RakuAST::Statement::Expression
     # Wraps the expression in the thunk a loop runs on each iteration, with
     # any condition modifier inside it so the condition is tested there.
     method IMPL-THUNK-LOOP-BODY(
-        RakuAST::Resolver $resolver,
+                 RakuAST::Resolver $resolver,
         RakuAST::IMPL::QASTContext $context,
-        RakuAST::ExpressionThunk $thunk
+          RakuAST::ExpressionThunk $thunk
     ) {
         if $!condition-modifier {
             my $condition-thunk := $!condition-modifier.expression-thunk;
             $!expression.wrap-with-thunk($condition-thunk);
             $condition-thunk.ensure-begin-performed($resolver, $context);
-            nqp::bindattr(self, RakuAST::Statement::Expression, '$!condition-thunk', $condition-thunk);
+            nqp::bindattr(self,RakuAST::Statement::Expression,
+              '$!condition-thunk',$condition-thunk
+            );
         }
+
         $!expression.wrap-with-thunk($thunk);
         $thunk.ensure-begin-performed($resolver, $context);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
     }
 
     method visit-children(Code $visitor) {
@@ -1593,15 +1632,19 @@ class RakuAST::Statement::Expression
     }
 
     method has-compile-time-value(--> Bool) {
-        !$!condition-modifier && !$!loop-modifier && ?$!expression.has-compile-time-value
+        !$!condition-modifier
+          && !$!loop-modifier
+          && ?$!expression.has-compile-time-value
     }
 
     method maybe-compile-time-value() {
-        $!expression.maybe-compile-time-value;
+        $!expression.maybe-compile-time-value
     }
 
     method IMPL-CAN-INTERPRET() {
-        !$!condition-modifier && !$!loop-modifier && $!expression.IMPL-CAN-INTERPRET
+        !$!condition-modifier
+          && !$!loop-modifier
+          && $!expression.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {

@@ -1578,7 +1578,7 @@ class RakuAST::Statement::Expression
                  $loop-modifier,RakuAST::StatementModifier::WhileUntil
                ) {
                 my $loop-thunk := RakuAST::ExpressionThunk.new;
-                $loop-thunk.IMPL-SET-NEGATED if $loop-modifier.negate;
+                $loop-thunk.IMPL-SET-NEGATED if $loop-modifier.IMPL-NEGATE;
                 $loop-modifier.expression.wrap-with-thunk($loop-thunk);
                 $loop-thunk.ensure-begin-performed($resolver, $context);
                 nqp::bindattr(self,RakuAST::Statement::Expression,
@@ -2068,10 +2068,10 @@ class RakuAST::Statement::Loop
     }
 
     # Is the condition negated?
-    method negate() { False }
+    method IMPL-NEGATE() { 0 }
 
     # Is the loop always executed once?
-    method repeat() { False }
+    method IMPL-REPEAT() { 0 }
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         $!body.set-implicit-topic(False, :local);
@@ -2144,7 +2144,7 @@ class RakuAST::Statement::Loop
       RakuAST::IMPL::QASTContext $context
     ) {
         # See IMPL-UNTHUNK for important information
-        my $while := !self.negate;
+        my int $while := nqp::not_i(self.IMPL-NEGATE);
         my $value := $!condition && !$!increment
           ?? self.IMPL-TRUSTED-COMPILE-TIME-VALUE($!condition)
           !! nqp::null;
@@ -2163,7 +2163,7 @@ class RakuAST::Statement::Loop
                 # A body taking the condition gets its value, so from-loop
                 # negates it for an until loop instead.
                 $thunk.IMPL-SET-NEGATED
-                  if self.negate
+                  if self.IMPL-NEGATE
                   && !self.IMPL-BODY-TAKES-CONDITION;
                 $!condition.wrap-with-thunk($thunk);
                 $thunk.ensure-begin-performed($resolver, $context);
@@ -2177,7 +2177,7 @@ class RakuAST::Statement::Loop
                 # there.
                 $thunk.IMPL-SET-PRELUDE-PRODUCER(-> $ctx {
                     self.IMPL-NEXT-PHASER-QAST($ctx)
-                }) if self.repeat;
+                }) if self.IMPL-REPEAT;
             }
 
             if ($!increment) {
@@ -2244,7 +2244,7 @@ class RakuAST::Statement::Loop
 
         nqp::not_i(nqp::isnull($last))
           && nqp::isconcrete($!condition)
-          && !self.repeat
+          && nqp::not_i(self.IMPL-REPEAT)
     }
 
     # Fold a did-run flag into a pre-test loop condition so LAST can tell
@@ -2280,7 +2280,7 @@ class RakuAST::Statement::Loop
         my $body       := $!body;
         my $condition  := $!condition;
         my $increment  := $!increment;
-        my int $negate := self.negate;
+        my int $negate := self.IMPL-NEGATE;
 
         my @labels := self.IMPL-UNWRAP-LIST(self.labels);
         my sub get-label-qast() {
@@ -2301,7 +2301,7 @@ class RakuAST::Statement::Loop
         if self.IMPL-DISCARD-RESULT && !self.IMPL-SUNK-WITH-ITERATOR {
 
             # Select correct node type for the loop and produce it.
-            my str $op := self.repeat
+            my str $op := self.IMPL-REPEAT
               ?? ($negate ?? 'repeat_until' !! 'repeat_while')
               !! ($negate ?? 'until' !! 'while');
 
@@ -2412,10 +2412,10 @@ class RakuAST::Statement::Loop
                 $qast.push(self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context))
                   unless nqp::isnull($next-phasers)
                   || $increment
-                  || self.repeat;
+                  || self.IMPL-REPEAT;
 
                 $qast.push(QAST::IVal.new(:value(1), :named<repeat>))
-                  if self.repeat;
+                  if self.IMPL-REPEAT;
 
                 if self.IMPL-BODY-TAKES-CONDITION {
                     $qast.push(
@@ -2473,10 +2473,10 @@ class RakuAST::Statement::Loop
 
     method propagate-sink(Bool $is-sunk) {
         self.IMPL-UNTHUNK() if $is-sunk && ! self.IMPL-SUNK-WITH-ITERATOR;
-        $!condition.apply-sink(False) if $!condition;
+        $!condition.apply-sink(False) if nqp::isconcrete($!condition);
         $!body.apply-sink(self.IMPL-DISCARD-RESULT ?? True !! False);
-        $!setup.apply-sink(True) if $!setup;
-        $!increment.apply-sink(True) if $!increment;
+        $!setup.apply-sink(True)      if nqp::isconcrete($!setup);
+        $!increment.apply-sink(True)  if nqp::isconcrete($!increment);
     }
 
     method visit-children(Code $visitor) {
@@ -2501,22 +2501,22 @@ class RakuAST::Statement::Loop::While
 class RakuAST::Statement::Loop::Until
   is RakuAST::Statement::Loop
 {
-    method negate() { True }
+    method IMPL-NEGATE() { 1 }
 }
 
 # A repeat while loop.
 class RakuAST::Statement::Loop::RepeatWhile
   is RakuAST::Statement::Loop
 {
-    method repeat() { True }
+    method IMPL-REPEAT() { 1 }
 }
 
 # A repeat until loop.
 class RakuAST::Statement::Loop::RepeatUntil
   is RakuAST::Statement::Loop
 {
-    method negate() { True }
-    method repeat() { True }
+    method IMPL-NEGATE() { 1 }
+    method IMPL-REPEAT() { 1 }
 }
 
 # A given statement.
@@ -2533,17 +2533,21 @@ class RakuAST::Statement::Given
 
     has int $!is-sunk;
 
-    method new(RakuAST::Expression :$source!, RakuAST::Block :$body!, List :$labels) {
+    method new(
+      RakuAST::Expression :$source!,
+           RakuAST::Block :$body!,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Given, '$!source', $source);
-        nqp::bindattr($obj, RakuAST::Statement::Given, '$!body', $body);
+        nqp::bindattr($obj,RakuAST::Statement::Given,'$!source',$source);
+        nqp::bindattr($obj,RakuAST::Statement::Given,'$!body',$body);
         $obj.set-labels($labels);
         $obj
     }
 
     method propagate-sink(Bool $is-sunk) {
         nqp::bindattr_i(self, RakuAST::Statement::Given, '$!is-sunk',
-            $is-sunk ?? 1 !! 0);
+          $is-sunk ?? 1 !! 0);
         $!source.apply-sink(False);
         $!body.apply-sink($is-sunk);
     }
@@ -2558,30 +2562,38 @@ class RakuAST::Statement::Given
     # a Junction the way a call does, so such a body only flattens
     # when the statement is sunk.
     method IMPL-CAN-FLATTEN-BODY() {
-        return 1 if $!is-sunk;
-        my $param := $!body.IMPL-FLATTEN-ARG-PARAMETER;
-        nqp::isnull($param)
-            || nqp::getattr($param.meta-object, Parameter, '$!type') =:= Mu
+        if $!is-sunk {
+            1
+        }
+        else {
+            my $param := $!body.IMPL-FLATTEN-ARG-PARAMETER;
+            nqp::isnull($param)
+              || nqp::eqaddr(
+                   nqp::getattr($param.meta-object,Parameter,'$!type'),
+                   Mu
+                 )
+        }
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         if $!body.IMPL-FLATTEN-APPROVED {
-            my $source-name := QAST::Node.unique('given_source');
-            return QAST::Stmts.new(
-                QAST::Op.new(
-                    :op<bind>,
-                    QAST::Var.new( :name($source-name), :scope<local>, :decl<var> ),
-                    $!source.IMPL-TO-QAST($context)
-                ),
-                $!body.IMPL-QAST-FLATTENED-WITH-ARG($context,
-                    QAST::Var.new( :name($source-name), :scope<local> ))
-            );
+            my str $name := QAST::Node.unique('given_source');
+            QAST::Stmts.new(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                $!source.IMPL-TO-QAST($context)
+              ),
+              $!body.IMPL-QAST-FLATTENED-WITH-ARG($context,
+                QAST::Var.new(:$name, :scope<local>)
+              )
+            )
         }
-        QAST::Op.new(
-            :op<call>,
-            $!body.IMPL-TO-QAST($context),
-            $!source.IMPL-TO-QAST($context)
-        )
+        else {
+            QAST::Op.new(:op<call>,
+              $!body.IMPL-TO-QAST($context),
+              $!source.IMPL-TO-QAST($context)
+            )
+        }
     }
 
     method visit-children(Code $visitor) {
@@ -2601,14 +2613,41 @@ class RakuAST::Statement::When
   does RakuAST::BeginTime
   does RakuAST::IMPL::Optimizable
 {
-    has RakuAST::Expression $.condition;
-    has RakuAST::Block $.body;
+    has RakuAST::Expression   $.condition;
+    has RakuAST::Block        $.body;
     has RakuAST::LexicalScope $!succeed-scope;
 
-    method new(RakuAST::Expression :$condition!, RakuAST::Block :$body!, List :$labels) {
+    # Set by the optimize pass when the matcher reduces to a type check:
+    # the type matched against, and the Junction type for the runtime
+    # topic guard, or null when the matcher is Junction itself.
+    has int $!typematch;
+    has Mu  $!typematch-type;
+    has Mu  $!typematch-junction;
+
+    # Set by the optimize pass when the matcher reduces to a literal
+    # comparison against the topic.
+    has int $!litmatch;
+    has Mu  $!litmatch-data;
+
+    # Set by the optimize pass when the matcher is a compile-time Pair
+    # that reduces to asking the topic the method its key names.
+    has int $!pairmatch;
+    has Mu  $!pairmatch-data;
+
+    # Set by the optimize pass when the matcher is a junction of types
+    # that reduces to a chain of type checks on the topic.
+    has int $!juncmatch;
+    has Mu  $!juncmatch-data;
+    has Mu  $!juncmatch-junction;
+
+    method new(
+      RakuAST::Expression :$condition!,
+           RakuAST::Block :$body!,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::When, '$!condition', $condition);
-        nqp::bindattr($obj, RakuAST::Statement::When, '$!body', $body);
+        nqp::bindattr($obj,RakuAST::Statement::When,'$!condition',$condition);
+        nqp::bindattr($obj,RakuAST::Statement::When,'$!body',$body);
         $obj.set-labels($labels);
         $obj
     }
@@ -2619,18 +2658,27 @@ class RakuAST::Statement::When
 
     method propagate-sink(Bool $is-sunk) {
         $!condition.apply-sink(False);
+
         # The body's value is the succeed payload, so it is only sunk when
         # the scope taking that payload discards it.
-        $!body.apply-sink(nqp::isconcrete($!succeed-scope)
-            && $!succeed-scope.nil-on-succeed);
+        $!body.apply-sink(
+          nqp::isconcrete($!succeed-scope)
+            && $!succeed-scope.nil-on-succeed
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $block := $resolver.find-attach-target('block') //
-            $resolver.find-attach-target('compunit');
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $block := $resolver.find-attach-target('block')
+          // $resolver.find-attach-target('compunit');
+
         if $block {
-            $block.require-succeed-handler();
-            nqp::bindattr(self, RakuAST::Statement::When, '$!succeed-scope', $block);
+            $block.require-succeed-handler;
+            nqp::bindattr(self,RakuAST::Statement::When,
+              '$!succeed-scope',$block
+            );
         }
         else {
             nqp::die('when found no enclosing block to attach to');
@@ -2641,75 +2689,62 @@ class RakuAST::Statement::When
         [ RakuAST::Var::Lexical.new('$_') ]
     }
 
-    # Set by the optimize pass when the matcher reduces to a type check:
-    # the type matched against, and the Junction type for the runtime
-    # topic guard, or null when the matcher is Junction itself.
-    has int $!typematch;
-    has Mu $!typematch-type;
-    has Mu $!typematch-junction;
-
     method IMPL-SET-TYPEMATCH(Mu $type, Mu $junction) {
-        nqp::bindattr_i(self, RakuAST::Statement::When, '$!typematch', 1);
-        nqp::bindattr(self, RakuAST::Statement::When, '$!typematch-type', $type);
-        nqp::bindattr(self, RakuAST::Statement::When, '$!typematch-junction', $junction);
+        nqp::bindattr_i(self,RakuAST::Statement::When,'$!typematch',1);
+        nqp::bindattr(self,RakuAST::Statement::When,'$!typematch-type',$type);
+        nqp::bindattr(self,RakuAST::Statement::When,
+          '$!typematch-junction',$junction
+        );
     }
-
-    # Set by the optimize pass when the matcher reduces to a literal
-    # comparison against the topic.
-    has int $!litmatch;
-    has Mu $!litmatch-data;
 
     method IMPL-SET-LITMATCH(Mu $data) {
-        nqp::bindattr_i(self, RakuAST::Statement::When, '$!litmatch', 1);
-        nqp::bindattr(self, RakuAST::Statement::When, '$!litmatch-data', $data);
+        nqp::bindattr_i(self,RakuAST::Statement::When,'$!litmatch', 1);
+        nqp::bindattr(self,RakuAST::Statement::When,'$!litmatch-data',$data);
     }
-
-    # Set by the optimize pass when the matcher is a compile-time Pair
-    # that reduces to asking the topic the method its key names.
-    has int $!pairmatch;
-    has Mu $!pairmatch-data;
 
     method IMPL-SET-PAIRMATCH(Mu $data) {
-        nqp::bindattr_i(self, RakuAST::Statement::When, '$!pairmatch', 1);
-        nqp::bindattr(self, RakuAST::Statement::When, '$!pairmatch-data', $data);
+        nqp::bindattr_i(self,RakuAST::Statement::When,'$!pairmatch',1);
+        nqp::bindattr(self,RakuAST::Statement::When,'$!pairmatch-data',$data);
     }
 
-    # Set by the optimize pass when the matcher is a junction of types
-    # that reduces to a chain of type checks on the topic.
-    has int $!juncmatch;
-    has Mu $!juncmatch-data;
-    has Mu $!juncmatch-junction;
-
     method IMPL-SET-JUNCTION-TYPEMATCH(Mu $data, Mu $junction) {
-        nqp::bindattr_i(self, RakuAST::Statement::When, '$!juncmatch', 1);
-        nqp::bindattr(self, RakuAST::Statement::When, '$!juncmatch-data', $data);
-        nqp::bindattr(self, RakuAST::Statement::When, '$!juncmatch-junction', $junction);
+        nqp::bindattr_i(self,RakuAST::Statement::When,'$!juncmatch',1);
+        nqp::bindattr(self,RakuAST::Statement::When,'$!juncmatch-data',$data);
+        nqp::bindattr(self,RakuAST::Statement::When,
+          '$!juncmatch-junction',$junction
+        );
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         my $topic-qast :=
-            self.get-implicit-lookups[0].IMPL-TO-QAST($context);
+          nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context);
         my $sm-qast := $!typematch
-            ?? self.IMPL-WHEN-TYPEMATCH-QAST($context, $topic-qast,
-                $!typematch-type, $!typematch-junction)
-            !! $!litmatch
-                ?? self.IMPL-LITMATCH-QAST($context, $topic-qast, $!litmatch-data, 0)
-                !! $!pairmatch
-                    ?? self.IMPL-PAIRMATCH-QAST($context, $topic-qast, $!pairmatch-data, 0)
-                    !! $!juncmatch
-                        ?? self.IMPL-JUNCTION-TYPEMATCH-QAST($context, $topic-qast,
-                            $!juncmatch-data, $!juncmatch-junction, 0)
-                        !! QAST::Op.new(
-                            :op<callmethod>, :name('ACCEPTS'),
-                            $!condition.IMPL-TO-QAST($context),
-                            $topic-qast
-                        );
-        QAST::Op.new(
-            :op<if>,
-            $sm-qast,
-            self.IMPL-WRAP-WHEN-OR-DEFAULT($context,
-                QAST::Op.new( :op<call>, $!body.IMPL-TO-QAST($context) )
-            ))
+          ?? self.IMPL-WHEN-TYPEMATCH-QAST($context, $topic-qast,
+               $!typematch-type, $!typematch-junction
+             )
+          !! $!litmatch
+            ?? self.IMPL-LITMATCH-QAST(
+                 $context, $topic-qast, $!litmatch-data, 0
+               )
+            !! $!pairmatch
+              ?? self.IMPL-PAIRMATCH-QAST(
+                   $context, $topic-qast, $!pairmatch-data, 0
+                 )
+              !! $!juncmatch
+                ?? self.IMPL-JUNCTION-TYPEMATCH-QAST($context, $topic-qast,
+                     $!juncmatch-data, $!juncmatch-junction, 0
+                   )
+                !! QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                     $!condition.IMPL-TO-QAST($context),
+                     $topic-qast
+                   );
+
+        QAST::Op.new(:op<if>,
+          $sm-qast,
+          self.IMPL-WRAP-WHEN-OR-DEFAULT($context,
+            QAST::Op.new(:op<call>, $!body.IMPL-TO-QAST($context))
+          )
+        )
     }
 
     method visit-children(Code $visitor) {

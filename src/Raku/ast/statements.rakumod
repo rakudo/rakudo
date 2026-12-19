@@ -2031,10 +2031,6 @@ class RakuAST::Statement::Loop
     # tested directly.
     has int $!native-condition;
 
-    method IMPL-SET-NATIVE-CONDITION() {
-        nqp::bindattr_i(self, RakuAST::Statement::Loop, '$!native-condition', 1)
-    }
-
     # Set at BEGIN time for a loop without an increment whose condition is
     # a constant that always runs a body that does not take it, so its
     # from-loop call need not test it.
@@ -2055,14 +2051,18 @@ class RakuAST::Statement::Loop
     has RakuAST::ExpressionThunk $.condition-thunk;
     has RakuAST::ExpressionThunk $.increment-thunk;
 
-    method new(RakuAST::Block :$body!, RakuAST::Expression :$condition,
-               RakuAST::Expression :$setup, RakuAST::Expression :$increment,
-               List :$labels) {
+    method new(
+           RakuAST::Block :$body!,
+      RakuAST::Expression :$condition,
+      RakuAST::Expression :$setup,
+      RakuAST::Expression :$increment,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Loop, '$!body', $body);
-        nqp::bindattr($obj, RakuAST::Statement::Loop, '$!condition', $condition);
-        nqp::bindattr($obj, RakuAST::Statement::Loop, '$!setup', $setup);
-        nqp::bindattr($obj, RakuAST::Statement::Loop, '$!increment', $increment);
+        nqp::bindattr($obj,RakuAST::Statement::Loop,'$!body',$body);
+        nqp::bindattr($obj,RakuAST::Statement::Loop,'$!condition',$condition);
+        nqp::bindattr($obj,RakuAST::Statement::Loop,'$!setup',$setup);
+        nqp::bindattr($obj,RakuAST::Statement::Loop,'$!increment',$increment);
         $obj.set-labels($labels);
         $obj
     }
@@ -2075,7 +2075,11 @@ class RakuAST::Statement::Loop
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         $!body.set-implicit-topic(False, :local);
-        $!body.set-immediate-block-user-body();
+        $!body.set-immediate-block-user-body;
+    }
+
+    method IMPL-SET-NATIVE-CONDITION() {
+        nqp::bindattr_i(self,RakuAST::Statement::Loop,'$!native-condition',1);
     }
 
     method IMPL-ON-BLOCK-STATEMENT() {
@@ -2109,8 +2113,9 @@ class RakuAST::Statement::Loop
     }
 
     method IMPL-HAS-UNDO-PHASERS() {
-        my $phasers := nqp::getattr($!body.meta-object, Block, '$!phasers');
-        nqp::ishash($phasers) && nqp::existskey($phasers, 'UNDO') ?? 1 !! 0
+        my $phasers := nqp::getattr($!body.meta-object,Block,'$!phasers');
+        nqp::ishash($phasers)
+          && nqp::existskey($phasers,'UNDO')
     }
 
     # We need to thunk condition and increment but crucially, only if we're not
@@ -2122,75 +2127,107 @@ class RakuAST::Statement::Loop
     method IMPL-UNTHUNK() {
         if nqp::defined($!condition-thunk) {
             $!condition.IMPL-REMOVE-THUNK($!condition-thunk);
-            nqp::bindattr(self, RakuAST::Statement::Loop, '$!condition-thunk', RakuAST::ExpressionThunk);
+            nqp::bindattr(self,RakuAST::Statement::Loop,
+              '$!condition-thunk',RakuAST::ExpressionThunk
+            );
         }
         if nqp::defined($!increment-thunk) {
             $!increment.IMPL-REMOVE-THUNK($!increment-thunk);
-            nqp::bindattr(self, RakuAST::Statement::Loop, '$!increment-thunk', RakuAST::ExpressionThunk);
+            nqp::bindattr(self,RakuAST::Statement::Loop,
+              '$!increment-thunk',RakuAST::ExpressionThunk
+            );
         }
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # See IMPL-UNTHUNK for important information
         my $while := !self.negate;
         my $value := $!condition && !$!increment
           ?? self.IMPL-TRUSTED-COMPILE-TIME-VALUE($!condition)
           !! nqp::null;
-        my int $unconditional := !nqp::isnull($value) && nqp::istrue($value) == $while
+        my int $unconditional := nqp::not_i(nqp::isnull($value))
+          && nqp::istrue($value) == $while
           && !self.IMPL-BODY-TAKES-CONDITION ?? 1 !! 0;
-        nqp::bindattr_i(self, RakuAST::Statement::Loop, '$!unconditional', $unconditional);
+
+        nqp::bindattr_i(self,RakuAST::Statement::Loop,
+          '$!unconditional',$unconditional
+        );
+
         unless $unconditional {
-            if ($!condition) {
+            if $!condition {
                 my $thunk := RakuAST::ExpressionThunk.new;
+
                 # A body taking the condition gets its value, so from-loop
                 # negates it for an until loop instead.
-                $thunk.IMPL-SET-NEGATED if self.negate && !self.IMPL-BODY-TAKES-CONDITION;
+                $thunk.IMPL-SET-NEGATED
+                  if self.negate
+                  && !self.IMPL-BODY-TAKES-CONDITION;
                 $!condition.wrap-with-thunk($thunk);
                 $thunk.ensure-begin-performed($resolver, $context);
-                nqp::bindattr(self, RakuAST::Statement::Loop, '$!condition-thunk', $thunk);
+                nqp::bindattr(self,RakuAST::Statement::Loop,
+                  '$!condition-thunk',$thunk
+                );
+
                 # A `repeat` loop has no afterwards slot, but it checks its
-                # condition after each iteration (and on an explicit `next`), so
-                # fold the body's NEXT phasers into the condition thunk there.
-                if self.repeat {
-                    $thunk.IMPL-SET-PRELUDE-PRODUCER(-> $ctx { self.IMPL-NEXT-PHASER-QAST($ctx) });
-                }
+                # condition after each iteration (and on an explicit `next`),
+                # so fold the body's NEXT phasers into the condition thunk
+                # there.
+                $thunk.IMPL-SET-PRELUDE-PRODUCER(-> $ctx {
+                    self.IMPL-NEXT-PHASER-QAST($ctx)
+                }) if self.repeat;
             }
 
             if ($!increment) {
                 my $thunk := RakuAST::ExpressionThunk.new;
                 $!increment.wrap-with-thunk($thunk);
                 $thunk.ensure-begin-performed($resolver, $context);
-                nqp::bindattr(self, RakuAST::Statement::Loop, '$!increment-thunk', $thunk);
+                nqp::bindattr(self,RakuAST::Statement::Loop,
+                  '$!increment-thunk',$thunk
+                );
+
                 # Fold the body's NEXT phasers into the increment thunk so they
                 # run each iteration, including on an explicit `next`.
-                $thunk.IMPL-SET-PRELUDE-PRODUCER(-> $ctx { self.IMPL-NEXT-PHASER-QAST($ctx) });
+                $thunk.IMPL-SET-PRELUDE-PRODUCER(-> $ctx {
+                    self.IMPL-NEXT-PHASER-QAST($ctx)
+                });
             }
         }
     }
 
     # QAST that calls each of the body's NEXT phasers, or Mu if there are none.
     method IMPL-NEXT-PHASER-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $phasers := nqp::getattr($!body.meta-object, Block, '$!phasers');
-        my @next-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'NEXT') ?? $phasers<NEXT> !! [];
-        return Mu unless @next-phasers;
-        my $qast := QAST::Stmts.new;
-        for @next-phasers {
-            $context.ensure-sc($_);
-            $qast.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
+        my $phasers := nqp::getattr($!body.meta-object,Block,'$!phasers');
+        my $next-phasers := nqp::ishash($phasers)
+          ?? nqp::atkey($phasers,'NEXT')
+          !! nqp::null;
+
+        if nqp::isnull($next-phasers) {
+            Mu
         }
-        $qast
+        else {
+            my $qast := QAST::Stmts.new;
+            for $next-phasers {
+                $context.ensure-sc($_);
+                $qast.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
+            }
+            $qast
+        }
     }
 
     # The Code that runs each of the body's NEXT phasers, for use as a
     # from-loop afterwards argument. It is made at runtime, so precompilation
     # never has to keep a closure made here.
-    method IMPL-NEXT-PHASER-AFTERWARDS-QAST(RakuAST::IMPL::QASTContext $context) {
+    method IMPL-NEXT-PHASER-AFTERWARDS-QAST(
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $body := $!body.meta-object;
         $context.ensure-sc($body);
-        QAST::Op.new(
-            :op<callmethod>, :name('callable_for_phaser'),
-            QAST::WVal.new(:value($body)),
-            QAST::SVal.new(:value('NEXT'))
+        QAST::Op.new(:op<callmethod>, :name<callable_for_phaser>,
+          QAST::WVal.new(:value($body)),
+          QAST::SVal.new(:value<NEXT>)
         )
     }
 
@@ -2200,10 +2237,14 @@ class RakuAST::Statement::Loop
     # only for the eager (statement-level) loop; a lazy from-loop fires LAST
     # from its iterator instead.
     method IMPL-GUARD-LAST() {
-        my $phasers := nqp::getattr($!body.meta-object, Block, '$!phasers');
-        my @last := nqp::ishash($phasers) && nqp::existskey($phasers, 'LAST')
-          ?? $phasers<LAST> !! [];
-        nqp::elems(@last) && nqp::isconcrete($!condition) && !self.repeat
+        my $phasers := nqp::getattr($!body.meta-object,Block,'$!phasers');
+        my $last := nqp::ishash($phasers)
+          ?? nqp::atkey($phasers,'LAST')
+          !! nqp::null;
+
+        nqp::not_i(nqp::isnull($last))
+          && nqp::isconcrete($!condition)
+          && !self.repeat
     }
 
     # Fold a did-run flag into a pre-test loop condition so LAST can tell
@@ -2214,169 +2255,209 @@ class RakuAST::Statement::Loop
         my $set := QAST::Op.new(:op<bind>,
           QAST::Var.new(:name($ran), :scope<lexical>, :returns(int)),
           QAST::IVal.new(:value(1)));
+
         $while
           ?? QAST::Op.new(:op<if>, $cond-qast,
                QAST::Stmts.new($set, QAST::IVal.new(:value(1))),
-               QAST::IVal.new(:value(0)))
+               QAST::IVal.new
+             )
           !! QAST::Op.new(:op<if>, $cond-qast,
                QAST::IVal.new(:value(1)),
-               QAST::Stmts.new($set, QAST::IVal.new(:value(0))))
+               QAST::Stmts.new($set, QAST::IVal.new)
+             )
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         my $phasers := nqp::getattr($!body.meta-object, Block, '$!phasers');
-        my @next-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'NEXT') ?? $phasers<NEXT> !! [];
-        my @last-phasers := nqp::ishash($phasers) && nqp::existskey($phasers, 'LAST') ?? $phasers<LAST> !! [];
+        my $next-phasers := nqp::ishash($phasers)
+          ?? nqp::atkey($phasers,'NEXT')
+          !! nqp::null;
+
+        my $last-phasers := nqp::ishash($phasers)
+          ?? nqp::atkey($phasers,'LAST')
+          !! nqp::null;
+
+        my $body       := $!body;
+        my $condition  := $!condition;
+        my $increment  := $!increment;
+        my int $negate := self.negate;
+
         my @labels := self.IMPL-UNWRAP-LIST(self.labels);
+        my sub get-label-qast() {
+            my $qast := nqp::atpos(@labels,0).IMPL-LOOKUP-QAST($context);
+            $qast.named('label');
+            $qast
+        }
+
+        my sub qast-phasers($qast, $phasers) {
+            for $phasers {
+                $context.ensure-sc($_);
+                $qast.push(
+                  QAST::Op.new(:op<call>, QAST::WVal.new(:value($_)))
+                );
+            }
+        }
+
         if self.IMPL-DISCARD-RESULT && !self.IMPL-SUNK-WITH-ITERATOR {
+
             # Select correct node type for the loop and produce it.
             my str $op := self.repeat
-                ?? (self.negate ?? 'repeat_until' !! 'repeat_while')
-                !! (self.negate ?? 'until' !! 'while');
-            my $cond-qast := $!condition
-                ?? $!condition.IMPL-TO-QAST($context)
-                !! QAST::IVal.new( :value(1) );
-            my $body-qast := $!body.IMPL-FLATTEN-APPROVED
-                ?? $!body.IMPL-QAST-FLATTENED($context)
-                !! $!body.IMPL-TO-QAST($context, :immediate);
-            $cond-qast := self.IMPL-NATIVE-CONDITION-QAST($cond-qast, $body-qast)
-                if $!native-condition && $!condition;
+              ?? ($negate ?? 'repeat_until' !! 'repeat_while')
+              !! ($negate ?? 'until' !! 'while');
+
+            my $cond-qast := $condition
+              ?? $condition.IMPL-TO-QAST($context)
+              !! QAST::IVal.new(:value(1));
+
+            my $body-qast := $body.IMPL-FLATTEN-APPROVED
+              ?? $body.IMPL-QAST-FLATTENED($context)
+              !! $body.IMPL-TO-QAST($context, :immediate);
+
+            $cond-qast := self.IMPL-NATIVE-CONDITION-QAST(
+              $cond-qast, $body-qast
+            ) if $!native-condition && $condition;
+
             my int $guard-last := self.IMPL-GUARD-LAST;
             my str $ran;
             if $guard-last {
-                $ran := QAST::Node.unique('LOOP_LAST_RAN');
-                $cond-qast := self.IMPL-LAST-GUARD-CONDITION($cond-qast, !self.negate, $ran);
+                $ran       := QAST::Node.unique('LOOP_LAST_RAN');
+                $cond-qast := self.IMPL-LAST-GUARD-CONDITION(
+                  $cond-qast, nqp::not_i($negate), $ran
+                );
             }
             my $loop-qast := QAST::Op.new(:$op, $cond-qast, $body-qast);
+
             my @post;
-            if @next-phasers {
-                for @next-phasers {
-                    $context.ensure-sc($_);
-                    @post.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
-                }
-            }
-            if $!increment {
-                @post.push($!increment.IMPL-TO-QAST($context));
-            }
-            if @post {
-                $loop-qast.push(nqp::elems(@post) == 1 ?? @post[0] !! QAST::Stmts.new(|@post));
-            }
+            qast-phasers(@post, $next-phasers)
+              unless nqp::isnull($next-phasers);
+            @post.push($increment.IMPL-TO-QAST($context))
+              if $increment;
+
+            $loop-qast.push(nqp::elems(@post) == 1
+              ?? nqp::atpos(@post,0)
+              !! QAST::Stmts.new(|@post)
+            );
 
             # Add a label if there is one.
-            if @labels {
-                my $label-qast := @labels[0].IMPL-LOOKUP-QAST($context);
-                $label-qast.named('label');
-                $loop-qast.push($label-qast);
-            }
+            $loop-qast.push(get-label-qast()) if nqp::elems(@labels);
 
             # Prepend setup code and evaluate to Nil if not sunk.
             my $wrapper := self.IMPL-SET-NODE(QAST::Stmt.new(), :key);
-            if $!setup {
-                $wrapper.push($!setup.IMPL-TO-QAST($context));
-            }
-            if $guard-last {
-                $wrapper.push(QAST::Op.new(:op<bind>,
-                  QAST::Var.new(:name($ran), :scope<lexical>, :decl<var>, :returns(int)),
-                  QAST::IVal.new(:value(0))));
-            }
+
+            $wrapper.push($!setup.IMPL-TO-QAST($context))
+              if $!setup;
+
+            $wrapper.push(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name($ran), :scope<lexical>, :decl<var>,
+                  :returns(int)
+                ),
+                QAST::IVal.new
+              )
+            ) if $guard-last;
+
             $wrapper.push($loop-qast);
-            if @last-phasers {
+
+            unless nqp::isnull($last-phasers) {
                 my $last-qast := QAST::Stmts.new;
-                for @last-phasers {
-                    $context.ensure-sc($_);
-                    $last-qast.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
-                }
+                qast-phasers($last-qast, $last-phasers);
                 $wrapper.push($guard-last
                   ?? QAST::Op.new(:op<if>,
-                       QAST::Var.new(:name($ran), :scope<lexical>, :returns(int)), $last-qast)
-                  !! $last-qast);
-            }
-            unless self.sunk {
-                $wrapper.push(
-                  self.get-implicit-lookups[0].IMPL-TO-QAST($context)
+                       QAST::Var.new(:name($ran), :scope<lexical>,
+                         :returns(int)
+                       ),
+                       $last-qast
+                     )
+                  !! $last-qast
                 );
             }
 
+            $wrapper.push(
+              nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
+            ) unless self.sunk;
+
             $wrapper
         }
-        elsif ($!condition || $!increment) {
-            my $Seq := self.get-implicit-lookups[1].IMPL-TO-QAST($context);
-            if $!unconditional {
-                my $loop-qast := QAST::Op.new(:op<callmethod>, :name('from-loop'),
-                    $Seq,
-                    $!body.IMPL-TO-QAST($context),
-                );
-                if @next-phasers {
-                    # No real condition or increment, so pass the "no condition"
-                    # sentinel to make room for a phaser-running afterwards thunk.
-                    $loop-qast.push(QAST::WVal.new(:value(Code)));
-                    $loop-qast.push(self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context));
-                }
-                if @labels {
-                    my $label-qast := @labels[0].IMPL-LOOKUP-QAST($context);
-                    $label-qast.named('label');
-                    $loop-qast.push($label-qast);
-                }
-                # Have the iterator run the body's LAST phaser at exhaustion.
-                $loop-qast.push(QAST::IVal.new(:value(1), :named('fire-last')))
-                  if @last-phasers;
-                self.IMPL-VALUE-LOOP-QAST($context, $loop-qast)
-            }
-            else {
-                my $qast := QAST::Op.new(:op<callmethod>, :name('from-loop'),
-                    $Seq,
-                    $!body.IMPL-TO-QAST($context),
-                    $!condition
-                      ?? $!condition.IMPL-TO-QAST($context)
-                      !! QAST::WVal.new(:value(Code)),
-                );
-                $qast.push: $!increment.IMPL-TO-QAST($context) if $!increment;
-                # A plain while or until has no increment or condition thunk to
-                # fold the NEXT phasers into, so here they become a dedicated
-                # afterwards thunk, which the iterator runs each iteration and on
-                # an explicit `next`.
-                if @next-phasers && !$!increment && !self.repeat {
-                    $qast.push(self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context));
-                }
-                $qast.push: QAST::IVal.new(:value(1), :named('repeat')) if self.repeat;
-                if self.IMPL-BODY-TAKES-CONDITION {
-                    $qast.push: QAST::IVal.new(:value(1), :named('pass-condition'));
-                    $qast.push: QAST::IVal.new(:value(1), :named('until')) if self.negate;
-                }
-                if @labels {
-                    my $label-qast := @labels[0].IMPL-LOOKUP-QAST($context);
-                    $label-qast.named('label');
-                    $qast.push($label-qast);
-                }
-                # No LAST call here: this loop is lazy, so its from-loop iterator
-                # runs the body's LAST phaser at exhaustion (only if the body ran).
-                $qast.push(QAST::IVal.new(:value(1), :named('fire-last')))
-                  if @last-phasers;
-                self.IMPL-VALUE-LOOP-QAST($context, $qast)
-            }
-        }
-        else {
-            my $Seq := self.get-implicit-lookups[1].IMPL-TO-QAST($context);
-            # In theory we could use the from-loop candidate without condition
-            # for plain loop but that would create a lazy loop and for unknown
-            # reason the old implementation didn't go that route.
-            my $qast := QAST::Op.new(:op<callmethod>, :name('from-loop'),
-                $Seq,
-                $!body.IMPL-TO-QAST($context),
-                QAST::WVal.new(:value(Code)),
+
+        elsif $condition || $increment {
+            my $qast := QAST::Op.new(:op<callmethod>, :name<from-loop>,
+              nqp::atpos(self.get-implicit-lookups,1).IMPL-TO-QAST($context),
+              $body.IMPL-TO-QAST($context),
             );
-            if @labels {
-                my $label-qast := @labels[0].IMPL-LOOKUP-QAST($context);
-                $label-qast.named('label');
-                $qast.push($label-qast);
+
+            # No real condition or increment, so pass the "no condition"
+            # sentinel to make room for a phaser-running afterwards thunk.
+            if $!unconditional {
+                unless nqp::isnull($next-phasers) {
+                    $qast.push(QAST::WVal.new(:value(Code)));
+                    $qast.push(
+                      self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context)
+                    );
+                }
             }
-            if @next-phasers {
-                $qast.push(self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context));
+
+            else {
+                $qast.push($condition
+                  ?? $condition.IMPL-TO-QAST($context)
+                  !! QAST::WVal.new(:value(Code))
+                );
+
+                $qast.push($increment.IMPL-TO-QAST($context))
+                  if $increment;
+
+                # A plain while or until has no increment or condition
+                # thunk to fold the NEXT phasers into, so here they become
+                # a dedicated afterwards thunk, which the iterator runs
+                # each iteration and on an explicit `next`.
+                $qast.push(self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context))
+                  unless nqp::isnull($next-phasers)
+                  || $increment
+                  || self.repeat;
+
+                $qast.push(QAST::IVal.new(:value(1), :named<repeat>))
+                  if self.repeat;
+
+                if self.IMPL-BODY-TAKES-CONDITION {
+                    $qast.push(
+                      QAST::IVal.new(:value(1), :named<pass-condition>)
+                    );
+                    $qast.push(
+                      QAST::IVal.new(:value(1), :named<until>)
+                    ) if $negate;
+                }
             }
+
+            $qast.push(get-label-qast()) if nqp::elems(@labels);
+
+            # No LAST call here: this loop is lazy, so its from-loop
+            # iterator runs the body's LAST phaser at exhaustion (only
+            # if the body ran).
+            $qast.push(QAST::IVal.new(:value(1), :named<fire-last>))
+              unless nqp::isnull($last-phasers);
+
+            self.IMPL-VALUE-LOOP-QAST($context, $qast)
+        }
+
+        # In theory we could use the from-loop candidate without condition
+        # for plain loop but that would create a lazy loop and for unknown
+        # reason the old implementation didn't go that route.
+        else {
+            my $qast := QAST::Op.new(:op<callmethod>, :name<from-loop>,
+              nqp::atpos(self.get-implicit-lookups,1).IMPL-TO-QAST($context),
+              $body.IMPL-TO-QAST($context),
+              QAST::WVal.new(:value(Code))
+            );
+
+            $qast.push(get-label-qast()) if nqp::elems(@labels);
+
+            $qast.push(self.IMPL-NEXT-PHASER-AFTERWARDS-QAST($context))
+              unless nqp::isnull($next-phasers);
+
             # No LAST call here: this loop is lazy, so its from-loop iterator
             # runs the body's LAST phaser at exhaustion (only if the body ran).
-            $qast.push(QAST::IVal.new(:value(1), :named('fire-last')))
-              if @last-phasers;
+            $qast.push(QAST::IVal.new(:value(1), :named<fire-last>))
+              unless nqp::isnull($last-phasers);
+
             self.IMPL-VALUE-LOOP-QAST($context, $qast)
         }
     }

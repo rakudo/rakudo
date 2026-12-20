@@ -3673,7 +3673,7 @@ class RakuAST::Statement::Require
         my $module-name := $!module-name;
         my $head-qast :=
           QAST::Op.new(:op<callmethod>, :name<head>,
-            QAST::WVal.new(:value($registry)),
+            QAST::WVal.new(:value($registry))
           );
 
         my $compunit-qast;
@@ -3726,24 +3726,33 @@ class RakuAST::Statement::Require
             );
         }
 
-        my $require-qast := QAST::Op.new(:op<call>, :name<&REQUIRE_IMPORT>, $compunit-qast);
-        # A list of the components of the pre-existing outer symbols name (if any)
-        my $existing-path := QAST::Var.new( :name('Any'), :scope<lexical> );
-        # The top level package object of the  pre-existing outer package (if any)
-        my $top-existing := QAST::Var.new( :name('Any'), :scope<lexical> );
+        my $require-qast := QAST::Op.new(:op<call>, :name<&REQUIRE_IMPORT>,
+          $compunit-qast
+        );
+
+        # A list of the components of pre-existing outer symbols name (if any)
+        my $existing-path := QAST::Var.new(:name('Any'), :scope<lexical>);
+
+        # The top level package object of pre-existing outer package (if any)
+        my $top-existing := QAST::Var.new(:name('Any'), :scope<lexical>);
+
         # The name of the lexical stub we insert (if any)
         my $lexical-stub;
-        if $!module-name && !$!module-name.is-indirect-lookup() {
-            my $current := nqp::null;
-            my @components := nqp::clone(self.IMPL-UNWRAP-LIST($!module-name.parts));
+        if $module-name && !$module-name.is-indirect-lookup {
+            my $current    := nqp::null;
+            my @components := nqp::clone(
+              self.IMPL-UNWRAP-LIST($module-name.parts)
+            );
             my $top := @components.shift.name;
             $existing-path := QAST::Op.new(:op<call>, :name('&infix:<,>'));
+
             my $existing-lookup := $!existing-lookup;
-            if $existing-lookup && nqp::istype($existing-lookup, RakuAST::CompileTimeValue) {
+            if $existing-lookup
+              && nqp::istype($existing-lookup,RakuAST::CompileTimeValue) {
                 my $existing := $existing-lookup.compile-time-value;
                 $current := nqp::who($existing);
                 $top-existing := QAST::WVal.new(:value($existing));
-                $existing-path.push: QAST::SVal.new(:value($top));
+                $existing-path.push(QAST::SVal.new(:value($top)));
             }
             else {
                 $lexical-stub := QAST::SVal.new(:value($top));
@@ -3753,8 +3762,8 @@ class RakuAST::Statement::Require
                 for @components -> $component-part {
                     my $component := $component-part.name;
                     if nqp::existskey($current,$component) {
-                        $existing-path.push: QAST::SVal.new(:value($component));
-                        $current := nqp::who($current{$component});
+                        $existing-path.push(QAST::SVal.new(:value($component)));
+                        $current := nqp::who(nqp::atkey($current,$component));
                     }
                     else {
                         last;
@@ -3762,15 +3771,20 @@ class RakuAST::Statement::Require
                 }
             }
         }
+
         $require-qast.push($existing-path);
         $require-qast.push($top-existing);
-        $require-qast.push($lexical-stub // QAST::Var.new( :name('Any'), :scope<lexical> ));
-        if $!module-name && $!module {
+        $require-qast.push(
+          $lexical-stub // QAST::Var.new(:name<Any>, :scope<lexical>)
+        );
+
+        if $module-name && $!module {
             my $scalar := $!module.compile-time-value;
             $context.ensure-sc($scalar);
             $require-qast.push(QAST::WVal.new(:value($scalar)));
+
             my $name-parts := QAST::Op.new(:op<call>, :name('&infix:<,>'));
-            for self.IMPL-UNWRAP-LIST($!module-name.parts) {
+            for self.IMPL-UNWRAP-LIST($module-name.parts) {
                 $name-parts.push: QAST::SVal.new(:value($_.name));
             }
             $context.ensure-sc($name-parts);
@@ -3789,17 +3803,18 @@ class RakuAST::Statement::Require
         my $qast := QAST::Stmts.new;
         $qast.push($require-qast);
         unless self.sunk {
-            $qast.push: $!module-name
-                ?? $!module-name.without-colonpairs.IMPL-QAST-INDIRECT-LOOKUP($context)
-                !! $!file.IMPL-TO-QAST($context);
+            $qast.push: $module-name
+              ?? $module-name.without-colonpairs.IMPL-QAST-INDIRECT-LOOKUP(
+                   $context
+                 )
+              !! $!file.IMPL-TO-QAST($context);
         }
         $qast
     }
 
     method visit-children(Code $visitor) {
-        $visitor($!module-name) if nqp::isconcrete($!module-name);
-        $visitor($!file)        if nqp::isconcrete($!file);
-        $visitor($!argument)    if nqp::isconcrete($!argument);
-        $visitor($!module)      if nqp::isconcrete($!module);
+        for $!module-name, $!file, $!argument, $!module {
+            $visitor($_) if nqp::isconcrete($_);
+        }
     }
 }

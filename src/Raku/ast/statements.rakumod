@@ -2957,15 +2957,24 @@ role RakuAST::ModuleLoading {
     }
 
     method superseded-declarators() {
-        $!superseded-declarators // nqp::hash
+        $!superseded-declarators //
+          nqp::bindattr(self,RakuAST::ModuleLoading,
+            '$!superseded-declarators',nqp::hash
+          )
     }
 
     method added-declarators() {
-        $!declarators // nqp::hash
+        $!declarators //
+          nqp::bindattr(self,RakuAST::ModuleLoading,
+            '$!declarators',nqp::hash
+          )
     }
 
     method unchecked-declarators() {
-        $!unchecked-declarators // nqp::hash
+        $!unchecked-declarators //
+          nqp::bindattr(self,RakuAST::ModuleLoading,
+            '$!unchecked-declarators',nqp::hash
+          )
     }
 
     method IMPL-LOAD-MODULE(RakuAST::Resolver $resolver,
@@ -3194,55 +3203,48 @@ role RakuAST::ModuleLoading {
     }
 
     method IMPL-IMPORT-EXPORTHOW(RakuAST::Resolver $resolver, Mu $handle) {
-        my $EXPORTHOW := $handle.export-how-package;
-        if nqp::defined($EXPORTHOW) {
-            $EXPORTHOW.pairs.map(-> $pair {
-                my str $key := $pair.key;
-                if $key eq 'SUPERSEDE' {
-                    my %SUPERSEDE := self.IMPL-STASH-HASH($pair.value.WHO);
-                    nqp::bindattr(self, RakuAST::ModuleLoading, '$!superseded-declarators', nqp::hash)
-                        unless nqp::isconcrete($!superseded-declarators);
-                    for %SUPERSEDE {
-                        my str $pdecl := $_.key;
-                        my $meta  := nqp::decont($_.value);
-                        $!superseded-declarators{$pdecl} := $meta;
-                    }
+        return Nil
+          unless nqp::defined(my $EXPORTHOW := $handle.export-how-package);
+
+        my $iter := nqp::iterator($EXPORTHOW.FLATTENABLE_HASH);
+        while $iter {
+            my str $key := nqp::iterkey_s(nqp::shift($iter));
+            my $value   := nqp::decont(nqp::iterval($iter));
+
+            if $key eq 'SUPERSEDE' {
+                my $declarators := self.superseded-declarators;
+                for self.IMPL-STASH-HASH($value.WHO) {
+                    nqp::bindkey($declarators,$_.key,nqp::decont($_.value));
                 }
-                elsif $key eq 'DECLARE' {
-                    nqp::bindattr(self, RakuAST::ModuleLoading, '$!declarators', nqp::hash)
-                        unless nqp::isconcrete($!declarators);
-                    my %DECLARE := self.IMPL-STASH-HASH($pair.value.WHO);
-                    for %DECLARE {
-                        my str $pdecl := $_.key;
-                        my $meta  := nqp::decont($_.value);
-                        $!declarators{$pdecl} := $meta;
-                    }
+            }
+            elsif $key eq 'DECLARE' {
+                my $declarators := self.added-declarators;
+                for self.IMPL-STASH-HASH($value.WHO) {
+                    nqp::bindkey($declarators,$_.key,nqp::decont($_.value));
                 }
-                else {
-                    if $key eq nqp::lc($key) {
-                        # The legacy API behaves like an unchecked supersede.
-                        # It was supposed to go away long ago according to this
-                        # original comment:
-                        # XXX Can give deprecation warning in the future, remove
-                        # before 6.0.0.
-                        # However, we also land here when one declares an our
-                        # scoped EXPORTHOW package instead of a my scoped. This
-                        # will pick up all declarators declared in the setting.
-                        # So unfortunately we cannot error out here. Maybe the
-                        # setting's EXPORTHOW can be adapted?
-                        # Also there even seem to be spectests still using this
-                        # old API.
-                        nqp::bindattr(self, RakuAST::ModuleLoading, '$!unchecked-declarators', nqp::hash)
-                            unless nqp::isconcrete($!unchecked-declarators);
-                        my str $pdecl := $pair.key;
-                        my $meta  := nqp::decont($pair.value);
-                        $!unchecked-declarators{$pdecl} := $meta;
-                    }
-                    else {
-                        $resolver.build-exception('X::EXPORTHOW::InvalidDirective', directive => $key).throw;
-                    }
-                }
-            }).eager;
+            }
+            # The legacy API behaves like an unchecked supersede.
+            # It was supposed to go away long ago according to this
+            # original comment:
+            # XXX Can give deprecation warning in the future, remove
+            # before 6.0.0.
+            # However, we also land here when one declares an our
+            # scoped EXPORTHOW package instead of a my scoped. This
+            # will pick up all declarators declared in the setting.
+            # So unfortunately we cannot error out here. Maybe the
+            # setting's EXPORTHOW can be adapted?
+            # Also there even seem to be spectests still using this
+            # old API.
+            elsif $key eq nqp::lc($key) {
+                nqp::bindkey(self.unchecked-declarators,$key,$value);
+            }
+
+            # eh?
+            else {
+                $resolver.build-exception('X::EXPORTHOW::InvalidDirective',
+                  directive => $key
+                ).throw;
+            }
         }
     }
 

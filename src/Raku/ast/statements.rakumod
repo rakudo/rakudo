@@ -3635,84 +3635,94 @@ class RakuAST::Statement::Require
     }
 
     method IMPL-SHORT-NAME(RakuAST::IMPL::QASTContext $context) {
-        if $!module-name.is-indirect-lookup {
-            if $!module-name.is-multi-part {
-                my $qast := QAST::Op.new(:op<call>, :name('&infix:<,>'));
-                my @parts := nqp::clone($!module-name.IMPL-UNWRAP-LIST($!module-name.parts));
+        my $module-name := $!module-name;
+        if $module-name.is-indirect-lookup {
+            if $module-name.is-multi-part {
+                my $qast  := QAST::Op.new(:op<call>, :name('&infix:<,>'));
+                my @parts := nqp::clone(
+                  $module-name.IMPL-UNWRAP-LIST($module-name.parts)
+                );
                 # The leading `::` of `::('Foo')::('Bar')` is an empty part.
-                nqp::shift(@parts) if nqp::istype(@parts[0], RakuAST::Name::Part::EmptyEdge);
+                nqp::shift(@parts) if nqp::istype(
+                  nqp::atpos(@parts,0),RakuAST::Name::Part::EmptyEdge
+                );
                 for @parts {
-                    $qast.push: $_.IMPL-QAST-INDIRECT-LOOKUP-PART($context, Mu, 0)
+                    $qast.push(
+                      $_.IMPL-QAST-INDIRECT-LOOKUP-PART($context, Mu, 0)
+                    );
                 }
-                QAST::Op.new(:op<callmethod>, :name<join>,
-                    $qast,
-                    QAST::SVal.new(:value<::>)
+                QAST::Op.new(:op<callmethod>, :name<join>, # XXX why at runtime?
+                  $qast,
+                  QAST::SVal.new(:value<::>)
                 )
             }
             else {
-                $!module-name.indirect-lookup-part.expr.IMPL-TO-QAST($context)
+                $module-name.indirect-lookup-part.expr.IMPL-TO-QAST($context)
             }
         }
         else {
-            QAST::SVal.new(:value($!module-name.canonicalize(:colonpairs(0))))
+            QAST::SVal.new(:value($module-name.canonicalize(:colonpairs(0))))
         }
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         my $lookups  := self.get-implicit-lookups;
-        my $depspec  := $lookups[0].compile-time-value;
-        my $registry := $lookups[1].compile-time-value;
+        my $depspec  := nqp::atpos($lookups,0).compile-time-value;
+        my $registry := nqp::atpos($lookups,1).compile-time-value;
+
+        my $module-name := $!module-name;
+        my $head-qast :=
+          QAST::Op.new(:op<callmethod>, :name<head>,
+            QAST::WVal.new(:value($registry)),
+          );
 
         my $compunit-qast;
         my $file;
-        if $!module-name && (my $file-cp := $!module-name.first-colonpair('file')) {
+        my $spec;
+        if $module-name
+          && (my $file-cp := $module-name.first-colonpair('file')) {
             $file := $file-cp.IMPL-VALUE-QAST($context);
         }
-        if $!module-name && !nqp::defined($file) {
+
+        if $module-name && nqp::not_i(nqp::defined($file)) {
             my $short-name := self.IMPL-SHORT-NAME($context);
             $short-name.named('short-name');
-            my $spec := QAST::Op.new(
-                :op<callmethod>, :name('new'),
-                QAST::WVal.new(:value($depspec)),
-                $short-name,
+            $spec := QAST::Op.new(:op<callmethod>, :name<new>,
+              QAST::WVal.new(:value($depspec)),
+              $short-name,
             );
+
             # Carry a `require Foo:ver(...):auth(...):api(...):from(...)`
             # constraint into the dependency specification. Without this the
             # adverbs stay in the short-name and the module is looked up under a
             # name like "Foo:ver<...>", which never resolves.
             my constant ADVERBS  := ['ver', 'auth', 'api', 'from'];
-            my constant MATCHERS := ['version-matcher', 'auth-matcher', 'api-matcher', 'from'];
-            my int $i := 0;
-            while $i < 4 {
-                my $cp := $!module-name.first-colonpair(nqp::atpos(ADVERBS,$i));
-                if $cp {
-                    my $matcher := $cp.IMPL-VALUE-QAST($context);
-                    $matcher.named(nqp::atpos(MATCHERS,$i));
-                    $spec.push($matcher);
-                }
-                $i := $i + 1;
-            }
-            $compunit-qast := QAST::Op.new(
-                :op<callmethod>, :name('need'),
-                QAST::Op.new(
-                    :op<callmethod>, :name('head'),
-                    QAST::WVal.new(:value($registry)),
-                ),
-                $spec,
+            my constant MATCHERS :=
+              ['version-matcher', 'auth-matcher', 'api-matcher', 'from'];
+            my int $i := -1;
+            nqp::while(
+              nqp::islt_i(++$i,4),
+              nqp::if(
+                (my $cp :=$module-name.first-colonpair(nqp::atpos(ADVERBS,$i))),
+                nqp::stmts(
+                  (my $matcher := $cp.IMPL-VALUE-QAST($context)),
+                  $matcher.named(nqp::atpos(MATCHERS,$i)),
+                  $spec.push($matcher)
+                )
+              )
+            );
+
+            $compunit-qast := QAST::Op.new(:op<callmethod>, :name<need>,
+              $head-qast,
+              $spec
             );
         }
         else {
-            my $file-qast := ($file // $!file.IMPL-TO-QAST($context));
-            $compunit-qast := QAST::Op.new(
-                :op<callmethod>, :name('load'),
-                QAST::Op.new(
-                    :op<callmethod>, :name('head'),
-                    QAST::WVal.new(:value($registry)),
-                ),
-                QAST::Op.new(
-                    :op<callmethod>, :name('IO'),
-                    $file-qast,
-                ),
+            $compunit-qast := QAST::Op.new(:op<callmethod>, :name<load>,
+              $head-qast,
+              QAST::Op.new(:op<callmethod>, :name<IO>,
+                ($file // $!file.IMPL-TO-QAST($context))
+              )
             );
         }
 

@@ -443,21 +443,28 @@ class RakuAST::CompUnit
     }
 
     method record-precompilation-dependencies() {
-        $!precompilation-mode && !$!suspend-recording-precompilation-dependencies
-          ?? True !! False
+        $!precompilation-mode
+          && !$!suspend-recording-precompilation-dependencies
+          ?? True
+          !! False
     }
 
     method suspend-recording-precompilation-dependencies() {
-        nqp::bindattr_i(self, RakuAST::CompUnit,
-          '$!suspend-recording-precompilation-dependencies', 1);
+        nqp::bindattr_i(self,RakuAST::CompUnit,
+          '$!suspend-recording-precompilation-dependencies',1
+        );
     }
 
     method resume-recording-precompilation-dependencies() {
-        nqp::bindattr_i(self, RakuAST::CompUnit,
-          '$!suspend-recording-precompilation-dependencies', 0);
+        nqp::bindattr_i(self,RakuAST::CompUnit,
+          '$!suspend-recording-precompilation-dependencies',0
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.visit-children(-> $child {
             $child.to-begin-time($resolver, $context);
         });
@@ -469,23 +476,26 @@ class RakuAST::CompUnit
         while $!check-phasers {
             my $check-phaser := nqp::pop($!check-phasers);
             {
-                if nqp::istype($check-phaser, RakuAST::StatementPrefix::Phaser::Check) {
-                    $check-phaser.run($resolver, $context);
-                }
-                else {
-                    $check-phaser();
-                }
                 CATCH {
-                    my $lookups := self.get-implicit-lookups;
+                    my $lookups   := self.get-implicit-lookups;
                     my $exception := $_;
-                    my $BeginTime := $lookups[2].resolved-value;
-                    my $coercer := $lookups[3].resolved-value;
+                    my $BeginTime := nqp::atpos($lookups,2).resolved-value;
+                    my $coercer   := nqp::atpos($lookups,3).resolved-value;
                     $exception := $coercer($_);
-                    my $wrapped := $BeginTime.new(:$exception, :use-case('evaluating a CHECK'));
+                    my $wrapped := $BeginTime.new(
+                      :$exception, :use-case('evaluating a CHECK')
+                    );
                     $check-phaser.IMPL-LOCATE-EXCEPTION($wrapped)
-                        if nqp::istype($check-phaser, RakuAST::StatementPrefix::Phaser::Check);
+                      if nqp::istype(
+                           $check-phaser,
+                           RakuAST::StatementPrefix::Phaser::Check
+                         );
                     $wrapped.throw;
                 }
+                nqp::istype(
+                  $check-phaser,RakuAST::StatementPrefix::Phaser::Check
+                ) ?? $check-phaser.run($resolver, $context)
+                  !! $check-phaser();
             }
         }
     }
@@ -504,17 +514,16 @@ class RakuAST::CompUnit
     }
 
     method IMPL-FATALIZE {
-        self.get-implicit-lookups[1].resolved-value
+        nqp::atpos(self.get-implicit-lookups,1).resolved-value
     }
 
-    # True when this compunit IS the CORE setting (NULL.c / NULL.d / NULL.e).
-    # Per-compunit lexicals like $?PACKAGE, GLOBALish, EXPORT, $=data, $=finish,
-    # $=rakudoc, !UNIT_MARKER belong to user compunits, not the setting; legacy's
-    # Perl6/World.nqp gates them on the same condition. Without this gate they
-    # leak into SETTING:: at runtime.
+    # Per-compunit lexicals like $?PACKAGE, GLOBALish, EXPORT, $=data,
+    # $=finish, $=rakudoc, !UNIT_MARKER belong to user compunits, not the
+    # setting; legacy's Perl6/World.nqp gates them on the same condition.
+    # Without this gate they leak into SETTING:: at runtime.
     method IMPL-IS-CORE-SETTING() {
         nqp::isconcrete($!setting-name)
-            && nqp::eqat($!setting-name, 'NULL.', 0) ?? 1 !! 0
+          && nqp::eqat($!setting-name,'NULL.',0)
     }
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
@@ -527,20 +536,24 @@ class RakuAST::CompUnit
         # it as the current package.
         if $!is-eval {
             add(RakuAST::VarDeclaration::Implicit::BlockTopic.new(:!parameter));
+
             # The frame carries the caller's $/ so a closure built here
             # still reaches one by name after precompilation has left this
             # frame at the end of its outer chain.
             add(RakuAST::VarDeclaration::Implicit::Outer.new(:name('$/')));
+
             # A setting context declares no $?PACKAGE, and the unit then
             # declares its own for the package the resolver stands in.
-            if nqp::isconcrete($!resolver)
-              && !$!resolver.resolve-lexical-constant-in-outer('$?PACKAGE') {
-                my $package := $!resolver.current-package;
+            my $resolver := $!resolver;
+            if nqp::isconcrete($resolver)
+              && !$resolver.resolve-lexical-constant-in-outer('$?PACKAGE') {
+                my $package := $resolver.current-package;
+
                 add(RakuAST::VarDeclaration::Implicit::Constant.new(
-                    name => '$?PACKAGE', value => $package
+                  :name('$?PACKAGE'), :value($package)
                 ).IMPL-SET-META-OBJECT-OF-PACKAGE);
                 add(RakuAST::VarDeclaration::Implicit::Constant.new(
-                    name => '::?PACKAGE', value => $package
+                  :name('::?PACKAGE'), :value($package)
                 ).IMPL-SET-META-OBJECT-OF-PACKAGE);
             }
         }

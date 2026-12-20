@@ -229,12 +229,26 @@ class RakuAST::Resolver {
     # Find the current (most recently pushed) attachment target with the
     # specified name, or return Nil if there is no target by the given name,
     # or no targets left for the given name.
-    method find-attach-target(str $name, Bool :$skip-first) {
-        my @stack := nqp::atkey($!attach-targets,$name);
-        my int $skip := ?$skip-first;
-        nqp::isconcrete(@stack) && nqp::elems(@stack) > $skip
-          ?? nqp::atpos(@stack,nqp::elems(@stack) - (1 + $skip))
-          !! Nil
+    method find-attach-target(str $name, Bool :$skip-first, int :$or-compunit) {
+        if nqp::isnull(my $stack := nqp::atkey($!attach-targets,$name)) {
+            $or-compunit
+              ?? self.find-attach-target('compunit', :$skip-first)
+              !! Nil
+        }
+        elsif $skip-first {
+            nqp::elems($stack) > 1
+              ?? nqp::atpos($stack,nqp::elems($stack) - 2)
+              !! $or-compunit
+                ?? self.find-attach-target('compunit', :skip-first)
+                !! Nil
+        }
+        else {
+            nqp::elems($stack)
+              ?? nqp::atpos($stack,-1)
+              !! $or-compunit
+                ?? self.find-attach-target('compunit')
+                !! Nil
+        }
     }
 
     # Makes a declarator known in the current lexical scope and the scopes

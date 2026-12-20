@@ -2671,10 +2671,7 @@ class RakuAST::Statement::When
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        my $block := $resolver.find-attach-target('block')
-          // $resolver.find-attach-target('compunit');
-
-        if $block {
+        if (my $block := $resolver.find-attach-target('block', :or-compunit)) {
             $block.require-succeed-handler;
             nqp::bindattr(self,RakuAST::Statement::When,
               '$!succeed-scope',$block
@@ -2785,11 +2782,13 @@ class RakuAST::Statement::Whenever
         $!body.set-implicit-topic(True, :required);
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $wheneverable := $resolver.find-attach-target('wheneverable');
-        if $wheneverable {
-            $wheneverable.IMPL-ADD-WHENEVER(self);
-        }
+        $wheneverable.IMPL-ADD-WHENEVER(self)
+          if nqp::isconcrete($wheneverable);
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
@@ -2815,12 +2814,12 @@ class RakuAST::Statement::Default
   does RakuAST::ImplicitBlockSemanticsProvider
   does RakuAST::BeginTime
 {
-    has RakuAST::Block $.body;
+    has RakuAST::Block        $.body;
     has RakuAST::LexicalScope $!succeed-scope;
 
     method new(RakuAST::Block :$body!, List :$labels) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Default, '$!body', $body);
+        nqp::bindattr($obj,RakuAST::Statement::Default,'$!body',$body);
         $obj.set-labels($labels);
         $obj
     }
@@ -2833,13 +2832,14 @@ class RakuAST::Statement::Default
         # The body's value is the succeed payload, so it is only sunk when
         # the scope taking that payload discards it.
         $!body.apply-sink(nqp::isconcrete($!succeed-scope)
-            && $!succeed-scope.nil-on-succeed);
+          && $!succeed-scope.nil-on-succeed);
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $block := $resolver.find-attach-target('block') //
-            $resolver.find-attach-target('compunit');
-        if $block {
+    method PERFORM-BEGIN(
+      RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        if (my $block := $resolver.find-attach-target('block', :or-compunit)) {
             $block.require-succeed-handler();
             nqp::bindattr(self, RakuAST::Statement::Default, '$!succeed-scope', $block);
         }
@@ -2896,15 +2896,13 @@ class RakuAST::Statement::Catch
   is RakuAST::Statement::ExceptionHandler
   does RakuAST::BeginTime
 {
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $block := $resolver.find-attach-target('block') //
-            $resolver.find-attach-target('compunit');
-        if $block {
-            $block.attach-catch-handler(self);
-        }
-        else {
-            nqp::die('CATCH found no enclosing block to attach to');
-        }
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        (my $block := $resolver.find-attach-target('block', :or-compunit))
+          ?? $block.attach-catch-handler(self)
+          !! nqp::die('CATCH found no enclosing block to attach to');
     }
 }
 
@@ -2913,15 +2911,13 @@ class RakuAST::Statement::Control
   is RakuAST::Statement::ExceptionHandler
   does RakuAST::BeginTime
 {
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $block := $resolver.find-attach-target('block') //
-            $resolver.find-attach-target('compunit');
-        if $block {
-            $block.attach-control-handler(self);
-        }
-        else {
-            nqp::die('CONTROL found no enclosing block to attach to');
-        }
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        (my $block := $resolver.find-attach-target('block', :or-compunit))
+          ?? $block.attach-control-handler(self)
+          !! nqp::die('CONTROL found no enclosing block to attach to');
     }
 }
 
@@ -2931,12 +2927,17 @@ class RakuAST::Categorical {
     has Str $.subname;
     has RakuAST::Declaration $.declarand;
 
-    method new(Str :$category!, Str :$opname!, Str :$subname!, RakuAST::Declaration :$declarand!) {
+    method new(
+                       Str :$category!,
+                       Str :$opname!,
+                       Str :$subname!,
+      RakuAST::Declaration :$declarand!
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Categorical, '$!category', $category);
-        nqp::bindattr($obj, RakuAST::Categorical, '$!opname', $opname);
-        nqp::bindattr($obj, RakuAST::Categorical, '$!subname', $subname);
-        nqp::bindattr($obj, RakuAST::Categorical, '$!declarand', $declarand);
+        nqp::bindattr($obj,RakuAST::Categorical,'$!category',$category);
+        nqp::bindattr($obj,RakuAST::Categorical,'$!opname',$opname);
+        nqp::bindattr($obj,RakuAST::Categorical,'$!subname',$subname);
+        nqp::bindattr($obj,RakuAST::Categorical,'$!declarand',$declarand);
         $obj
     }
 

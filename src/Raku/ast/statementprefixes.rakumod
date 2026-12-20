@@ -859,9 +859,7 @@ class RakuAST::StatementPrefix::Phaser::Enter
     }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        ($resolver.find-attach-target('block')
-          // $resolver.find-attach-target('compunit')
-        ).add-enter-phaser(self);
+        $resolver.find-attach-target('block', :or-compunit).add-enter-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 
@@ -941,8 +939,7 @@ class RakuAST::StatementPrefix::Phaser::Block
   does RakuAST::StatementPrefix::Thunky
 {
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $target := $resolver.find-attach-target('block')
-            // $resolver.find-attach-target('compunit');
+        my $target := $resolver.find-attach-target('block', :or-compunit);
         $target.add-phaser(self.type, self, :has-exit-handler(self.exit-handler));
         self.IMPL-ATTACHED($target);
         self.IMPL-STUB-CODE($resolver, $context);
@@ -1042,9 +1039,7 @@ class RakuAST::StatementPrefix::Phaser::First
 
         my $True := RakuAST::Term::Name.new(RakuAST::Name.from-identifier('True'));
 
-        my $attach-block := $resolver.find-attach-target('block')
-            // $resolver.find-attach-target('compunit');
-
+        my $attach-block := $resolver.find-attach-target('block', :or-compunit);
         my $value-name := QAST::Node.unique('!first_block_value');
         my $value-var := RakuAST::VarDeclaration::Implicit::State.new: $value-name;
         my $value-lookup := $value-var.generate-lookup;
@@ -1108,9 +1103,7 @@ class RakuAST::StatementPrefix::Phaser::Leave
     method type() { "LEAVE" }
     method exit-handler() { True }
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        ($resolver.find-attach-target('block')
-              // $resolver.find-attach-target('compunit')
-            ).add-leave-phaser(self);
+        $resolver.find-attach-target('block', :or-compunit).add-leave-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }
@@ -1122,9 +1115,7 @@ class RakuAST::StatementPrefix::Phaser::Keep
     method type() { "KEEP" }
     method exit-handler() { True }
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        ($resolver.find-attach-target('block')
-              // $resolver.find-attach-target('compunit')
-            ).add-keep-phaser(self);
+        $resolver.find-attach-target('block', :or-compunit).add-keep-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }
@@ -1287,9 +1278,7 @@ class RakuAST::StatementPrefix::Phaser::Undo
     method type() { "UNDO" }
     method exit-handler() { True }
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        ($resolver.find-attach-target('block')
-              // $resolver.find-attach-target('compunit')
-            ).add-undo-phaser(self);
+        $resolver.find-attach-target('block', :or-compunit).add-undo-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }

@@ -3409,16 +3409,17 @@ class RakuAST::Statement::LanguageVersion
       RakuAST::IMPL::QASTContext $context
     ) {
         my @parts := self.IMPL-UNWRAP-LIST($!version.parts);
-        if nqp::elems(@parts) > 1 && nqp::istype(@parts[1], Str) {
+        if nqp::elems(@parts) > 1 && nqp::istype(@parts[1],Str) {
             my str $letter := @parts[1];
             if nqp::chars($letter) == 1
-              && nqp::iscclass(nqp::const::CCLASS_ALPHABETIC, $letter, 0) {
+              && nqp::iscclass(nqp::const::CCLASS_ALPHABETIC,$letter,0) {
                 my int $revision :=
                   nqp::getcomp('Raku').lvs.internal-from-p6($letter);
                 my int $unit := nqp::unbox_i($context.language-revision);
                 self.add-sorry(
-                  $resolver.build-exception: 'X::AdHoc',
-                    payload => "Cannot up language revision $unit to $revision in an EVAL"
+                  $resolver.build-exception('X::AdHoc',
+                    :payload("Cannot up language revision $unit to $revision in an EVAL")
+                  )
                 ) if $revision > $unit;
             }
         }
@@ -3542,68 +3543,92 @@ class RakuAST::Statement::Require
   does RakuAST::ImplicitLookups
   does RakuAST::BeginTime
 {
-    has RakuAST::Name $.module-name;
+    has RakuAST::Name       $.module-name;
     has RakuAST::Expression $.file;
     has RakuAST::Expression $.argument;
-    has List $!arglist;
-    has RakuAST::Package $!module;
-    has RakuAST::Node $!existing-lookup;
+    has List                $!arglist;
+    has RakuAST::Package    $!module;
+    has RakuAST::Node       $!existing-lookup;
 
     method new(
            RakuAST::Name :$module-name,
      RakuAST::Expression :$file,
      RakuAST::Expression :$argument
     ) {
-        nqp::die('Must specify a module-name or a file') unless $module-name || $file;
+        nqp::die('Must specify a module-name or a file')
+          unless $module-name || $file;
+
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Require, '$!module-name', $module-name // RakuAST::Name);
-        nqp::bindattr($obj, RakuAST::Statement::Require, '$!file', $file // RakuAST::Expression);
-        nqp::bindattr($obj, RakuAST::Statement::Require, '$!argument',
-            $argument // RakuAST::Expression);
+        nqp::bindattr($obj,RakuAST::Statement::Require,
+          '$!module-name',$module-name // RakuAST::Name
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Require,
+          '$!file', $file // RakuAST::Expression
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Require,
+          '$!argument',$argument // RakuAST::Expression
+        );
         $obj
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [
-          RakuAST::Type::Setting.from-identifier-parts('CompUnit', 'DependencySpecification'),
-          RakuAST::Type::Setting.from-identifier-parts('CompUnit', 'RepositoryRegistry'),
+          RakuAST::Type::Setting.from-identifier-parts(
+            'CompUnit', 'DependencySpecification'
+          ),
+          RakuAST::Type::Setting.from-identifier-parts(
+            'CompUnit', 'RepositoryRegistry'
+          )
         ]
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Evaluate the argument to the import, if any.
-        my @arglist := self.IMPL-BEGIN-TIME-ARGLIST($!argument, $resolver, $context);
-        nqp::bindattr(self, RakuAST::Statement::Require, '$!arglist', @arglist);
+        my @arglist := self.IMPL-BEGIN-TIME-ARGLIST(
+          $!argument, $resolver, $context
+        );
+        nqp::bindattr(self,RakuAST::Statement::Require,'$!arglist',@arglist);
 
         my $target-scope := $resolver.current-scope;
         my $stash := Stash.new;
         $context.ensure-sc($stash);
-        $target-scope.merge-generated-lexical-declaration:
-            :$resolver,
-            RakuAST::VarDeclaration::Implicit::RequireSymbols.new:
-                :name<%?REQUIRE-SYMBOLS>,
-                :value($stash);
+        $target-scope.merge-generated-lexical-declaration(
+          RakuAST::VarDeclaration::Implicit::RequireSymbols.new(
+            :name<%?REQUIRE-SYMBOLS>,
+            :value($stash)
+          ),
+          :$resolver
+        );
 
         if @arglist {
             for @arglist {
-                my $declarand := RakuAST::Type::Capture.from-identifier($_.Str);
-                $target-scope.merge-generated-lexical-declaration: $declarand, :$resolver;
+                $target-scope.merge-generated-lexical-declaration(
+                  RakuAST::Type::Capture.from-identifier($_.Str),
+                  :$resolver
+                );
             }
         }
 
-        if $!module-name && !$!module-name.is-indirect-lookup() {
-            my $top := self.IMPL-UNWRAP-LIST($!module-name.parts)[0];
+        my $module-name := $!module-name;
+        if $module-name && !$module-name.is-indirect-lookup {
+            my $top := nqp::atpos(self.IMPL-UNWRAP-LIST($module-name.parts),0);
             my $resolved := $resolver.resolve-name(RakuAST::Name.new($top));
-            nqp::bindattr(self, RakuAST::Statement::Require, '$!existing-lookup', $resolved);
-
-            nqp::bindattr(
-                self,
-                RakuAST::Statement::Require,
-                '$!module',
-                RakuAST::Package.new(:scope<my>, :name($!module-name.without-colonpairs), :is-require-stub),
+            nqp::bindattr(self,RakuAST::Statement::Require,
+              '$!existing-lookup',$resolved
             );
-            $!module.to-begin-time($resolver, $context);
-            $!module.set-is-stub(True);
+
+            my $module := RakuAST::Package.new(
+              :name($module-name.without-colonpairs),
+              :scope<my>,
+              :is-require-stub
+            );
+
+            nqp::bindattr(self,RakuAST::Statement::Require,'$!module',$module);
+            $module.to-begin-time($resolver, $context);
+            $module.set-is-stub(True);
         }
 
         Nil

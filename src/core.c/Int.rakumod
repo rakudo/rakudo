@@ -284,20 +284,20 @@ my class Int does Real { # declared in BOOTSTRAP
     }
 
     method power-down(Int:D $b) is implementation-detail {
-        my $power := nqp::pow_I(self,nqp::neg_I($b,Int),Num,Int);
-
         # when a**b is too big nqp::pow_I returns Inf
-        return X::Numeric::Underflow.new.Failure if nqp::istype($power,Num);
-
-        # ensure denominator is positive
-        my $rat := nqp::islt_I($power,0)
-          ?? CREATE_RATIONAL_FROM_INTS(-1,nqp::neg_I($power,Int),Int,Int)
-          !! CREATE_RATIONAL_FROM_INTS(1,$power,Int,Int);
-
-        return X::Numeric::Underflow.new.Failure
-          if nqp::istype($rat,Num) && nqp::iseq_n($rat,0e0);
-
-        $rat
+        nqp::istype(
+          (my $power := nqp::pow_I(self,nqp::neg_I($b,Int),Num,Int)),
+          Num
+        ) || (nqp::istype(
+               ($power := nqp::islt_I($power,0) # keep denominator positive
+                 ?? CREATE_RATIONAL_FROM_INTS(-1, nqp::neg_I($power,Int), Int, Int)
+                 !! CREATE_RATIONAL_FROM_INTS(1, $power, Int, Int)),
+               Num
+             ) && nqp::iseq_n($power,0e0)
+               && nqp::isne_I(self,0)
+             )
+          ?? X::Numeric::Underflow.new.Failure
+          !! $power
     }
 }
 

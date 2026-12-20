@@ -3153,6 +3153,7 @@ role RakuAST::ModuleLoading {
                 $declarand := self.IMPL-MERGE-GLOBAL-STUB(
                   $resolver, $key, $declarand
                 ) if $globalish;
+
                 $target-scope.merge-generated-lexical-declaration(
                   $declarand, :$resolver
                 );
@@ -3307,35 +3308,57 @@ class RakuAST::Statement::Use
   does RakuAST::ProducesNil
   does RakuAST::BeginTime
 {
-    has RakuAST::Name $.module-name;
+    has RakuAST::Name       $.module-name;
     has RakuAST::Expression $.argument;
 
-    method new(RakuAST::Name :$module-name!, RakuAST::Expression :$argument, List :$labels) {
+    method new(
+            RakuAST::Name :$module-name!,
+      RakuAST::Expression :$argument,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Use, '$!module-name', $module-name);
-        nqp::bindattr($obj, RakuAST::Statement::Use, '$!argument',
-            $argument // RakuAST::Expression);
+        nqp::bindattr($obj,RakuAST::Statement::Use,
+          '$!module-name', $module-name
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Use,
+          '$!argument',$argument // RakuAST::Expression
+        );
         $obj.set-labels($labels);
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         CATCH {
             my $ex := $resolver.convert-exception($_);
             self.IMPL-LOCATE-EXCEPTION($ex);
             $ex.rethrow;
         }
-        # Evaluate the argument to the module load, if any.
-        my $arglist := self.IMPL-BEGIN-TIME-ARGLIST($!argument, $resolver, $context);
 
-        my $comp-unit := self.IMPL-LOAD-MODULE($resolver, $context, $!module-name);
-        self.IMPL-IMPORT($resolver, $comp-unit.handle, $arglist, :module($!module-name.canonicalize));
-        self.IMPL-IMPORT-EXPORTHOW($resolver, $comp-unit.handle);
+        # Evaluate the argument to the module load, if any.
+        my $arglist := self.IMPL-BEGIN-TIME-ARGLIST(
+          $!argument, $resolver, $context
+        );
+
+        my $compunit := self.IMPL-LOAD-MODULE(
+          $resolver, $context, $!module-name
+        );
+
+        self.IMPL-IMPORT(
+          $resolver, $compunit.handle, $arglist,
+          :module($!module-name.canonicalize)
+        );
+        self.IMPL-IMPORT-EXPORTHOW($resolver, $compunit.handle);
 
         # A package built as a tree resolves its declarator through these,
         # as the parser resolves it through the language braid.
-        for (self.superseded-declarators, self.added-declarators, self.unchecked-declarators) {
-            for $_ {
+        for self.superseded-declarators,
+            self.added-declarators,
+            self.unchecked-declarators
+        -> @declarators {
+            for @declarators {
                 $resolver.declare-exporthow($_.key, nqp::decont($_.value));
             }
         }
@@ -3364,12 +3387,14 @@ class RakuAST::Statement::LanguageVersion
 
     method new(Mu $version) {
         nqp::die("A language version statement needs a Version, got "
-          ~ $version.HOW.name($version))
-          unless nqp::isconcrete($version)
-            && $version.HOW.name($version) eq 'Version';
+          ~ $version.HOW.name($version)
+        ) unless nqp::isconcrete($version)
+          && $version.HOW.name($version) eq 'Version';
+
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::LanguageVersion, '$!version',
-          $version);
+        nqp::bindattr($obj,RakuAST::Statement::LanguageVersion,
+          '$!version',$version
+        );
         $obj.set-labels(List);
         $obj
     }
@@ -3379,7 +3404,10 @@ class RakuAST::Statement::LanguageVersion
     }
 
     # The revision is the letter after the 6, a globbed version names none
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my @parts := self.IMPL-UNWRAP-LIST($!version.parts);
         if nqp::elems(@parts) > 1 && nqp::istype(@parts[1], Str) {
             my str $letter := @parts[1];
@@ -3396,7 +3424,10 @@ class RakuAST::Statement::LanguageVersion
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         True
     }
 }
@@ -3412,13 +3443,17 @@ class RakuAST::Statement::Need
 
     method new(List :$module-names!, List :$labels) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Need, '$!module-names',
-          self.IMPL-UNWRAP-LIST($module-names));
+        nqp::bindattr($obj,RakuAST::Statement::Need,
+          '$!module-names',self.IMPL-UNWRAP-LIST($module-names)
+        );
         $obj.set-labels($labels);
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         for $!module-names {
             self.IMPL-LOAD-MODULE($resolver, $context, $_);
         }
@@ -3443,14 +3478,21 @@ class RakuAST::Statement::Import
   does RakuAST::ParseTime
   does RakuAST::BeginTime
 {
-    has RakuAST::Name $.module-name;
+    has RakuAST::Name       $.module-name;
     has RakuAST::Expression $.argument;
 
-    method new(RakuAST::Name :$module-name!, RakuAST::Expression :$argument, List :$labels) {
+    method new(
+            RakuAST::Name :$module-name!,
+      RakuAST::Expression :$argument,
+                     List :$labels
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Statement::Import, '$!module-name', $module-name);
-        nqp::bindattr($obj, RakuAST::Statement::Import, '$!argument',
-            $argument // RakuAST::Expression);
+        nqp::bindattr($obj,RakuAST::Statement::Import,
+          '$!module-name', $module-name
+        );
+        nqp::bindattr($obj,RakuAST::Statement::Import,
+          '$!argument',$argument // RakuAST::Expression
+        );
         $obj.set-labels($labels);
         $obj
     }
@@ -3459,21 +3501,30 @@ class RakuAST::Statement::Import
         [ RakuAST::Type::Setting.from-identifier-parts('CompUnit', 'Handle') ]
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $resolved := $resolver.resolve-name-constant($!module-name);
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Evaluate the argument to the import, if any.
-        my $arglist := self.IMPL-BEGIN-TIME-ARGLIST($!argument, $resolver, $context);
+        my $arglist :=
+          self.IMPL-BEGIN-TIME-ARGLIST($!argument, $resolver, $context);
 
         my $module := self.resolved-value;
-        my $CompUnitHandle := self.get-implicit-lookups[0].compile-time-value;
+        my $CompUnitHandle :=
+          nqp::atpos(self.get-implicit-lookups,0).compile-time-value;
         my $handle := $CompUnitHandle.from-unit($module.WHO);
-        self.IMPL-IMPORT($resolver, $handle, $arglist, :module($!module-name.canonicalize));
+
+        self.IMPL-IMPORT(
+          $resolver, $handle, $arglist, :module($!module-name.canonicalize)
+        );
         self.IMPL-IMPORT-EXPORTHOW($resolver, $handle);
     }
 

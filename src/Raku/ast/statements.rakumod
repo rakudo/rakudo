@@ -3123,45 +3123,66 @@ role RakuAST::ModuleLoading {
     # entry already in the merged GLOBAL, applying the conflict rules of
     # ModuleLoader's merge_globals. Returns the declaration to install,
     # which carries the surviving package.
-    method IMPL-MERGE-GLOBAL-STUB(RakuAST::Resolver $resolver, str $key, Mu $declarand) {
+    method IMPL-MERGE-GLOBAL-STUB(
+      RakuAST::Resolver $resolver,
+                    str $key,
+                     Mu $declarand
+    ) {
         my $global := $resolver.get-global;
-        return $declarand if nqp::eqaddr($global, Mu);
+
         # The WHO is a plain hash rather than a Stash in some compilation
         # contexts, such as an EVAL against an NQP-created GLOBALish.
-        my $who := $global.WHO;
-        my $storage := nqp::ishash($who)
-            ?? $who
-            !! nqp::istype($who, Map)
-                ?? nqp::getattr($who, Map, '$!storage')
+        unless nqp::eqaddr($global,Mu) {
+            my $who := $global.WHO;
+            my $storage := nqp::ishash($who)
+              ?? $who
+              !! nqp::istype($who,Map)
+                ?? nqp::getattr($who,Map,'$!storage')
                 !! nqp::null;
-        return $declarand if nqp::isnull($storage) || !nqp::existskey($storage, $key);
-        my $current := nqp::decont(nqp::atkey($storage, $key));
-        my $value   := nqp::decont($declarand.compile-time-value);
-        return $declarand if nqp::eqaddr($current, $value);
-        my $loader := nqp::gethllsym('Raku', 'ModuleLoader');
-        if self.IMPL-IS-STUB-PACKAGE($value) {
-            # A stub gives way: the package GLOBAL holds stays canonical.
-            $loader.merge_globals($current.WHO, $value.WHO);
-            RakuAST::Declaration::Import.new(:lexical-name($key), :compile-time-value($current))
+
+            # Nothing to merge into
+            return $declarand
+              if nqp::isnull($storage)
+              || nqp::isnull(my $current := nqp::atkey($storage,$key));
+
+            $current  := nqp::decont($current);
+            my $value := nqp::decont($declarand.compile-time-value);
+
+            unless nqp::eqaddr($current,$value) {
+                my $loader := nqp::gethllsym('Raku','ModuleLoader');
+
+                # A stub gives way: the package GLOBAL holds stays canonical.
+                if self.IMPL-IS-STUB-PACKAGE($value) {
+                    $loader.merge_globals($current.WHO, $value.WHO);
+                    $declarand := RakuAST::Declaration::Import.new(
+                      :lexical-name($key),
+                      :compile-time-value($current)
+                    )
+                }
+
+                # A real package displaces the stub GLOBAL holds.
+                elsif self.IMPL-IS-STUB-PACKAGE($current) {
+                    $loader.merge_globals($value.WHO, $current.WHO);
+                    nqp::bindkey($storage,$key,$value);
+                }
+            }
         }
-        elsif self.IMPL-IS-STUB-PACKAGE($current) {
-            # A real package displaces the stub GLOBAL holds.
-            $loader.merge_globals($value.WHO, $current.WHO);
-            nqp::bindkey($storage, $key, $value);
-            $declarand
-        }
-        else {
-            $declarand
-        }
+        $declarand
     }
 
     # The declaration of a stub package named $key in a scope enclosing the
     # import, when the imported value is a package that is not a stub.
-    method IMPL-ENCLOSING-STUB(RakuAST::Resolver $resolver, str $key, Mu $declarand) {
+    method IMPL-ENCLOSING-STUB(
+      RakuAST::Resolver $resolver,
+                    str $key,
+                     Mu $declarand
+    ) {
         my $value := nqp::decont($declarand.compile-time-value);
-        return Nil if !nqp::isconcrete(nqp::who($value)) || self.IMPL-IS-STUB-PACKAGE($value);
-        my $outer := $resolver.resolve-lexical-constant($key);
-        $outer && self.IMPL-IS-STUB-PACKAGE(nqp::decont($outer.compile-time-value))
+        nqp::not_i(nqp::isconcrete($value.WHO))
+          || self.IMPL-IS-STUB-PACKAGE($value)
+          ?? Nil
+          !! (my $outer := $resolver.resolve-lexical-constant($key))
+            && self.IMPL-IS-STUB-PACKAGE(nqp::decont($outer.compile-time-value))
             ?? $outer
             !! Nil
     }
@@ -3226,11 +3247,9 @@ role RakuAST::ModuleLoading {
     }
 
     method IMPL-STASH-HASH(Mu $pkg) {
-        my $hash := $pkg;
-        unless nqp::ishash($hash) {
-            $hash := $hash.FLATTENABLE_HASH();
-        }
-        $hash
+        nqp::ishash(my $hash := $pkg)
+          ?? $hash
+          !! $hash.FLATTENABLE_HASH
     }
 }
 

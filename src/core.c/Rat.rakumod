@@ -308,7 +308,13 @@ multi sub infix:<**>(Rational:D $a, Int:D $b) {
               Num
             ),
             X::Numeric::Underflow.new.Failure,
-            CREATE_RATIONAL_FROM_INTS($de, $nu, $a, $b)
+            nqp::if( # if numerator was < 0, keep new numerator positive
+              nqp::islt_I($nu,0),
+              CREATE_RATIONAL_FROM_INTS(
+                nqp::neg_I($de,Int), nqp::neg_I($nu,Int), $a, $b
+              ),
+              CREATE_RATIONAL_FROM_INTS($de, $nu, $a, $b)
+            )
           )
         )
       )

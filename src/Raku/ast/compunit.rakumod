@@ -559,22 +559,23 @@ class RakuAST::CompUnit
         }
         else {
             my $global := RakuAST::Package.new(
-                how  => $!global-package-how,
-                name => RakuAST::Name.from-identifier('GLOBAL')
+              :how($!global-package-how),
+              :name(RakuAST::Name.from-identifier('GLOBAL'))
             );
             $global.meta-object; # Ensure GLOBAL is composed right away
 
-            # For non-eval dynamic compilation at CHECK time, we need to produce these in a
-            # specific order: $_, $/, $?PACKAGE
+            # For non-eval dynamic compilation at CHECK time, we need to
+            # produce these in a specific order: $_, $/, $?PACKAGE
             # After that, we can add the rest.
             add(RakuAST::VarDeclaration::Implicit::Special.new(:name('$_')));
             add(RakuAST::VarDeclaration::Implicit::Special.new(:name('$/')));
+
             unless $core-setting {
                 add(RakuAST::VarDeclaration::Implicit::Constant.new(
-                    name => '$?PACKAGE', value => $global.compile-time-value
+                  :name('$?PACKAGE'), :value($global.compile-time-value)
                 ).IMPL-SET-META-OBJECT-OF-PACKAGE);
                 add(RakuAST::VarDeclaration::Implicit::Constant.new(
-                    name => '::?PACKAGE', value => $global.compile-time-value
+                  :name('::?PACKAGE'), :value($global.compile-time-value)
                 ).IMPL-SET-META-OBJECT-OF-PACKAGE);
             }
 
@@ -583,12 +584,13 @@ class RakuAST::CompUnit
             # Package node does not leak into SETTING::'s WHO the way the
             # GLOBALish/EXPORT constants do.
             add($global);
+
             unless $core-setting {
                 add(RakuAST::VarDeclaration::Implicit::Constant.new(
-                  name => 'GLOBALish', value => $global.compile-time-value
+                  :name<GLOBALish>, :value($global.compile-time-value)
                 ));
                 add(RakuAST::VarDeclaration::Implicit::Constant.new(
-                  name => 'EXPORT', value => $!export-package
+                  :name<EXPORT>, :value($!export-package)
                 )) unless nqp::eqaddr($!export-package,Mu);
             }
 
@@ -600,13 +602,11 @@ class RakuAST::CompUnit
         }
 
         add(RakuAST::VarDeclaration::Implicit::Constant.new(
-          name  => '$?SOURCE',
-          value => nqp::hllizefor($!source, 'Raku')
+          :name('$?SOURCE'), :value(nqp::hllizefor($!source,'Raku'))
         ));
 
         add(RakuAST::VarDeclaration::Implicit::Constant.new(
-          name  => '$?CHECKSUM',
-          value => nqp::hllizefor($!checksum, 'Raku')
+          :name('$?CHECKSUM'), :value(nqp::hllizefor($!checksum,'Raku'))
         ));
 
         # `$?FILE` is deliberately not declared here. The `?` twigil action
@@ -616,23 +616,22 @@ class RakuAST::CompUnit
         # compiled, and would embed the source path in the string heap of
         # every compilation unit whether or not it mentions `$?FILE`.
 
-        add(RakuAST::VarDeclaration::Implicit::Cursor.new());
+        add(RakuAST::VarDeclaration::Implicit::Cursor.new);
 
         add(RakuAST::VarDeclaration::Implicit::Constant.new(
-          name => '$?LANGUAGE-REVISION', value => $!language-revision.Int
+          :name('$?LANGUAGE-REVISION'), :value($!language-revision.Int)
         ));
         # Various markers
-        unless $core-setting {
-            add(RakuAST::VarDeclaration::Implicit::Constant.new(
-              name => '!UNIT_MARKER', value => 1
-            ));
-        }
+        add(RakuAST::VarDeclaration::Implicit::Constant.new(
+          :name<!UNIT_MARKER>, :value(1)
+        )) unless $core-setting;
+
         #TODO remove this when old frontend is gone
         add(RakuAST::VarDeclaration::Implicit::Constant.new(
-            name => '!RAKUAST_MARKER', value => 1
+          :name<!RAKUAST_MARKER>, :value(1)
         ));
         add(RakuAST::VarDeclaration::Implicit::Constant.new(
-            name => '!EVAL_MARKER', value => 1
+          :name<!EVAL_MARKER>, :value(1)
         )) if $!is-eval;
 
         @decls

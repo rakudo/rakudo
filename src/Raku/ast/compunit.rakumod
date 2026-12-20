@@ -68,51 +68,63 @@ class RakuAST::CompUnit
         my $mainline := RakuAST::Block.new();
         $mainline.set-implicit-topic(False);
         $mainline.set-no-implicit-match();
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!mainline', $mainline);
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!mainline',$mainline);
 
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!comp-unit-name',
-          $comp-unit-name);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!setting-name',
-          $setting-name // Str);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!source',
-          $source =:= NQPMu ?? Nil !! $source);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!checksum',
-          $checksum =:= NQPMu ?? Nil !! $checksum);
-        nqp::bindattr_i($obj, RakuAST::CompUnit, '$!is-eval',
-          $eval ?? $outer-cu ?? 2 !! 1 !! 0);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!global-package-how',
-          $global-package-how =:= NQPMu
+        nqp::bindattr($obj,RakuAST::CompUnit,
+          '$!comp-unit-name',$comp-unit-name
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,
+          '$!setting-name',$setting-name // Str
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,
+          '$!source',nqp::eqaddr($source,NQPMu) ?? Nil !! $source
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,
+          '$!checksum',nqp::eqaddr($checksum,NQPMu) ?? Nil !! $checksum
+        );
+        nqp::bindattr_i($obj,RakuAST::CompUnit,
+          '$!is-eval',$eval ?? $outer-cu ?? 2 !! 1 !! 0
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!global-package-how',
+          nqp::eqaddr($global-package-how,NQPMu)
             ?? Metamodel::PackageHOW
             !! $global-package-how
         );
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!export-package',
-          $export-package =:= NQPMu ?? Mu !! $export-package);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!init-phasers', []);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!check-phasers', []);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!end-phasers', []);
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!export-package',
+          nqp::eqaddr($export-package,NQPMu) ?? Mu !! $export-package
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!init-phasers',[]);
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!check-phasers',[]);
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!end-phasers',[]);
 
-        nqp::bindattr_i($obj, RakuAST::CompUnit, '$!precompilation-mode',
-          $precompilation-mode ?? 1 !! 0);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!pod-content', nqp::create(Array));
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!data-content', nqp::null);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!herestub-queue', []);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!resolver', $resolver);
+        nqp::bindattr_i($obj, RakuAST::CompUnit,
+          '$!precompilation-mode',$precompilation-mode ?? 1 !! 0
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!pod-content',
+          nqp::create(Array)
+        );
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!data-content',nqp::null);
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!herestub-queue',[]);
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!resolver',$resolver);
 
-        if $*COMPILING_CORE_SETTING == 1 {
-            Metamodel::Configuration.set_language_revision_type(BOOTLanguageRevision);
-        }
+        Metamodel::Configuration.set_language_revision_type(
+          BOOTLanguageRevision
+        ) if $*COMPILING_CORE_SETTING == 1;
 
         # If CompUnit's language revision is not set explicitly then guess it
         my $revision := $language-revision
-            ?? Metamodel::Configuration.language_revision_object($language-revision)
-            !! nqp::isconcrete(
-                 my $setting-rev := nqp::getlexrelcaller(
-                   nqp::ctxcallerskipthunks(nqp::ctx()), 'CORE-SETTING-REV'
-                 )
-               ) ?? $setting-rev
-                 !! Metamodel::Configuration.language_revision_object(
-                      nqp::getcomp("Raku").language_revision);
-        nqp::bindattr($obj, RakuAST::CompUnit, '$!language-revision', $revision);
+          ?? Metamodel::Configuration.language_revision_object(
+               $language-revision
+             )
+          !! nqp::isconcrete(
+               my $setting-rev := nqp::getlexrelcaller(
+                 nqp::ctxcallerskipthunks(nqp::ctx()),'CORE-SETTING-REV'
+               )
+             ) ?? $setting-rev
+               !! Metamodel::Configuration.language_revision_object(
+                    nqp::getcomp("Raku").language_revision
+                  );
+        nqp::bindattr($obj,RakuAST::CompUnit,'$!language-revision',$revision);
 
         my $sc;
         if $outer-cu {
@@ -120,47 +132,30 @@ class RakuAST::CompUnit
             $sc                     := $context.sc;
             my $precompilation-mode := $outer-cu.precompilation-mode;
 
-            nqp::bindattr($obj, RakuAST::CompUnit, '$!sc', $sc);
-            nqp::bindattr($obj, RakuAST::CompUnit, '$!context', $context);
-            nqp::bindattr_i($obj, RakuAST::CompUnit, '$!precompilation-mode',
-              $precompilation-mode);
+            nqp::bindattr($obj,RakuAST::CompUnit,'$!sc',$sc);
+            nqp::bindattr($obj,RakuAST::CompUnit,'$!context',$context);
+            nqp::bindattr_i($obj,RakuAST::CompUnit,
+              '$!precompilation-mode',$precompilation-mode
+            );
         }
         else {
-            # Runtime AST EVAL inside a precompiling legacy-frontend
-            # compile: bridge through Perl6::World, mirroring
-            # Perl6::Grammar TOP's nested-compile setup.
-            my $outer-world := nqp::getlexdyn('$*W');
-            my $is-legacy-nested := $eval
-                && nqp::isconcrete($outer-world)
-                && nqp::can($outer-world, 'is_precompilation_mode')
-                && $outer-world.is_precompilation_mode;
+            $sc := nqp::createsc($comp-unit-name);
+            nqp::pushcompsc($sc);
+            nqp::bindattr($obj,RakuAST::CompUnit,'$!sc', $sc);
+            nqp::bindattr($obj,RakuAST::CompUnit,'$!context',
+              RakuAST::IMPL::QASTContext.new(
+                :$sc, :$precompilation-mode, :$setting,
+                :language-revision($revision)
+              )
+            );
 
-            if $is-legacy-nested {
-                my $nested-world := $outer-world.create_nested();
-                $sc := $nested-world.sc;
-                nqp::bindattr_i($obj, RakuAST::CompUnit, '$!is-eval', 2);
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!sc', $sc);
-                my $context := RakuAST::IMPL::QASTContext.new(
-                  :$sc, :$precompilation-mode,
-                  :$setting, :language-revision($revision));
-                nqp::bindattr_i($context, RakuAST::IMPL::QASTContext,
-                  '$!is-nested', 1);
-                $context.set-world-bridge($nested-world);
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!context', $context);
-            }
-            else {
-                $sc := nqp::createsc($comp-unit-name);
-                nqp::pushcompsc($sc);
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!sc', $sc);
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!context',
-                  RakuAST::IMPL::QASTContext.new(:$sc, :$precompilation-mode, :$setting, :language-revision($revision)));
-                # Set the SC description to $?FILES only on the
-                # fresh-SC path. The bridged path shares the outer
-                # World's SC, whose description was already set by
-                # the outer's compile and must not be overwritten.
-                my $file := nqp::getlexdyn('$?FILES');
-                nqp::scsetdesc($sc, $file) unless nqp::isnull($file);
-            }
+            # Set the SC description to $?FILES only on the
+            # fresh-SC path. The bridged path shares the outer
+            # World's SC, whose description was already set by
+            # the outer's compile and must not be overwritten.
+            my $file := nqp::getlexdyn('$?FILES');
+            nqp::scsetdesc($sc,$file) unless nqp::isnull($file);
+
             nqp::bindattr($obj, RakuAST::CompUnit, '$!pod',
               RakuAST::VarDeclaration::Implicit::Doc::Pod.new);
             # $=data / $=finish / $=rakudoc are per-compunit, not setting-level;
@@ -168,12 +163,15 @@ class RakuAST::CompUnit
             # they don't get visited by visit-children and end up as lexicals
             # in `SETTING::`.
             unless $obj.IMPL-IS-CORE-SETTING {
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!data',
-                  RakuAST::VarDeclaration::Implicit::Doc::Data.new);
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!finish',
-                  RakuAST::VarDeclaration::Implicit::Doc::Finish.new);
-                nqp::bindattr($obj, RakuAST::CompUnit, '$!rakudoc',
-                  RakuAST::VarDeclaration::Implicit::Doc::Rakudoc.new);
+                nqp::bindattr($obj,RakuAST::CompUnit,'$!data',
+                  RakuAST::VarDeclaration::Implicit::Doc::Data.new
+                );
+                nqp::bindattr($obj,RakuAST::CompUnit,'$!finish',
+                  RakuAST::VarDeclaration::Implicit::Doc::Finish.new
+                );
+                nqp::bindattr($obj,RakuAST::CompUnit,'$!rakudoc',
+                  RakuAST::VarDeclaration::Implicit::Doc::Rakudoc.new
+                );
             }
         }
 
@@ -183,8 +181,9 @@ class RakuAST::CompUnit
     # Perform all outstanding BEGIN-time activities on the compilation unit.
     # This implies outstanding parse-time activities.
     method begin(RakuAST::Resolver $resolver) {
+
         # A unit built rather than parsed first meets its resolver here.
-        nqp::bindattr(self, RakuAST::CompUnit, '$!resolver', $resolver)
+        nqp::bindattr(self,RakuAST::CompUnit,'$!resolver',$resolver)
           unless nqp::isconcrete($!resolver);
         $!mainline.IMPL-BEGIN($resolver, $!context);
         self.IMPL-BEGIN($resolver, $!context);
@@ -195,12 +194,12 @@ class RakuAST::CompUnit
     # any CHECK-time error checking. This may also produce information useful
     # during optimization, though will not do any transforms in and of itself.
     method check(RakuAST::Resolver $resolver) {
-        if @*LEADING-DOC {
-            self.add-worry:
-              $resolver.build-exception:
-                'X::Syntax::Doc::Declarator::MissingDeclarand',
-                :position<leading>;
-        }
+        self.add-worry(
+          $resolver.build-exception(
+            'X::Syntax::Doc::Declarator::MissingDeclarand',
+            :position<leading>
+          )
+        ) if @*LEADING-DOC;
 
         $!mainline.IMPL-CHECK($resolver, $!context);
         self.IMPL-CHECK($resolver, $!context);
@@ -210,12 +209,15 @@ class RakuAST::CompUnit
         # method called on them, causing holes to occur in $=pod (albeit
         # that the blocks that *are* generated, are in the correct order).
         # So run over the array and filter out any undefined elements.
-        my int $elems := $!pod-content.elems;
-        my int $i     := $elems;
-        my $pod := $!pod-content;
-        while --$i >= 0 {
-            $pod.splice($i,1) unless $pod.EXISTS-POS($i);
-        }
+        my $pod   := $!pod-content;
+        my int $i := $pod.elems;
+        nqp::while(
+          nqp::isge_i(--$i,0),
+          nqp::unless(
+            $pod.EXISTS-POS($i),
+            $pod.splice($i,1)
+          )
+        );
     }
 
     # Run the optimize phase: a transforming AST-to-AST pass between check and
@@ -223,23 +225,32 @@ class RakuAST::CompUnit
     # (the tree is already checked, nothing is being declared), so a caller just
     # hands over a resolver.
     method optimize(RakuAST::Resolver $resolver, :$interactive?) {
+
         # Diagnostic switch: turns compile-time dispatch decisions off so a
         # suspect inlining can be ruled in or out without a rebuild.
-        my $*NO-CT-DISPATCH := nqp::existskey(nqp::getenvhash(), 'RAKUDO_NO_CT_DISPATCH');
+        my $*NO-CT-DISPATCH :=
+          nqp::existskey(nqp::getenvhash,'RAKUDO_NO_CT_DISPATCH');
+
         # The qast stage binds this for code generation, but the optimize
         # stage runs first, and marks that gate on an operator's origin
         # need to know a core setting is what is being compiled.
-        my $*COMPILING_CORE_SETTING := nqp::isconcrete($!setting-name)
-            && ($!setting-name eq 'NULL.c' || $!setting-name eq 'NULL.d'
-                || $!setting-name eq 'NULL.e')
-            ?? 1 !! 0;
+        my $setting-name := $!setting-name;
+        my $*COMPILING_CORE_SETTING := nqp::isconcrete($setting-name)
+          && nqp::eqat($setting-name,'NULL.',0)
+          && nqp::isge_i(nqp::index("cdef",nqp::substr($setting-name,5)),0);
+
+        # Optimize the tree
         $resolver.push-scope(self);
         $!mainline.IMPL-OPTIMIZE($resolver);
         self.IMPL-OPTIMIZE($resolver);
+
         # With the tree in its final shape, decide which lexicals can be
         # emitted as frame-locals.
-        RakuAST::IMPL::VarLowering.analyze-compunit(self, $resolver, :$interactive);
-        $!context.set-optimize-performed() if nqp::isconcrete($!context);
+        RakuAST::IMPL::VarLowering.analyze-compunit(
+          self, $resolver, :$interactive
+        );
+
+        $!context.set-optimize-performed if nqp::isconcrete($!context);
         $resolver.pop-scope;
     }
 
@@ -429,9 +440,6 @@ class RakuAST::CompUnit
         for $!context.cleanup-tasks {
             $_()
         }
-        # Propagate any inner @!load_dependency_tasks to the outer World.
-        my $world := $!context.world-bridge;
-        $world.finish if nqp::isconcrete($world);
     }
 
     method record-precompilation-dependencies() {

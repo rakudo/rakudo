@@ -2953,28 +2953,31 @@ role RakuAST::ModuleLoading {
     has Hash $!unchecked-declarators;
 
     method categoricals() {
-        self.IMPL-WRAP-LIST($!categoricals // [])
+        $!categoricals
+          // nqp::bindattr(self,RakuAST::ModuleLoading,
+               '$!categoricals',nqp::list
+             )
     }
 
     method superseded-declarators() {
-        $!superseded-declarators //
-          nqp::bindattr(self,RakuAST::ModuleLoading,
-            '$!superseded-declarators',nqp::hash
-          )
+        $!superseded-declarators
+          // nqp::bindattr(self,RakuAST::ModuleLoading,
+               '$!superseded-declarators',nqp::hash
+             )
     }
 
     method added-declarators() {
-        $!declarators //
-          nqp::bindattr(self,RakuAST::ModuleLoading,
-            '$!declarators',nqp::hash
-          )
+        $!declarators
+          // nqp::bindattr(self,RakuAST::ModuleLoading,
+               '$!declarators',nqp::hash
+             )
     }
 
     method unchecked-declarators() {
-        $!unchecked-declarators //
-          nqp::bindattr(self,RakuAST::ModuleLoading,
-            '$!unchecked-declarators',nqp::hash
-          )
+        $!unchecked-declarators
+          // nqp::bindattr(self,RakuAST::ModuleLoading,
+               '$!unchecked-declarators',nqp::hash
+             )
     }
 
     method IMPL-LOAD-MODULE(
@@ -3026,7 +3029,7 @@ role RakuAST::ModuleLoading {
     method IMPL-IMPORT(RakuAST::Resolver $resolver, Mu $handle, Mu $arglist, Str :$module) {
         my $EXPORT := $handle.export-package;
         if nqp::isconcrete($EXPORT) {
-            $EXPORT := $EXPORT.FLATTENABLE_HASH();
+            $EXPORT := $EXPORT.FLATTENABLE_HASH;
             my @to-import := ['MANDATORY'];
             my @positional-imports;
             if nqp::isconcrete($arglist) {
@@ -3071,10 +3074,17 @@ role RakuAST::ModuleLoading {
         }
     }
 
-    method IMPL-IMPORT-ONE(RakuAST::Resolver $resolver, Mu $stash, Bool :$need-decont, Bool :$globalish) {
+    method IMPL-IMPORT-ONE(
+      RakuAST::Resolver  $resolver,
+                     Mu  $stash,
+                   Bool :$need-decont,
+                   Bool :$globalish
+    ) {
         my $target-scope := $resolver.current-scope;
-        for self.IMPL-SORTED-KEYS($stash) -> $key {
+
+        for self.IMPL-SORTED-KEYS($stash) -> str $key {
             next if $key eq 'EXPORT';
+
             # A unit's GLOBALish can carry an EXPORTHOW entry aliasing the
             # setting's own EXPORTHOW module. EXPORTHOW is a compile-time
             # directive package read from a unit's lexical scope through its
@@ -3083,60 +3093,83 @@ role RakuAST::ModuleLoading {
             # the merge machinery, which mutates the setting's table and
             # loses the declaration.
             next if $globalish && $key eq 'EXPORTHOW';
-            my $value := $stash{$key};
-            if $need-decont && nqp::islt_i(nqp::index('$&', nqp::substr($key,0,1)),0) {
-                $value := nqp::decont($value);
-            }
-            my $declarand := RakuAST::Declaration::Import.new:
-                    :lexical-name($key), :compile-time-value($value);
+
+            my $value := nqp::atkey($stash,$key);
+            $value := nqp::decont($value)
+              if $need-decont
+              && nqp::islt_i(nqp::index('$&',nqp::substr($key,0,1)),0);
+
+            my $declarand := RakuAST::Declaration::Import.new(
+              :lexical-name($key), :compile-time-value($value)
+            );
 
             my $existing := nqp::isconcrete($declarand.compile-time-value)
-                ?? Nil
-                !! $resolver.resolve-lexical-constant($key, :current-scope-only);
+              ?? Nil
+              !! $resolver.resolve-lexical-constant($key, :current-scope-only);
+
             # If the incoming value is a stub package (e.g. the `Foo` namespace
             # carrying a nested `Foo::Bar`) and no local declaration exists,
             # fall back to an outer-scope lookup. That way the stub's WHO
             # merges into an enclosing same-named package (such as a class
             # being declared) instead of installing a new lexical that would
             # shadow it.
-            if !$existing && nqp::can($declarand, 'is-stub') && $declarand.is-stub {
-                $existing := $resolver.resolve-lexical-constant($key);
-            }
+            $existing := $resolver.resolve-lexical-constant($key)
+              if !$existing
+              && nqp::can($declarand,'is-stub')
+              && $declarand.is-stub;
+
             if $existing {
-                $existing.merge($declarand, :$resolver) unless $existing.compile-time-value =:= $declarand.compile-time-value;
-            }
-            elsif $globalish && (my $stub := self.IMPL-ENCLOSING-STUB($resolver, $key, $declarand)) {
-                # An enclosing scope declares the name as a stub package, as
-                # `class Foo::Bar { use Foo }` does. The lexical gets the incoming
-                # package and GLOBAL keeps the stub, as in the legacy frontend.
-                # Units importing this one then declare their packages in that
-                # stub rather than in another unit's class, whose stash each
-                # precompiled unit of a chain would record and restore.
-                nqp::gethllsym('Raku', 'ModuleLoader').merge_globals(
-                  $declarand.compile-time-value.WHO, $stub.compile-time-value.WHO);
-                $target-scope.merge-generated-lexical-declaration: $declarand, :$resolver;
-            }
-            else {
-                # A unit's mainline can write through a GLOBAL-rooted name
-                # as it loads, vivifying a stub package in the merged GLOBAL
-                # under a name its GLOBALish also carries. A fresh lexical
-                # would shadow that stub and hide its symbols.
-                $declarand := self.IMPL-MERGE-GLOBAL-STUB($resolver, $key, $declarand)
-                    if $globalish;
-                $target-scope.merge-generated-lexical-declaration: $declarand, :$resolver;
+                $existing.merge($declarand, :$resolver)
+                  unless nqp::eqaddr(
+                           $existing.compile-time-value,
+                           $declarand.compile-time-value
+                         );
             }
 
-            my $categorical := $key ~~ /^ '&' (\w+) [ ':<' (.+) '>' | ':«' (.+) '»' ] $/;
-            if $categorical {
-                nqp::push(
-                  $!categoricals // nqp::bindattr(self, RakuAST::ModuleLoading, '$!categoricals', []),
-                  RakuAST::Categorical.new(
-                    :category(~$categorical[0]),
-                    :opname(~$categorical[1]),
-                    :subname(nqp::substr($key, 1)),
-                    :$declarand
-                ));
+            # An enclosing scope declares the name as a stub package, as
+            # `class Foo::Bar { use Foo }` does. The lexical gets the incoming
+            # package and GLOBAL keeps the stub, as in the legacy frontend.
+            # Units importing this one then declare their packages in that
+            # stub rather than in another unit's class, whose stash each
+            # precompiled unit of a chain would record and restore.
+            elsif $globalish
+              && (my $stub := self.IMPL-ENCLOSING-STUB(
+                                     $resolver, $key, $declarand
+                              )
+                 ) {
+                nqp::gethllsym('Raku','ModuleLoader').merge_globals(
+                  $declarand.compile-time-value.WHO,
+                  $stub.compile-time-value.WHO
+                );
+                $target-scope.merge-generated-lexical-declaration(
+                  $declarand, :$resolver
+                );
             }
+            # A unit's mainline can write through a GLOBAL-rooted name
+            # as it loads, vivifying a stub package in the merged GLOBAL
+            # under a name its GLOBALish also carries. A fresh lexical
+            # would shadow that stub and hide its symbols.
+            else {
+                $declarand := self.IMPL-MERGE-GLOBAL-STUB(
+                  $resolver, $key, $declarand
+                ) if $globalish;
+                $target-scope.merge-generated-lexical-declaration(
+                  $declarand, :$resolver
+                );
+            }
+
+            my $categorical :=
+              $key ~~ /^ '&' (\w+) [ ':<' (.+) '>' | ':«' (.+) '»' ] $/;
+
+            nqp::push(
+              self.categoricals,
+              RakuAST::Categorical.new(
+                :category(~$categorical[0]),
+                :opname(  ~$categorical[1]),
+                :subname(nqp::substr($key,1)),
+                :$declarand
+              )
+            ) if $categorical;
         }
     }
 

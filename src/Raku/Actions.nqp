@@ -2076,7 +2076,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                 $LANG.set_how("U:$declarator", nqp::hash($type, $meta));
             }
 
-            for $ast.IMPL-UNWRAP-LIST($ast.categoricals) {
+            for $ast.categoricals {
                 $/.add-categorical(
                   $_.category, $_.opname, $_.canname, $_.subname, $_.declarand, :current-scope);
             }
@@ -2183,7 +2183,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         );
         self.SET-NODE-ORIGIN($/, $ast); # Ensure we have line numbers for errors
         $ast.to-begin-time($*R, $*CU.context);
-        for $ast.IMPL-UNWRAP-LIST($ast.categoricals) {
+        for $ast.categoricals {
             $/.add-categorical(
               $_.category, $_.opname, $_.canname, $_.subname, $_.declarand, :current-scope);
         }

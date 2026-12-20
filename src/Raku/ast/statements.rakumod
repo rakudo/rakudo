@@ -2977,38 +2977,50 @@ role RakuAST::ModuleLoading {
           )
     }
 
-    method IMPL-LOAD-MODULE(RakuAST::Resolver $resolver,
-                            RakuAST::IMPL::QASTContext $context,
-                            RakuAST::Name $module-name) {
+    method IMPL-LOAD-MODULE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context,
+                   RakuAST::Name $module-name
+    ) {
         # Build dependency specification for the module.
         my $dependency-specification := $resolver.type-from-setting(
           'CompUnit', 'DependencySpecification'
         );
-        my $opts := nqp::hash();
-        my @colonpairs := $module-name.IMPL-UNWRAP-LIST($module-name.colonpairs);
+        my %opts;
+        my @colonpairs := self.IMPL-UNWRAP-LIST($module-name.colonpairs);
+
         if nqp::elems(@colonpairs) {
             my $Failure := $resolver.type-from-setting('Failure');
             for @colonpairs {
-                $opts{$_.key} := $_.IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW(
-                    $resolver, $context, $Failure);
+                nqp::bindkey(
+                  %opts,
+                  $_.key,
+                  $_.IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW(
+                    $resolver, $context, $Failure
+                  )
+                );
             }
         }
+
         my $spec := $dependency-specification.new(
-            :short-name($module-name.canonicalize(:colonpairs(0))),
-            :from($opts<from> // 'Perl6'),
-            :auth-matcher($opts<auth> // True),
-            :api-matcher($opts<api> // True),
-            :version-matcher($opts<ver> // True),
+          :short-name($module-name.canonicalize(:colonpairs(0))),
+          :from(           nqp::ifnull(nqp::atkey(%opts,'from'),'Raku')),
+          :auth-matcher(   nqp::ifnull(nqp::atkey(%opts,'auth'),True)),
+          :api-matcher(    nqp::ifnull(nqp::atkey(%opts,'api' ),True)),
+          :version-matcher(nqp::ifnull(nqp::atkey(%opts,'ver' ),True))
         );
 
         # Load it using the registry.
         my $registry := $resolver.type-from-setting(
           'CompUnit', 'RepositoryRegistry'
         );
-        my $comp-unit := $registry.head.need($spec);
-        my $globalish := $comp-unit.handle.globalish-package;
-        self.IMPL-IMPORT-ONE($resolver, self.IMPL-STASH-HASH($globalish), :globalish(True));
-        $comp-unit
+        my $compunit := $registry.head.need($spec);
+        self.IMPL-IMPORT-ONE(
+          $resolver,
+          self.IMPL-STASH-HASH($compunit.handle.globalish-package),
+          :globalish
+        );
+        $compunit
     }
 
     method IMPL-IMPORT(RakuAST::Resolver $resolver, Mu $handle, Mu $arglist, Str :$module) {

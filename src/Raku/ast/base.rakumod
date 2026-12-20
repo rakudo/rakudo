@@ -5723,6 +5723,14 @@ class RakuAST::Node {
         )
     }
 
+    # Create string for use in regexen given the "i" and "m" modifiers
+    method IMPL-CASE-MARK(%mods) {
+        my $parts := nqp::list_s;
+        nqp::push_s($parts,'ignorecase') if nqp::atkey(%mods,'i');
+        nqp::push_s($parts,'ignoremark') if nqp::atkey(%mods,'m');
+        nqp::join('+',$parts)
+    }
+
     # This code runs where the NQP setting's IO subs are not reachable,
     # so stderr output is spelled out in ops, including the byte buffer
     # type to encode into.

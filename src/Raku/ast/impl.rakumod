@@ -36,10 +36,6 @@ class RakuAST::IMPL::QASTContext {
         nqp::bindattr_i(self, RakuAST::IMPL::QASTContext, '$!optimize-performed', 1)
     }
 
-    # Optional nested Perl6::World; when set, add-code-ref delegates
-    # to it so the shared $!num_code_refs counter advances.
-    has Mu $.world-bridge;
-
     # Per-cuid parse-time resolver snapshot, used by dynamic-EVAL fallback
     # and role-body lexical fixup. Held here rather than on the AST so
     # nodes don't retain Resolver instances (and drag MVMContext into the
@@ -88,15 +84,10 @@ class RakuAST::IMPL::QASTContext {
         nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!cleanup-tasks', []);
         nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!setting', $setting);
         nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!language-revision', $language-revision);
-        nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!world-bridge', Mu);
         nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!cuid-to-parse-time-resolver', {});
         nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!stubbed-code-objects', {});
         nqp::bindattr($obj, RakuAST::IMPL::QASTContext, '$!begin-time-marker', nqp::create(Mu));
         $obj
-    }
-
-    method set-world-bridge(Mu $world) {
-        nqp::bindattr(self, RakuAST::IMPL::QASTContext, '$!world-bridge', $world);
     }
 
     method create-nested() {
@@ -193,14 +184,9 @@ class RakuAST::IMPL::QASTContext {
 
     method add-code-ref(Mu $code-ref, Mu $block) {
         my int $code-ref-idx;
-        if nqp::isconcrete($!world-bridge) {
-            $code-ref-idx := $!world-bridge.add_root_code_ref($code-ref, $block);
-        }
-        else {
-            $code-ref-idx := nqp::elems($!code-ref-blocks);
-            nqp::push($!code-ref-blocks, $block);
-            nqp::scsetcode($!sc, $code-ref-idx, $code-ref);
-        }
+        $code-ref-idx := nqp::elems($!code-ref-blocks);
+        nqp::push($!code-ref-blocks, $block);
+        nqp::scsetcode($!sc, $code-ref-idx, $code-ref);
         $!sub-id-to-sc-idx{$block.cuid} := $code-ref-idx;
     }
 

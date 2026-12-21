@@ -2863,7 +2863,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         }
 
         self.attach: $/, Nodify('Postfix::Vulgar').new(
-          $*LITERALS.intern-rat($nu, $de)
+          $*LITERALS.intern-Rat($nu, $de)
         );
     }
 
@@ -4632,7 +4632,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             else {
                 my $LITERALS := $*LITERALS;
                 $attachee := Nodify('RatLiteral').new(
-                  $LITERALS.intern-rat(
+                  $LITERALS.intern-Rat(
                     $LITERALS.intern-Int($*NEGATE_VALUE ?? "-$nu" !! ~$nu),
                     $LITERALS.intern-Int(~$de)
                   )
@@ -4707,7 +4707,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                 $rat := $*LITERALS.intern-decimal(
                     $<int> ?? ~$<int> !! NQPMu, # $<int>.ast would already be negated
                     ~$<frac>);
-                $rat := $*LITERALS.intern-rat(nqp::neg_I($rat.numerator, $*LITERALS.int-type), $rat.denominator);
+                $rat := $*LITERALS.intern-Rat(nqp::neg_I($rat.numerator, $*LITERALS.int-type), $rat.denominator);
             }
             else {
                 $rat := $*LITERALS.intern-decimal(
@@ -4847,7 +4847,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             my $nu := super-int-to-Int(~$<super-integer>, ~$<super-sign>);
             my $de := sub-int-to-Int(~$<sub-integer>);
             $ast := Nodify('RatLiteral').new(
-              $*LITERALS.intern-rat($nu, $de)
+              $*LITERALS.intern-Rat($nu, $de)
             );
         }
 
@@ -4866,7 +4866,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
 
     method bare-complex-number($/) {
         self.attach: $/, Nodify('ComplexLiteral').new(
-          $*LITERALS.intern-complex(~$<re>, ~$<im>)
+          $*LITERALS.intern-Complex(~$<re>, ~$<im>)
         );
     }
 

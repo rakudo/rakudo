@@ -1291,25 +1291,26 @@ class RakuAST::LiteralBuilder {
 # the named arguments the group gist passes along, and returns a Raku
 # string since the group gist calls methods on it.
 class RakuAST::BOOTException {
-    has Str $!message;
+    has Str  $!message;
     has Hash $!opts;
-    has Str $!filename;
-    has Mu $!line;
-    has Str $!pre;
-    has Str $!post;
+    has Str  $!filename;
+    has Mu   $!line;
+    has Str  $!pre;
+    has Str  $!post;
+
     method new(Str $message, %opts) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::BOOTException, '$!message', $message);
-        nqp::bindattr($obj, RakuAST::BOOTException, '$!opts', %opts);
+        nqp::bindattr($obj,RakuAST::BOOTException,'$!message',$message);
+        nqp::bindattr($obj,RakuAST::BOOTException,'$!opts',%opts);
         $obj
     }
     method SET_FILE_LINE($filename, $line) {
-        nqp::bindattr(self, RakuAST::BOOTException, '$!filename', $filename);
-        nqp::bindattr(self, RakuAST::BOOTException, '$!line', $line);
+        nqp::bindattr(self,RakuAST::BOOTException,'$!filename',$filename);
+        nqp::bindattr(self,RakuAST::BOOTException,'$!line',$line);
     }
     method SET_PRE_POST($pre, $post) {
-        nqp::bindattr(self, RakuAST::BOOTException, '$!pre', $pre);
-        nqp::bindattr(self, RakuAST::BOOTException, '$!post', $post);
+        nqp::bindattr(self,RakuAST::BOOTException,'$!pre',$pre);
+        nqp::bindattr(self,RakuAST::BOOTException,'$!post',$post);
     }
     # There is no sort op, and the NQP setting's sorted_keys is out of reach
     # here, so the keys are put in order by hand.
@@ -1332,28 +1333,39 @@ class RakuAST::BOOTException {
         }
         @keys
     }
+
     method message() {
         my @opts;
         for self.IMPL-SORTED-KEYS() -> $key {
-            my $value := $!opts{$key};
+            my $value := nqp::atkey($!opts,$key);
+
             # A boxed native has no methods to call.
             my $rendered := nqp::isconcrete($value)
-              && (nqp::isstr($value) || nqp::isint($value) || nqp::isnum($value))
-                ?? $value
-                !! ((try $value.gist) // (try $value.Str) // ('<' ~ $value.HOW.name($value) ~ '>'));
-            nqp::push(@opts, $key ~ ' => ' ~ $rendered);
+              && (nqp::isstr($value)
+                   || nqp::isint($value)
+                   || nqp::isnum($value)
+                 )
+              ?? $value
+              !! ((try $value.gist)
+                    // (try $value.Str)
+                    // ('<' ~ $value.HOW.name($value) ~ '>')
+                 );
+
+            nqp::push(@opts,$key ~ ' => ' ~ $rendered);
         }
         my $message := nqp::elems(@opts)
-            ?? $!message ~ '(' ~ nqp::join(', ', @opts) ~ ')'
-            !! $!message;
-        $message := $message ~ ' at ' ~ $!filename ~ ':' ~ $!line if $!filename;
+          ?? $!message ~ '(' ~ nqp::join(', ', @opts) ~ ')'
+          !! $!message;
+
+        $message := $message ~ ' at ' ~ $!filename ~ ':' ~ $!line
+          if $!filename;
+
         # The marker X::Comp prints while the setting compiles.
-        $message := $message ~ "\n------> " ~ $!pre ~ '<HERE>' ~ $!post if $!pre;
-        $message
+        $!pre
+          ?? $message ~ "\n------> " ~ $!pre ~ '<HERE>' ~ $!post
+          !! $message
     }
     method gist(*%_) { nqp::hllizefor(self.message, 'Raku') }
     method Str(*%_) { self.gist }
-    method throw() {
-        nqp::die(self.message);
-    }
+    method throw() { nqp::die(self.message) }
 }

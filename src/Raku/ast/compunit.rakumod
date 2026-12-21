@@ -792,80 +792,78 @@ class RakuAST::CompUnit
 
     # Emit a QAST::Stmt that, at runtime, ensures the Raku ModuleLoader is
     # available: load Raku/ModuleLoader's bytecode via NQP's ModuleLoader,
-    # then register it under the Raku HLL. Mirrors
-    # World.raku_module_loader_code in src/Perl6/World.nqp.
+    # then register it under the Raku HLL.
     method IMPL-RAKU-MODULE-LOADER-CODE-QAST() {
         QAST::Stmt.new(
-            QAST::Op.new(
-                :op('loadbytecode'),
-                QAST::VM.new(
-                    :jvm(QAST::SVal.new( :value('ModuleLoader.class') )),
-                    :moar(QAST::SVal.new( :value('ModuleLoader.moarvm') )),
-                )),
-            QAST::Op.new(
-                :op('callmethod'), :name('load_module'),
-                QAST::Op.new(
-                    :op('gethllsym'),
-                    QAST::SVal.new( :value('nqp') ),
-                    QAST::SVal.new( :value('ModuleLoader') )
-                ),
-                QAST::SVal.new( :value('Raku::ModuleLoader') )
-            ))
+          QAST::Op.new(:op<loadbytecode>,
+            QAST::VM.new(
+              :jvm(QAST::SVal.new(:value<ModuleLoader.class>)),
+              :moar(QAST::SVal.new(:value<ModuleLoader.moarvm>)),
+            )
+          ),
+          QAST::Op.new(:op<callmethod>, :name<load_module>,
+            QAST::Op.new(:op<gethllsym>,
+              QAST::SVal.new(:value<nqp>),
+              QAST::SVal.new(:value<ModuleLoader>)
+            ),
+            QAST::SVal.new(:value<Raku::ModuleLoader>)
+          )
+        )
     }
 
     # Emit runtime QAST that loads $module-name (a BOOTSTRAP module) via
-    # the Raku ModuleLoader. Mirrors World.raku_module_loader_code +
-    # World.load_module_early's deserialize_ast in src/Perl6/World.nqp;
-    # we add this to @pre-deserialize when compiling CORE.<spec>.setting
-    # so the resulting bytecode registers BOOTSTRAP's SC before the SC
-    # blob deserializes references to BOOTSTRAP-defined types.
+    # the Raku ModuleLoader.  We add this to @pre-deserialize when
+    # compiling CORE.<spec>.setting so the resulting bytecode registers
+    # BOOTSTRAP's SC before the SC blob deserializes references to
+    # BOOTSTRAP-defined types.
     method IMPL-BOOTSTRAP-LOADING-QAST(Str $module-name) {
-        my $line := QAST::IVal.new( :value(0), :named('line') );
         QAST::Stmt.new(
-            self.IMPL-RAKU-MODULE-LOADER-CODE-QAST(),
-            QAST::Op.new(
-                :op('callmethod'), :name('load_module'),
-                QAST::Op.new(
-                    :op('getcurhllsym'),
-                    QAST::SVal.new( :value('ModuleLoader') )
-                ),
-                QAST::SVal.new( :value($module-name) ),
-                QAST::Op.new( :op('hash') ),
-                $line
-            )
+          self.IMPL-RAKU-MODULE-LOADER-CODE-QAST,
+          QAST::Op.new(:op<callmethod>, :name<load_module>,
+            QAST::Op.new(:op<getcurhllsym>,
+            QAST::SVal.new(:value<ModuleLoader>)
+          ),
+          QAST::SVal.new(:value($module-name)),
+          QAST::Op.new(:op<hash>),
+            QAST::IVal.new(:named('line'))
+          )
         )
     }
 
     method IMPL-SETTING-LOADING-QAST(Mu $top-level, Str $name) {
         # Load and put in place the setting after deserialization and on fixup.
         QAST::Stmt.new(
-            self.IMPL-RAKU-MODULE-LOADER-CODE-QAST(),
-            QAST::Op.new(
-                :op('forceouterctx'),
-                QAST::BVal.new( :value($top-level) ),
-                QAST::Op.new(
-                    :op('callmethod'), :name('load_setting'),
-                    QAST::Op.new(
-                        :op('getcurhllsym'),
-                        QAST::SVal.new( :value('ModuleLoader') )
-                    ),
-                    QAST::SVal.new( :value($name) )
-                )
-            ));
+          self.IMPL-RAKU-MODULE-LOADER-CODE-QAST(),
+          QAST::Op.new(:op<forceouterctx>,
+            QAST::BVal.new(:value($top-level)),
+            QAST::Op.new(:op<callmethod>, :name<load_setting>,
+              QAST::Op.new(:op<getcurhllsym>,
+                QAST::SVal.new(:value<ModuleLoader>)
+              ),
+              QAST::SVal.new(:value($name))
+            )
+          )
+        )
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {
         my $*CU := self;
-        self.IMPL-SET-NODE:
-            self.IMPL-MAYBE-FATALIZE-QAST:
-                QAST::Stmts.new(
-                    QAST::Var.new( :name('__args__'), :scope('local'), :decl('param'), :slurpy(1) ),
-                    self.IMPL-QAST-DECLS($context),
-                    self.IMPL-QAST-INIT-PHASERS($context),
-                    self.IMPL-QAST-END-PHASERS($context),
-                    self.IMPL-QAST-CTXSAVE($context),
-                    self.IMPL-WRAP-SCOPE-HANDLER-QAST($context, $!statement-list.IMPL-TO-QAST($context)),
-                )
+        self.IMPL-SET-NODE(
+          self.IMPL-MAYBE-FATALIZE-QAST(
+            QAST::Stmts.new(
+              QAST::Var.new(:name<__args__>, :scope<local>, :decl<param>,
+                :slurpy(1)
+              ),
+              self.IMPL-QAST-DECLS($context),
+              self.IMPL-QAST-INIT-PHASERS($context),
+              self.IMPL-QAST-END-PHASERS($context),
+              self.IMPL-QAST-CTXSAVE($context),
+              self.IMPL-WRAP-SCOPE-HANDLER-QAST(
+                $context, $!statement-list.IMPL-TO-QAST($context)
+              ),
+            )
+          )
+        )
     }
 
     method IMPL-QAST-INIT-PHASERS(RakuAST::IMPL::QASTContext $context) {
@@ -874,13 +872,12 @@ class RakuAST::CompUnit
             my $container := $_.container;
             $context.ensure-sc($container);
             $setup.push(
-                QAST::Op.new(
-                    :op<bindattr>,
-                    QAST::WVal.new( :value($container) ),
-                    QAST::WVal.new( :value(Scalar) ),
-                    QAST::SVal.new( :value('$!value') ),
-                    $_.IMPL-CALLISH-QAST($context)
-                )
+              QAST::Op.new(:op<bindattr>,
+                QAST::WVal.new(:value($container)),
+                QAST::WVal.new(:value(Scalar)),
+                QAST::SVal.new(:value('$!value')),
+                $_.IMPL-CALLISH-QAST($context)
+              )
             );
         }
         $setup
@@ -890,49 +887,60 @@ class RakuAST::CompUnit
         my $end-setup := QAST::Stmts.new;
         for $!end-phasers {
             $context.ensure-sc($_);
-            $end-setup.push(QAST::Op.new(
-                :op('callmethod'), :name('unshift'),
-                QAST::Op.new(
-                    :op('getcurhllsym'),
-                    QAST::SVal.new( :value('@END_PHASERS') ),
+            $end-setup.push(
+              QAST::Op.new(:op<callmethod>, :name<unshift>,
+                QAST::Op.new(:op<getcurhllsym>,
+                  QAST::SVal.new(:value('@END_PHASERS')),
                 ),
-                QAST::WVal.new( :value($_) )
-            ));
+                QAST::WVal.new(:value($_))
+              )
+            );
         }
         $end-setup
     }
 
     method IMPL-QAST-CTXSAVE(RakuAST::IMPL::QASTContext $context) {
-        if $!explicit-ctxsave {
-            QAST::Op.new(:op('null'))
-        }
-        else {
-            RakuAST::CtxSave.IMPL-EXPR-QAST($context)
-        }
+        $!explicit-ctxsave
+          ?? QAST::Op.new(:op<null>)
+          !! RakuAST::CtxSave.IMPL-EXPR-QAST($context)
     }
 
-    method IMPL-ADD-ENTER-PHASERS-TO-QAST(QAST::Node $qast, QAST::Node $enter-setup) {
-        $qast[2][2].push($enter-setup); # Add them after INIT phasers
+    method IMPL-ADD-ENTER-PHASERS-TO-QAST(
+      QAST::Node $qast,
+      QAST::Node $enter-setup
+    ) {
+        # Add them after INIT phasers
+        nqp::atpos(nqp::atpos($qast,2),2).push($enter-setup);  # XXX fragile?
     }
 
     method generated-global() {
-        nqp::die('No generated global in an EVAL-mode compilation unit') if $!is-eval;
+        nqp::die('No generated global in an EVAL-mode compilation unit')
+          if $!is-eval;
         # Find the GLOBAL package among the implicit declarations rather than
         # relying on a fixed positional index, so gating per-compunit decls in
         # PRODUCE-IMPLICIT-DECLARATIONS doesn't break this lookup.
-        for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations) -> $decl {
-            return $decl.compile-time-value if nqp::istype($decl, RakuAST::Package);
-        }
-        nqp::die('Could not find generated GLOBAL package in implicit declarations')
+        my @declarations := self.get-implicit-declarations;
+        my int $n := nqp::elems(@declarations);
+        my int $i := -1;
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || nqp::istype(nqp::atpos(@declarations,$i),RakuAST::Package),
+          nqp::null
+        );
+
+        nqp::iseq_i($i,$n)
+          ?? nqp::die(
+               'Could not find generated GLOBAL package in implicit declarations'
+             )
+          !! nqp::atpos(@declarations,$i).compile-time-value
     }
 
     method visit-children(Code $visitor) {
         $visitor($!mainline);
         $visitor($!statement-list);
-        $visitor($!pod)     if nqp::isconcrete($!pod);
-        $visitor($!data)    if nqp::isconcrete($!data);
-        $visitor($!finish)  if nqp::isconcrete($!finish);
-        $visitor($!rakudoc) if nqp::isconcrete($!rakudoc);
+        for $!pod, $!data, $!finish, $!rakudoc {
+            $visitor($_) if nqp::isconcrete($_);
+        }
     }
 }
 

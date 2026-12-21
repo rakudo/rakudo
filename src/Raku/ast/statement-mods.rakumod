@@ -266,7 +266,7 @@ class RakuAST::StatementModifier::WhileUntil
   does RakuAST::ImplicitLookups
 {
     # Is the condition negated?
-    method negate() { False }
+    method IMPL-NEGATE() { False }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [
@@ -289,7 +289,7 @@ class RakuAST::StatementModifier::WhileUntil
             $cond-qast := self.IMPL-NATIVE-CONDITION-QAST($cond-qast, $statement-qast)
                 if $!native-condition;
             QAST::Op.new(
-                :op(self.negate ?? 'until' !! 'while'),
+                :op(self.IMPL-NEGATE ?? 'until' !! 'while'),
                 $cond-qast,
                 $statement-qast
             )
@@ -315,7 +315,7 @@ class RakuAST::StatementModifier::While
 class RakuAST::StatementModifier::Until
   is RakuAST::StatementModifier::WhileUntil
 {
-    method negate() { True }
+    method IMPL-NEGATE() { True }
 }
 
 # The given statement modifier.

@@ -948,73 +948,82 @@ class RakuAST::CtxSave
   is RakuAST::Term
   does RakuAST::ParseTime
 {
-    method new() {
-        nqp::create(self)
-    }
+    method new() { nqp::create(self) }
 
     # The term is there for its effect, so a sunk one is not a useless use.
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         True
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         $resolver.find-attach-target('compunit').set-explicit-ctxsave;
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         QAST::Stmts.new(
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name('ctxsave'), :scope('local'), :decl('var') ),
-                QAST::Var.new( :name('$*CTXSAVE'), :scope('contextual') )
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name<ctxsave>, :scope<local>, :decl<var>),
+            QAST::Var.new(:name('$*CTXSAVE'), :scope<contextual>)
+          ),
+          QAST::Op.new(:op<unless>,
+            QAST::Op.new(:op<isnull>,
+              QAST::Var.new(:name<ctxsave>, :scope<local>)
             ),
-            QAST::Op.new(
-                :op('unless'),
-                QAST::Op.new(
-                    :op('isnull'),
-                    QAST::Var.new( :name('ctxsave'), :scope('local') )
-                ),
-                QAST::Op.new(
-                    :op('if'),
-                    QAST::Op.new(
-                        :op('can'),
-                        QAST::Var.new( :name('ctxsave'), :scope('local') ),
-                        QAST::SVal.new( :value('ctxsave') )
-                    ),
-                    QAST::Op.new(
-                        :op('callmethod'), :name('ctxsave'),
-                        QAST::Var.new( :name('ctxsave'), :scope('local')
-                    )))))
+            QAST::Op.new(:op<if>,
+              QAST::Op.new(:op<can>,
+                QAST::Var.new(:name<ctxsave>, :scope<local>),
+                QAST::SVal.new(:value<ctxsave>)
+              ),
+              QAST::Op.new(:op<callmethod>, :name<ctxsave>,
+                QAST::Var.new(:name<ctxsave>, :scope<local>
+                )
+              )
+            )
+          )
+        )
     }
 }
 
 # Builds and interns numeric and string literals.
 class RakuAST::LiteralBuilder {
     has RakuAST::Resolver $!resolver;
-    has Mu $!cached-rat;
-    has int $!has-cached-rat;
-    has Mu $!cached-complex;
-    has int $!has-cached-complex;
-    has Mu $!interned-int;
-    has Mu $!interned-num;
-    has Mu $!interned-str;
-    has Mu $!interned-rat;
-    has Mu $!interned-complex;
+    has Mu                $!interned-int;
+    has Mu                $!interned-num;
+    has Mu                $!interned-str;
+    has Mu                $!interned-rat;
+    has Mu                $!interned-complex;
+    has Mu                $!cached-Rat;
+    has Mu                $!cached-Complex;
 
     method new(RakuAST::Resolver :$resolver) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::LiteralBuilder, '$!resolver', $resolver) if $resolver;
-        nqp::bindattr($obj, RakuAST::LiteralBuilder, '$!interned-int', nqp::hash);
-        nqp::bindattr($obj, RakuAST::LiteralBuilder, '$!interned-num', nqp::hash);
-        nqp::bindattr($obj, RakuAST::LiteralBuilder, '$!interned-str', nqp::hash);
-        nqp::bindattr($obj, RakuAST::LiteralBuilder, '$!interned-rat', nqp::hash);
-        nqp::bindattr($obj, RakuAST::LiteralBuilder, '$!interned-complex', nqp::hash);
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,'$!resolver',$resolver)
+          if $resolver;
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,'$!interned-int',nqp::hash);
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,'$!interned-num',nqp::hash);
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,'$!interned-str',nqp::hash);
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,'$!interned-rat',nqp::hash);
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,
+          '$!interned-complex',nqp::hash
+        );
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,
+          '$!cached-Rat',nqp::null
+        );
+        nqp::bindattr($obj,RakuAST::LiteralBuilder,
+          '$!cached-Complex',nqp::null
+        );
 
         $obj
     }
 
     method set-resolver(RakuAST::Resolver $resolver) {
-        nqp::bindattr(self, RakuAST::LiteralBuilder, '$!resolver', $resolver);
+        nqp::bindattr(self,RakuAST::LiteralBuilder,'$!resolver',$resolver);
     }
 
     # Build a decimal Int constant and intern it
@@ -1043,12 +1052,14 @@ class RakuAST::LiteralBuilder {
         elsif nqp::eqat($source, '+', 0) {
             $from := 1;
         }
-        my $parsed := self.IMPL-PARSE-DIGITS($source, $from, nqp::chars($source));
+        my $parsed :=
+          self.IMPL-PARSE-DIGITS($source, $from, nqp::chars($source));
+
         nqp::isnull($parsed)
           ?? $parsed
           !! $negate
-            ?? nqp::neg_I(nqp::atpos($parsed, 0), Int)
-            !! nqp::atpos($parsed, 0)
+            ?? nqp::neg_I(nqp::atpos($parsed,0),Int)
+            !! nqp::atpos($parsed,0)
     }
 
     # Returns the Int value of the digits in the given range and the number
@@ -1061,37 +1072,56 @@ class RakuAST::LiteralBuilder {
     method IMPL-PARSE-DIGITS(str $source, int $from, int $to) {
         my int $n := $to - $from;
         if $n <= 18 {
-            my $res := nqp::radix(10, nqp::substr($source, $from, $n), 0, 0);
-            return nqp::null unless nqp::atpos($res, 2) == $n;
-            my int $value := nqp::atpos($res, 0);
-            return [nqp::box_i($value, Int), nqp::atpos($res, 1)];
+            my $res := nqp::radix(10,nqp::substr($source,$from,$n),0,0);
+            if nqp::iseq_i(nqp::atpos($res,2),$n) {
+                my int $value := nqp::atpos($res,0);
+                [nqp::box_i($value,Int), nqp::atpos($res,1)]
+            }
+            else {
+                nqp::null
+            }
         }
 
-        # An underscore is only valid between two digits, so one at the
-        # split is dropped rather than left at the edge of either half.
-        my int $mid     := $from + nqp::div_i($n, 2);
-        my int $lo-from := $mid;
-        if nqp::eqat($source, '_', $mid) {
-            $lo-from := $mid + 1;
-        }
-        elsif nqp::eqat($source, '_', $mid - 1) {
-            $mid := $mid - 1;
-        }
+        # Can never fit in a native int
+        else {
+            # An underscore is only valid between two digits, so one at the
+            # split is dropped rather than left at the edge of either half.
+            my int $mid     := $from + nqp::div_i($n,2);
+            my int $lo-from := $mid;
+            if nqp::eqat($source,'_',$mid) {
+                $lo-from := $mid + 1;
+            }
+            elsif nqp::eqat($source,'_',$mid - 1) {
+                $mid := $mid - 1;
+            }
 
-        my $hi := self.IMPL-PARSE-DIGITS($source, $from, $mid);
-        return $hi if nqp::isnull($hi);
-        my $lo := self.IMPL-PARSE-DIGITS($source, $lo-from, $to);
-        return $lo if nqp::isnull($lo);
-
-        my int $hi-digits := nqp::atpos($hi, 1);
-        my int $lo-digits := nqp::atpos($lo, 1);
-        my $scale := nqp::pow_I(
-          nqp::box_i(10, Int), nqp::box_i($lo-digits, Int), Num, Int
-        );
-        [
-          nqp::add_I(nqp::mul_I(nqp::atpos($hi, 0), $scale, Int), nqp::atpos($lo, 0), Int),
-          $hi-digits + $lo-digits
-        ]
+            my $hi := self.IMPL-PARSE-DIGITS($source, $from, $mid);
+            if nqp::isnull($hi) {
+                nqp::null
+            }
+            else {
+                my $lo := self.IMPL-PARSE-DIGITS($source, $lo-from, $to);
+                if nqp::isnull($lo) {
+                    nqp::null
+                }
+                else {
+                    my int $hi-digits := nqp::atpos($hi,1);
+                    my int $lo-digits := nqp::atpos($lo,1);
+                    my $scale := nqp::pow_I(
+                      nqp::box_i(10,Int),
+                      nqp::box_i($lo-digits,Int),Num,Int
+                    );
+                    [
+                      nqp::add_I(
+                        nqp::mul_I(nqp::atpos($hi,0),$scale,Int),
+                        nqp::atpos($lo,0),
+                        Int
+                      ),
+                      $hi-digits + $lo-digits
+                    ]
+                }
+            }
+        }
     }
 
     # Build an Int constant by any base and intern it
@@ -1104,7 +1134,7 @@ class RakuAST::LiteralBuilder {
         }
         else {
             my $res := nqp::radix_I($base,$source,0,2,Int);
-            $value := nqp::atpos($res,2) == nqp::chars($source)
+            $value  := nqp::atpos($res,2) == nqp::chars($source)
               ?? nqp::atpos($res,0)
               !! nqp::null;
             $key   := "$base:$source";
@@ -1144,7 +1174,7 @@ class RakuAST::LiteralBuilder {
         my $lookup := $!interned-str;
 
         my sub build-and-intern-Str() {
-            my $Str := nqp::box_s($source, Str);
+            my $Str := nqp::box_s($source,Str);
             nqp::elems($lookup) < 65536
               ?? nqp::bindkey($lookup,$source,$Str)
               !! $Str
@@ -1159,89 +1189,87 @@ class RakuAST::LiteralBuilder {
     # Build a Rat constant from whole.fraction and intern it.
     method intern-decimal($whole-part, $fractional-part) {
         my $parts := self.decimal-parts($whole-part, $fractional-part);
-        self.intern-rat(nqp::atpos($parts,0), nqp::atpos($parts,1))
+        self.intern-Rat(nqp::atpos($parts,0), nqp::atpos($parts,1))
     }
 
     # Build a Rat constant from whole.fraction, but do not intern it.
     method build-decimal(Mu $whole-part, Mu $fractional-part) {
         my $parts := self.decimal-parts($whole-part, $fractional-part);
-        self.build-rat(nqp::atpos($parts,0), nqp::atpos($parts,1))
+        self.build-Rat(nqp::atpos($parts,0), nqp::atpos($parts,1))
     }
 
     # Convert whole.fraction parts into a numerator/denominator list
     method decimal-parts(Mu $whole-part, Mu $fractional-part) {
         # Whole part may be provided as an Int already, or may be missing.
-        my $parti;
-        if nqp::isconcrete($whole-part) {
-            if nqp::istype($whole-part, Int) {
-                $parti := $whole-part;
-            }
-            else {
-                $parti := self.intern-Int($whole-part);
-            }
-        }
-        else {
-            $parti := self.intern-Int('0');
-        }
+        my $parti := nqp::isconcrete($whole-part)
+          ?? nqp::istype($whole-part,Int)
+            ?? $whole-part
+            !!  self.intern-Int($whole-part)
+          !! self.intern-Int('0');
 
         # Now deal with the fractional part; this may also come as an Int
         # denominator.
         my $partf;
-        if nqp::istype($fractional-part, Int) {
+        if nqp::istype($fractional-part,Int) {
             $partf := $fractional-part;
         }
         elsif nqp::chars($fractional-part) {
-            $partf := nqp::radix_I(10, $fractional-part, 0, 4, Int);
-            my $base := nqp::pow_I(nqp::box_i(10, Int), $partf[1], Num, Int);
-            $parti := nqp::mul_I($parti, $base, Int);
-            $parti := nqp::add_I($parti, $partf[0], Int);
+            $partf := nqp::radix_I(10,$fractional-part,0,4,Int);
+            my $base := nqp::pow_I(
+              nqp::box_i(10,Int),nqp::atpos($partf,1),Num,Int
+            );
+            $parti := nqp::mul_I($parti,$base,Int);
+            $parti := nqp::add_I($parti,nqp::atpos($partf,0),Int);
             $partf := $base;
-        } else {
+        }
+        else {
             $partf := self.intern-Int('1');
         }
 
-        nqp::list($parti, $partf)
+        [$parti, $partf]
     }
 
     # Build a Rat constant from numerator/denominator and intern it.
-    method intern-rat($numerator, $denominator) {
+    method intern-Rat($numerator, $denominator) {
         # Either part may be a native int rather than an Int.
         my sub stringify($value) {
-            nqp::istype($value,Int) ?? nqp::tostr_I($value) !! ~$value
+            nqp::istype($value,Int)
+              ?? nqp::tostr_I($value)
+              !! ~$value
         }
 
         my str $key := stringify($numerator) ~ '/' ~ stringify($denominator);
         nqp::ifnull(
           nqp::atkey($!interned-rat,$key),
           nqp::bindkey($!interned-rat,$key,
-            self.build-rat($numerator, $denominator)
+            self.build-Rat($numerator, $denominator)
           )
         )
     }
 
     # Build a Rat constant from integer numerator / denominator
-    method build-rat(Mu $numerator, Mu $denominator) {
-        unless $!has-cached-rat {
-            nqp::bindattr(self,RakuAST::LiteralBuilder,'$!cached-rat',
-              $!resolver.setting-constant('Rat'));
-            nqp::bindattr_i(self,RakuAST::LiteralBuilder,'$!has-cached-rat',1);
-        }
-        $!cached-rat.new($numerator, $denominator)
+    method build-Rat(Mu $numerator, Mu $denominator) {
+        nqp::ifnull(
+          $!cached-Rat,
+          nqp::bindattr(self,RakuAST::LiteralBuilder,
+            '$!cached-Rat',$!resolver.setting-constant('Rat')
+          )
+        ).new($numerator, $denominator)
     }
 
     # Build a Complex constant and intern it.
-    method intern-complex($real-part, $imaginary-part) {
+    method intern-Complex($real-part, $imaginary-part) {
         my str $key := $real-part ~ ',' ~ $imaginary-part;
         nqp::ifnull(
           nqp::atkey($!interned-complex,$key),
           nqp::bindkey($!interned-complex,$key,
-            self.build-complex($real-part, $imaginary-part)
+            self.build-Complex($real-part, $imaginary-part)
           )
         )
     }
 
     # Build a Complex constant, but do not intern it.
-    method build-complex(str $real-part, str $imaginary-part) {
+    method build-Complex(str $real-part, str $imaginary-part) {
         my num $real := $real-part
           ?? nqp::box_n(nqp::numify($real-part), Num)
           !! 0e0;
@@ -1249,13 +1277,12 @@ class RakuAST::LiteralBuilder {
           ?? nqp::box_n(nqp::numify($imaginary-part), Num)
           !! 1e0;
 
-        # Produce the Complex object.
-        unless $!has-cached-complex {
-            nqp::bindattr(self, RakuAST::LiteralBuilder, '$!cached-complex',
-              $!resolver.setting-constant('Complex'));
-            nqp::bindattr_i(self,RakuAST::LiteralBuilder,'$!has-cached-complex',1);
-        }
-        $!cached-complex.new($real, $imaginary)
+        nqp::ifnull(
+          $!cached-Complex,
+          nqp::bindattr(self,RakuAST::LiteralBuilder,
+            '$!cached-Complex',$!resolver.setting-constant('Complex')
+          )
+        ).new($real, $imaginary)
     }
 }
 

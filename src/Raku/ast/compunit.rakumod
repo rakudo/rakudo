@@ -10,34 +10,35 @@ class RakuAST::CompUnit
   does RakuAST::CheckTime
   does RakuAST::AttachTarget
 {
-    has RakuAST::StatementList $.statement-list;
-    has RakuAST::Block $.mainline;
     has Str $.comp-unit-name;
     has Str $.setting-name;
     has Str $.source;
     has Str $.checksum;
-    has Mu $.language-revision; # Same type as in CORE-SETTING-REV
-    has Mu $!sc;
-    has int $!is-sunk;
-    has int $!is-eval;
-    has Mu $!global-package-how;
-    has Mu $!init-phasers;
-    has Mu $!check-phasers; # For use by trait_mod:<will>
-    has Mu $!end-phasers;
+    has Mu  $.language-revision; # Same type as in CORE-SETTING-REV
+    has RakuAST::StatementList                          $.statement-list;
+    has RakuAST::Block                                  $.mainline;
     has RakuAST::VarDeclaration::Implicit::Doc::Pod     $.pod;
     has RakuAST::VarDeclaration::Implicit::Doc::Data    $.data;
     has RakuAST::VarDeclaration::Implicit::Doc::Finish  $.finish;
     has RakuAST::VarDeclaration::Implicit::Doc::Rakudoc $.rakudoc;
+    has Mu $!global-package-how;
+    has Mu $!init-phasers;
+    has Mu $!check-phasers; # For use by trait_mod:<will>
+    has Mu $!end-phasers;
     has Mu $.pod-content;
     has Mu $.data-content;
     has Mu $.finish-content;
     has Mu $!singleton-whatever;
     has Mu $!singleton-hyper-whatever;
-    has int $.precompilation-mode;
-    has int $!suspend-recording-precompilation-dependencies;
     has Mu $!export-package;
     has Mu $.herestub-queue;
+    has Mu $!sc;
+    has int $!is-sunk;
+    has int $!is-eval;
+    has int $.precompilation-mode;
     has int $!explicit-ctxsave;
+    has int $!suspend-recording-precompilation-dependencies;
+
     # Compile pipeline state. CompUnit itself is never reachable from the
     # SC graph, so it can hold these. Other AST nodes must NOT capture
     # $.context or $!resolver as attributes: QASTContext transitively
@@ -45,7 +46,7 @@ class RakuAST::CompUnit
     # serializable AST node holding them drags MVMContext into the SC
     # and crashes serialize.
     has RakuAST::IMPL::QASTContext $.context;
-    has RakuAST::Resolver $!resolver;
+    has RakuAST::Resolver          $!resolver;
 
     method new(          Str :$comp-unit-name!,
                          Str :$setting-name,
@@ -640,14 +641,18 @@ class RakuAST::CompUnit
     method IMPL-TO-QAST-COMP-UNIT(*%options) {
         # Create compilation context.
         my $context := $!context;
-        my $top-level :=
-            self.IMPL-SET-NODE:
-                $!mainline.IMPL-QAST-FORM-BLOCK($context, :blocktype<declaration_static>);
+        my $top-level := self.IMPL-SET-NODE(
+          $!mainline.IMPL-QAST-FORM-BLOCK(
+            $context, :blocktype<declaration_static>
+          )
+        );
         $top-level.name('<unit>');
         $top-level.annotate('IN_DECL', $!is-eval ?? 'eval' !! 'mainline');
+
         # The compilation unit's own lowered declarations live in the
         # mainline frame the shell block forms.
         self.IMPL-ADD-LOWERED-DEBUG-MAPPINGS($top-level);
+
         my @pre-deserialize;
         # When compiling a CORE.<spec>.setting (setting-name shaped like
         # 'NULL.<spec>'), emit a pre-deserialize task that calls
@@ -657,32 +662,34 @@ class RakuAST::CompUnit
         # via World.load_module_early. Pushed before the setting-loading task
         # so BOOTSTRAP is available when the loaded sub-setting wants it,
         # matching the order legacy uses in src/Perl6/World.nqp comp_unit.
-        if $!setting-name
-          && nqp::eqat($!setting-name, 'NULL.', 0)
-          && nqp::chars($!setting-name) >= 6
-        {
-            nqp::push(@pre-deserialize,
-                self.IMPL-BOOTSTRAP-LOADING-QAST(
-                    "Raku::BOOTSTRAP::v6" ~ nqp::substr($!setting-name, 5, 1)));
-        }
-        nqp::push(@pre-deserialize, self.IMPL-SETTING-LOADING-QAST($top-level, $!setting-name))
-            if $!setting-name && $!setting-name ne 'NULL.c';
+        if (my $setting-name := $!setting-name) {
+            nqp::push(
+              @pre-deserialize,
+              self.IMPL-BOOTSTRAP-LOADING-QAST(
+                "Raku::BOOTSTRAP::v6" ~ nqp::substr($setting-name,5,1)
+              )
+            ) if nqp::eqat($setting-name,'NULL.',0)
+              && nqp::chars($setting-name) >= 6;
 
-        unless $!is-eval {
-            my $global_install := QAST::Op.new(
-                :op<ifnull>,
-                QAST::Op.new(
-                    :op<getcurhllsym>,
-                    QAST::SVal.new(:value('GLOBAL'))
-                ),
-                QAST::Op.new(
-                    :op('bindcurhllsym'),
-                    QAST::SVal.new( :value('GLOBAL') ),
-                    QAST::WVal.new( :value(self.generated-global) )
-                )
-            );
-            $context.add-fixup-and-deserialize-task(QAST::Stmt.new($global_install));
+            nqp::push(
+              @pre-deserialize,
+              self.IMPL-SETTING-LOADING-QAST($top-level, $setting-name)
+            ) if $setting-name ne 'NULL.c';
         }
+
+        $context.add-fixup-and-deserialize-task(
+          QAST::Stmt.new(
+            QAST::Op.new(:op<ifnull>,
+              QAST::Op.new(:op<getcurhllsym>,
+                QAST::SVal.new(:value<GLOBAL>)
+              ),
+              QAST::Op.new(:op<bindcurhllsym>,
+                QAST::SVal.new(:value<GLOBAL>),
+                QAST::WVal.new(:value(self.generated-global))
+              )
+            )
+          )
+        ) unless $!is-eval;
 
         # Compile into a QAST::CompUnit.
         $top-level.push(self.IMPL-TO-QAST($context));
@@ -690,39 +697,39 @@ class RakuAST::CompUnit
         self.add-phasers-to-code-object($!mainline.meta-object);
         self.add-phasers-handling-code($context, $top-level);
 
-        if $context.is-nested {
-            $!mainline.IMPL-FIXUP-DYNAMICALLY-COMPILED-BLOCK($!resolver, $context, $top-level);
-        }
+        $!mainline.IMPL-FIXUP-DYNAMICALLY-COMPILED-BLOCK(
+          $!resolver, $context, $top-level
+        ) if $context.is-nested;
 
-        if !$!precompilation-mode
-            && !$*INSIDE-EVAL
-            && +(@*MODULES // []) == 0
-            && self.find-lexical('&MAIN')
-        {
+        if nqp::not_i($!precompilation-mode)
+          && !$*INSIDE-EVAL
+          && +(@*MODULES // []) == 0
+          && self.find-lexical('&MAIN') {
+
             # Run the mainline before looking up &MAIN, since &MAIN only holds
             # a sub bound or assigned to it once the mainline has run.
             my $mainline-result := QAST::Node.unique('mainline_result');
-            my $run-main := QAST::Op.new(
-              :op('call'),
-              :name('&RUN-MAIN'),
-              QAST::Var.new(:name('&MAIN'), :scope('lexical')),
-              QAST::Var.new(:name($mainline-result), :scope('local'))
+            my $run-main := QAST::Op.new(:op<call>, :name<&RUN-MAIN>,
+              QAST::Var.new(:name<&MAIN>, :scope<lexical>),
+              QAST::Var.new(:name($mainline-result), :scope<local>)
             );
-            unless $!language-revision.Int < 2 {
-                $run-main.push(
-                  QAST::WVal.new( # $*IN as $*ARGSFILES
-                    value => True,
-                    :named('in-as-argsfiles')
-                  )
-                );
-            }
+
+            $run-main.push(
+              QAST::WVal.new( # $*IN as $*ARGSFILES
+                value => True,
+                :named('in-as-argsfiles')
+              )
+            ) unless $!language-revision.Int < 2;
+
             $top-level.set_children([
-                QAST::Op.new(
-                  :op('bind'),
-                  QAST::Var.new(:name($mainline-result), :scope('local'), :decl('var')),
-                  QAST::Stmts.new(|$top-level.list) # run the mainline and get its result
-                ),
-                $run-main
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name($mainline-result),
+                  :scope<local>, :decl<var>)
+                ,
+                # run the mainline and get its result
+                QAST::Stmts.new(|$top-level.list)
+              ),
+              $run-main
             ]);
         }
 
@@ -736,31 +743,37 @@ class RakuAST::CompUnit
         # stay late-bound and resolve through the forced outer context to
         # the caller's `$_`, `$/`, and `$?PACKAGE`. Mirrors legacy's
         # World.compile_in_context.
+
         my $outermost := $!is-eval && $context.is-nested
-            ?? self.IMPL-EVAL-WRAPPER-BLOCK($top-level)
-            !! $top-level;
+          ?? self.IMPL-EVAL-WRAPPER-BLOCK($top-level)
+          !! $top-level;
 
         $context.cleanup-orphan-stubs();
 
-        QAST::CompUnit.new:
-            $outermost,
-            :hll('Raku'),
-            :sc($!sc),
-            :is_nested($!is-eval == 2),
-            :code_ref_blocks($context.code-ref-blocks),
-            :compilation_mode($!precompilation-mode),
-            :pre_deserialize(@pre-deserialize),
-            :post_deserialize($context.post-deserialize()),
-            :repo_conflict_resolver(QAST::Op.new(
-                :op('callmethod'), :name('resolve_repossession_conflicts'),
-                self.get-implicit-lookups[0].IMPL-TO-QAST($context) )),
-            # If this unit is loaded as a module, we want it to automatically
-            # execute the mainline code above after all other initializations
-            # have occurred.
-            :load(QAST::Op.new(
-                :op('call'),
-                QAST::BVal.new( :value($outermost) ),
-            )),
+        QAST::CompUnit.new(
+          $outermost,
+          :hll<Raku>,
+          :sc($!sc),
+          :is_nested($!is-eval == 2),
+          :code_ref_blocks($context.code-ref-blocks),
+          :compilation_mode($!precompilation-mode),
+          :pre_deserialize(@pre-deserialize),
+          :post_deserialize($context.post-deserialize),
+          :repo_conflict_resolver(
+            QAST::Op.new(:op<callmethod>,
+              :name<resolve_repossession_conflicts>,
+              nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
+            )
+          ),
+          # If this unit is loaded as a module, we want it to automatically
+          # execute the mainline code above after all other initializations
+          # have occurred.
+          :load(
+            QAST::Op.new(:op<call>,
+              QAST::BVal.new(:value($outermost)),
+            )
+          )
+        )
     }
 
     method IMPL-EVAL-WRAPPER-BLOCK($inner) {

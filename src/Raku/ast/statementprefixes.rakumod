@@ -1265,8 +1265,13 @@ class RakuAST::StatementPrefix::Phaser::Keep
 {
     method type() { "KEEP" }
     method exit-handler() { True }
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $resolver.find-attach-target('block', :or-compunit).add-keep-phaser(self);
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $resolver.find-attach-target(
+          'block', :or-compunit
+        ).add-keep-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }
@@ -1286,7 +1291,7 @@ class RakuAST::StatementPrefix::Phaser::Pre
         #     foo
         # into
         #     X::Phaser::PrePost.new(:value(~foo)).throw unless foo
-        nqp::bindattr($obj, RakuAST::StatementPrefix, '$!blorst',
+        nqp::bindattr($obj,RakuAST::StatementPrefix,'$!blorst',
           RakuAST::Statement::Expression.new(
             expression => RakuAST::ApplyPostfix.new(
               operand => RakuAST::ApplyPostfix.new(
@@ -1301,7 +1306,9 @@ class RakuAST::StatementPrefix::Phaser::Pre
                       value => RakuAST::StrLiteral.new(
                         $condition
                           ?? nqp::hllizefor($condition, 'Raku')
-                          !! $blorst.origin ?? $blorst.origin.Str !! $blorst.DEPARSE
+                          !! $blorst.origin
+                            ?? $blorst.origin.Str
+                            !! $blorst.DEPARSE
                       )
                     )
                   )
@@ -1312,12 +1319,12 @@ class RakuAST::StatementPrefix::Phaser::Pre
               )
             ),
             condition-modifier => RakuAST::StatementModifier::Unless.new(
-              nqp::istype($blorst, RakuAST::Block)
+              nqp::istype($blorst,RakuAST::Block)
                 ?? RakuAST::ApplyPostfix.new(
                      operand => $blorst,
                      postfix => RakuAST::Call::Term.new
                    )
-                !! nqp::istype($blorst, RakuAST::Statement::Expression)
+                !! nqp::istype($blorst,RakuAST::Statement::Expression)
                   ?? $blorst.expression
                   !! $blorst
             )
@@ -1327,9 +1334,11 @@ class RakuAST::StatementPrefix::Phaser::Pre
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.blorst.IMPL-BEGIN($resolver, $context);
-
         self.IMPL-STUB-CODE($resolver, $context);
         Nil
     }
@@ -1345,8 +1354,9 @@ class RakuAST::StatementPrefix::Phaser::Post
 
     method new(RakuAST::Blorst $blorst, Str $condition?) {
         my $obj  := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::StatementPrefix::Phaser::HoistsStatement,
-          '$!original-blorst', $blorst);
+        nqp::bindattr($obj,RakuAST::StatementPrefix::Phaser::HoistsStatement,
+          '$!original-blorst',$blorst
+        );
 
         # The POST phaser needs extra code to get the required
         # functionality, so this converts a given
@@ -1414,9 +1424,11 @@ class RakuAST::StatementPrefix::Phaser::Post
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.blorst.IMPL-BEGIN($resolver, $context);
-
         self.IMPL-STUB-CODE($resolver, $context);
         Nil
     }
@@ -1428,8 +1440,14 @@ class RakuAST::StatementPrefix::Phaser::Undo
 {
     method type() { "UNDO" }
     method exit-handler() { True }
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $resolver.find-attach-target('block', :or-compunit).add-undo-phaser(self);
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $resolver.find-attach-target(
+          'block', :or-compunit
+        ).add-undo-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }

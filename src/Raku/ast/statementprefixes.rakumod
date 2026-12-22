@@ -632,13 +632,14 @@ class RakuAST::StatementPrefix::Wheneverable
         my str $name := '&' ~ nqp::uc(self.type);
         my $blorst   := self.blorst;
 
-        $name := $name ~ '-ONE-WHENEVER'
-          if $context.language-revision > 1
-          && self.IMPL-WHENEVER-COUNT == 1
-          && nqp::istype($blorst,RakuAST::Statement::Whenever)
-               || (nqp::istype($blorst,RakuAST::Block)
+        if $context.language-revision > 1
+          && self.IMPL-WHENEVER-COUNT == 1 {
+            $name := $name ~ '-ONE-WHENEVER'
+              if nqp::istype($blorst,RakuAST::Statement::Whenever)
+              || (nqp::istype($blorst,RakuAST::Block)
                     && $blorst.body.statement-list.single-last-whenever
                   );
+        }
 
         QAST::Op.new(:op<call>, :$name,
           self.IMPL-CLOSURE-QAST($context)
@@ -661,9 +662,14 @@ class RakuAST::StatementPrefix::Supply
 
     method type() { "supply" }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        self.IMPL-LOWER-ONE-EMIT();
-        nqp::findmethod(RakuAST::StatementPrefix::Blorst, 'PERFORM-BEGIN')(self, $resolver, $context)
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.IMPL-LOWER-ONE-EMIT;
+        nqp::findmethod(RakuAST::StatementPrefix::Blorst,'PERFORM-BEGIN')(
+          self, $resolver, $context
+        )
     }
 
     # A supply whose whole body is a single `emit EXPR` doesn't need the
@@ -671,25 +677,30 @@ class RakuAST::StatementPrefix::Supply
     # it to &SUPPLY-ONE-EMIT, whose tappable evaluates the block and emits
     # its return value, quitting on a thrown or failed evaluation.
     method IMPL-LOWER-ONE-EMIT() {
+
         unless self.IMPL-WHENEVER-COUNT {
             my $blorst := self.blorst;
             my $stmt;
-            if nqp::istype($blorst, RakuAST::Block) {
+            if nqp::istype($blorst,RakuAST::Block) {
                 my @stmts := $blorst.body.statement-list.code-statements;
-                $stmt := @stmts[0] if nqp::elems(@stmts) == 1;
+                $stmt := nqp::atpos(@stmts,0) if nqp::elems(@stmts) == 1;
             }
             else {
                 $stmt := $blorst;
             }
-            if nqp::istype($stmt, RakuAST::Statement::Expression)
-              && !$stmt.condition-modifier && !$stmt.loop-modifier {
+
+            if nqp::istype($stmt,RakuAST::Statement::Expression)
+              && !$stmt.condition-modifier
+              && !$stmt.loop-modifier {
                 my $call := $stmt.expression;
-                if nqp::istype($call, RakuAST::Call::Name)
+                if nqp::istype($call,RakuAST::Call::Name)
                   && $call.name.is-identifier
                   && $call.name.canonicalize eq 'emit'
                   && $call.args.IMPL-IS-ONE-POS-ARG {
                     $stmt.set-expression($call.args.arg-at-pos(0));
-                    nqp::bindattr_i(self, RakuAST::StatementPrefix::Supply, '$!one-emit', 1);
+                    nqp::bindattr_i(self,RakuAST::StatementPrefix::Supply,
+                      '$!one-emit',1
+                    );
                 }
             }
         }
@@ -698,10 +709,12 @@ class RakuAST::StatementPrefix::Supply
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         $!one-emit
-            ?? QAST::Op.new(
-                 :op<call>, :name('&SUPPLY-ONE-EMIT'), self.IMPL-CLOSURE-QAST($context)
-               )
-            !! nqp::findmethod(RakuAST::StatementPrefix::Wheneverable, 'IMPL-EXPR-QAST')(self, $context)
+          ?? QAST::Op.new(:op<call>, :name<&SUPPLY-ONE-EMIT>,
+               self.IMPL-CLOSURE-QAST($context)
+             )
+          !! nqp::findmethod(
+               RakuAST::StatementPrefix::Wheneverable,'IMPL-EXPR-QAST'
+             )(self, $context)
     }
 }
 
@@ -711,7 +724,10 @@ class RakuAST::StatementPrefix::Phaser
   is RakuAST::StatementPrefix {
     method dump-markers() { '🛸' }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 }
@@ -731,7 +747,7 @@ class RakuAST::StatementPrefix::Phaser::Sinky
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        self.get-implicit-lookups[0].IMPL-TO-QAST($context);
+        nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context);
     }
 }
 
@@ -748,52 +764,68 @@ class RakuAST::StatementPrefix::Phaser::Begin
     method IMPL-THUNK-RUNS-ONCE() { True }
 
     # Perform BEGIN-time evaluation.
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-STUB-CODE($resolver, $context);
 
-        self.blorst.propagate-sink(False) if nqp::istype(self.blorst, RakuAST::Block);
+        self.blorst.propagate-sink(False)
+          if nqp::istype(self.blorst,RakuAST::Block);
 
         self.IMPL-MARK-BEGIN-PERFORMED; # avoid infinite loop
         my $producer := self.meta-object;
+
         # Compile the block now, so an error in compiling it is reported
         # as itself rather than as a failure of running the BEGIN.
-        my $compstuff := nqp::getattr($producer, Code, '@!compstuff');
-        $compstuff[1]() if $compstuff;
+        my $compstuff := nqp::getattr($producer,Code,'@!compstuff');
+        nqp::atpos($compstuff,1)() if $compstuff;
+
         {
             CATCH {
                 my $ex := $resolver.convert-begin-time-exception($_);
                 self.IMPL-LOCATE-EXCEPTION($ex);
                 $ex.rethrow;
             }
-            nqp::bindattr(self, RakuAST::StatementPrefix::Phaser::Begin,
-              '$!value', self.IMPL-BOX-VM-VALUE($producer()));
-            nqp::bindattr_i(self, RakuAST::StatementPrefix::Phaser::Begin,
-              '$!has-value', 1);
+            nqp::bindattr(self,RakuAST::StatementPrefix::Phaser::Begin,
+              '$!value',self.IMPL-BOX-VM-VALUE($producer())
+            );
+            nqp::bindattr_i(self,RakuAST::StatementPrefix::Phaser::Begin,
+              '$!has-value',1
+            );
         }
         Nil
     }
 
-    method IMPL-EXTRA-BEGIN-TIME-DECLS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-EXTRA-BEGIN-TIME-DECLS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         if nqp::istype(self.blorst, RakuAST::Block) {
             []
         }
         else {
+
             # The scope's own declarations go in as what they hold, so the code
             # of a proto among them stays with the scope declaring it.
             my @decls;
-            for self.IMPL-UNWRAP-LIST($resolver.current-scope.generated-lexical-declarations) {
-                if nqp::istype($_, RakuAST::Code) && nqp::istype($_, RakuAST::CompileTimeValue) {
+            for $resolver.current-scope.generated-lexical-declarations {
+                if nqp::istype($_,RakuAST::Code)
+                  && nqp::istype($_,RakuAST::CompileTimeValue) {
                     my $value := $_.compile-time-value;
                     $context.ensure-sc($value);
-                    nqp::push(@decls, QAST::Var.new(:name($_.lexical-name), :scope<lexical>,
-                      :decl<static>, :$value));
+                    nqp::push(
+                      @decls,
+                      QAST::Var.new(:name($_.lexical-name), :scope<lexical>,
+                        :decl<static>, :$value)
+                    );
                 }
                 else {
-                    nqp::push(@decls, $_);
+                    nqp::push(@decls,$_);
                 }
             }
-            nqp::push(@decls, $_) for self.IMPL-SCOPE-OWNED-CODE-WITHIN;
-            nqp::push(@decls, $_) for self.IMPL-STATE-WITHIN;
+            nqp::push(@decls,$_) for self.IMPL-SCOPE-OWNED-CODE-WITHIN;
+            nqp::push(@decls,$_) for self.IMPL-STATE-WITHIN;
             @decls
         }
     }
@@ -825,19 +857,26 @@ class RakuAST::StatementPrefix::Phaser::Check
 
     method new(RakuAST::Blorst $blorst) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::StatementPrefix, '$!blorst', $blorst);
+        nqp::bindattr($obj,RakuAST::StatementPrefix,'$!blorst',$blorst);
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-STUB-CODE($resolver, $context);
         $resolver.find-attach-target('compunit').add-check-phaser(self);
         Nil
     }
 
-    method run(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $producer := RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(self, $resolver, $context);
-        nqp::bindattr(self, RakuAST::StatementPrefix::Phaser::Check, '$!value', $producer())
+    method run(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::StatementPrefix::Phaser::Check,'$!value',
+          RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(self, $resolver, $context)()
+        );
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
@@ -860,8 +899,10 @@ class RakuAST::StatementPrefix::Phaser::Init
 
     method new(RakuAST::Blorst $blorst) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::StatementPrefix, '$!blorst', $blorst);
-        nqp::bindattr($obj, RakuAST::StatementPrefix::Phaser::Init, '$!container', nqp::create(Scalar));
+        nqp::bindattr($obj,RakuAST::StatementPrefix,'$!blorst',$blorst);
+        nqp::bindattr($obj,RakuAST::StatementPrefix::Phaser::Init,
+          '$!container',nqp::create(Scalar)
+        );
         $obj
     }
 

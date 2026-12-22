@@ -1065,9 +1065,7 @@ class RakuAST::IMPL::VarLowering {
               || $block.IMPL-HAS-CONTROL-HANDLER {
                 0
             }
-            elsif nqp::elems($block.IMPL-UNWRAP-LIST(
-                    $block.generated-lexical-declarations
-                  )) {
+            elsif nqp::elems($block.generated-lexical-declarations) {
                 0
             }
             else {

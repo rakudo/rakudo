@@ -12,25 +12,25 @@ class RakuAST::StatementPrefix
                     'instead, set the mode on that node');
             }
         }
-        nqp::bindattr($obj, RakuAST::StatementPrefix, '$!blorst', $blorst);
+        nqp::bindattr($obj,RakuAST::StatementPrefix,'$!blorst',$blorst);
         $obj
     }
 
     method allowed-on-for-statement() { True }
 
     method IMPL-CALLISH-QAST(RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype($!blorst, RakuAST::Block) {
+        my $qast := $!blorst.IMPL-TO-QAST($context);
+
+        if nqp::istype($!blorst,RakuAST::Block) {
             $!blorst.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
-            QAST::Op.new( :op('call'), $!blorst.IMPL-TO-QAST($context) )
+            QAST::Op.new(:op<call>, $qast)
         }
         else {
-            $!blorst.IMPL-TO-QAST($context)
+            $qast
         }
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!blorst);
-    }
+    method visit-children(Code $visitor) { $visitor($!blorst) }
 }
 
 # The `do` statement prefix.
@@ -48,7 +48,10 @@ class RakuAST::StatementPrefix::Do
         self.IMPL-CALLISH-QAST($context)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 }
@@ -64,16 +67,17 @@ class RakuAST::StatementPrefix::Quietly
         self.blorst.apply-sink($is-sunk);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new(
-            :op('handle'),
-            self.IMPL-CALLISH-QAST($context),
-            'WARN',
-            QAST::Op.new( :op('resume'), QAST::Op.new( :op('exception') ) )
+        QAST::Op.new(:op<handle>,
+          self.IMPL-CALLISH-QAST($context),
+          'WARN', QAST::Op.new(:op<resume>, QAST::Op.new(:op<exception>))
         )
     }
 }
@@ -87,13 +91,15 @@ class RakuAST::StatementPrefix::CallMethod
     # default for these cases is False
     method allowed-on-for-statement() { False }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new(
-          :op('callmethod'), :name(self.type),
+        QAST::Op.new(:op<callmethod>, :name(self.type),
           self.IMPL-CALLISH-QAST($context),
         )
     }
@@ -156,35 +162,45 @@ role RakuAST::StatementPrefix::Thunky
 
     # A compilation of the prefix on its own declares the code and the state in
     # it that a scope around it declares too.
-    method IMPL-EXTRA-BEGIN-TIME-DECLS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-EXTRA-BEGIN-TIME-DECLS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my @decls := self.IMPL-SCOPE-OWNED-CODE-WITHIN;
-        nqp::push(@decls, $_) for self.IMPL-STATE-FOR-SCOPE-AROUND;
+        nqp::push(@decls,$_) for self.IMPL-STATE-FOR-SCOPE-AROUND;
         @decls
     }
 
     # The state in the prefix, which the scope around it declares.
     method IMPL-STATE-FOR-SCOPE-AROUND() { self.IMPL-STATE-WITHIN }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-STUB-CODE($resolver, $context);
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        if nqp::istype(self.blorst, RakuAST::Block) {
-            # Block, already has a meta-object.
+        # Block, already has a meta-object.
+        if nqp::istype(self.blorst,RakuAST::Block) {
             self.blorst.meta-object
         }
+
+        # Create code object with default empty signature.
         else {
-            # Create code object with default empty signature.
             my $signature := nqp::create(Signature);
-            nqp::bindattr($signature, Signature, '@!params', nqp::list());
+            nqp::bindattr($signature,Signature,'@!params',nqp::list);
             my $code := nqp::create(Code);
-            nqp::bindattr($code, Code, '$!signature', $signature);
+            nqp::bindattr($code,Code,'$!signature',$signature);
             $code
         }
     }
@@ -195,56 +211,67 @@ role RakuAST::StatementPrefix::Thunky
     # Gather the state variables the thunked statement declares, without
     # descending into a nested block, which keeps its own state.
     method IMPL-COLLECT-THUNK-STATE-DECLS($node, @decls) {
-        return Nil if nqp::istype($node, RakuAST::Block);
-        if nqp::istype($node, RakuAST::ImplicitDeclarations) {
-            for self.IMPL-UNWRAP-LIST($node.get-implicit-declarations()) -> $decl {
-                if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State)
-                    && $decl.is-simple-lexical-declaration {
-                    nqp::push(@decls, $decl);
+        unless nqp::istype($node, RakuAST::Block) {
+            if nqp::istype($node,RakuAST::ImplicitDeclarations) {
+                for $node.get-implicit-declarations -> $decl {
+                    nqp::push(@decls,$decl)
+                      if nqp::istype(
+                        $decl,RakuAST::VarDeclaration::Implicit::State
+                    ) && $decl.is-simple-lexical-declaration;
                 }
             }
+            $node.visit-children(-> $child {
+                self.IMPL-COLLECT-THUNK-STATE-DECLS($child, @decls) if nqp::isconcrete($child);
+            });
         }
-        $node.visit-children(-> $child {
-            self.IMPL-COLLECT-THUNK-STATE-DECLS($child, @decls) if nqp::isconcrete($child);
-        });
         Nil
     }
 
-    method IMPL-QAST-FORM-BLOCK(RakuAST::IMPL::QASTContext $context,
-            str :$blocktype, RakuAST::Expression :$expression) {
+    method IMPL-QAST-FORM-BLOCK(
+      RakuAST::IMPL::QASTContext $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
         if nqp::istype(self.blorst, RakuAST::Block) {
-            self.blorst.IMPL-QAST-FORM-BLOCK($context, :$blocktype, :$expression)
+            self.blorst.IMPL-QAST-FORM-BLOCK(
+              $context, :$blocktype, :$expression
+            )
         }
         else {
-            my $stmts := QAST::Stmts.new();
-            my $block := QAST::Block.new(
-                :blocktype('declaration_static'),
-                $stmts);
+            my $stmts := QAST::Stmts.new;
+            my $block := QAST::Block.new(:blocktype<declaration_static>,
+              $stmts
+            );
+
             # A frame's location comes from its first annotation, and only
             # a statement node carries one, so stamp the statements: with
             # no annotation a backtrace leaves the thunk's frame out. The
             # prefix node itself carries no origin; the thunked code does.
             self.blorst.IMPL-SET-NODE($stmts, :key);
-            if nqp::istype(self, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST(self.get-implicit-declarations()) -> $decl {
-                    if $decl.is-simple-lexical-declaration {
-                        nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
-                    }
+
+            if nqp::istype(self,RakuAST::ImplicitDeclarations) {
+                for self.get-implicit-declarations -> $decl {
+                    nqp::push($stmts,$decl.IMPL-QAST-DECL($context))
+                      if $decl.is-simple-lexical-declaration;
                 }
             }
-            if nqp::istype($expression, RakuAST::ImplicitDeclarations) {
-                for self.IMPL-UNWRAP-LIST($expression.get-implicit-declarations()) -> $decl {
-                    if nqp::istype($decl, RakuAST::VarDeclaration::Implicit::State) && $decl.is-simple-lexical-declaration {
-                        nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
-                    }
+
+            if nqp::istype($expression,RakuAST::ImplicitDeclarations) {
+                for $expression.get-implicit-declarations -> $decl {
+                    nqp::push($stmts,$decl.IMPL-QAST-DECL($context))
+                      if nqp::istype(
+                        $decl,RakuAST::VarDeclaration::Implicit::State
+                    ) && $decl.is-simple-lexical-declaration;
                 }
             }
             # Declare that state here. Left in the enclosing scope, its
             # p6stateinit never fires for the thunk call and `once` is skipped.
             if self.IMPL-THUNK-RUNS-ONCE {
-                self.IMPL-COLLECT-THUNK-STATE-DECLS(self.blorst, my @state-decls);
+                self.IMPL-COLLECT-THUNK-STATE-DECLS(
+                  self.blorst, my @state-decls
+                );
                 for @state-decls -> $decl {
-                    nqp::push($stmts, $decl.IMPL-QAST-DECL($context));
+                    nqp::push($stmts,$decl.IMPL-QAST-DECL($context));
                 }
             }
             $stmts.push(self.IMPL-QAST-NESTED-BLOCK-DECLS($context));
@@ -259,24 +286,23 @@ role RakuAST::StatementPrefix::Thunky
     }
 
     method IMPL-QAST-DECL-CODE(RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self.blorst, RakuAST::Block) {
-            # Block already, so we need add nothing.
-            QAST::Op.new( :op('null') )
-        }
-        else {
-            self.IMPL-QAST-BLOCK($context, :blocktype('declaration_static'))
-        }
+        nqp::istype(self.blorst, RakuAST::Block)
+             # Block already, so we need add nothing.
+          ?? QAST::Op.new(:op<null>)
+          !! self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>)
     }
 
-    # Since we thunk statements, we must not use their QAST directly anymore and instead
-    # generate a call to the block we created.
+    # Since we thunk statements, we must not use their QAST directly anymore
+    # and instead generate a call to the block we created.
     method IMPL-CALLISH-QAST(RakuAST::IMPL::QASTContext $context) {
-        if nqp::istype(self.blorst, RakuAST::Block) {
-            self.blorst.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
-            QAST::Op.new( :op('call'), self.blorst.IMPL-TO-QAST($context) )
+        my $blorst := self.blorst;
+
+        if nqp::istype($blorst, RakuAST::Block) {
+            $blorst.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
+            QAST::Op.new(:op<call>, $blorst.IMPL-TO-QAST($context))
         }
         else {
-            QAST::Op.new( :op('call'), self.IMPL-CLOSURE-QAST($context) )
+            QAST::Op.new(:op<call>, self.IMPL-CLOSURE-QAST($context))
         }
     }
 }
@@ -291,17 +317,19 @@ class RakuAST::StatementPrefix::Try
   does RakuAST::ImplicitLookups
 {
     method new(RakuAST::Blorst $blorst) {
+
         # A try block throws a Failure produced inside it, then catches it here,
         # rather than letting it leak out as a value (for example as the
-        # argument of a `return`). This is the runtime half of `use fatal`; it
-        # does not turn the block's compile-time worries into sorries the way
-        # `use fatal` does, so code that merely warns still compiles. An explicit
-        # `use fatal`/`no fatal` in the block sets its own flag and is left
-        # alone.
+        # argument of a `return`). This is the runtime half of `use fatal`;
+        # it does not turn the block's compile-time worries into sorries the
+        # way `use fatal` does, so code that merely warns still compiles.
+        # An explicit `use fatal`/`no fatal` in the block sets its own flag
+        # and is left alone.
         $blorst.set-fatalize-failures(True)
-          if nqp::istype($blorst, RakuAST::Block)
+          if nqp::istype($blorst,RakuAST::Block)
           && !nqp::isconcrete($blorst.fatal);
-        nqp::findmethod(RakuAST::StatementPrefix, 'new')(self, $blorst)
+
+        nqp::findmethod(RakuAST::StatementPrefix,'new')(self, $blorst)
     }
 
     method type() { "try" }
@@ -310,7 +338,10 @@ class RakuAST::StatementPrefix::Try
         self.blorst.apply-sink(False);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context
     }
 
@@ -325,68 +356,63 @@ class RakuAST::StatementPrefix::Try
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         # If it's a block that already has a CATCH handler, just run it.
         my $blorst := self.blorst;
-        if nqp::istype($blorst, RakuAST::Block) && $blorst.IMPL-HAS-CATCH-HANDLER {
+        if nqp::istype($blorst,RakuAST::Block)
+          && $blorst.IMPL-HAS-CATCH-HANDLER {
             self.IMPL-CALLISH-QAST($context)
         }
 
         # Otherwise, need to wrap it in exception handler logic.
         else {
             my $lookups := self.get-implicit-lookups;
-            my $nil     := $lookups[0].IMPL-TO-QAST($context);
-            my $bang    := $lookups[1].IMPL-TO-QAST($context);
-            my $Failure := $lookups[2].IMPL-TO-QAST($context);
+            my $nil     := nqp::atpos($lookups,0).IMPL-TO-QAST($context);
+            my $bang    := nqp::atpos($lookups,1).IMPL-TO-QAST($context);
+            my $Failure := nqp::atpos($lookups,2).IMPL-TO-QAST($context);
 
-            my $tmp := QAST::Node.unique('fatalizee');
-            my $qast := self.IMPL-CALLISH-QAST($context);
+            my str $name := QAST::Node.unique('fatalizee');
+            my $qast     := self.IMPL-CALLISH-QAST($context);
 
             # Success path puts Nil into $! and evaluates to the block.
-            my $success := QAST::Stmts.new(
-                :resultchild(0),
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :name($tmp), :scope('local'), :decl('var') ),
-                    $qast
+            my $success := QAST::Stmts.new(:resultchild(0),
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                  $qast
                 )
             );
+
             # A block result that is a Failure is sunk, so the block evaluates
             # to it without it going off later. Under an explicit `no fatal`
             # the block keeps soft Failures as values, so leave the result be.
-            unless nqp::istype($blorst, RakuAST::Block)
-              && nqp::isconcrete($blorst.fatal) && !$blorst.fatal {
-                $success.push(QAST::Op.new(
-                    :op('if'),
-                    QAST::Op.new(
-                        :op('istype'),
-                        QAST::Var.new( :name($tmp), :scope('local') ),
-                        $Failure,
-                    ),
-                    QAST::Op.new(
-                        :op('callmethod'), :name('sink'),
-                        QAST::Var.new( :name($tmp), :scope('local') )
-                    )
-                ));
-            }
-            QAST::Op.new(
-                :op('handle'),
-
-                QAST::Stmt.new(
-                    :resultchild(0),
-                    $success,
-                    QAST::Op.new( :op('p6store'), $bang, $nil )
+            $success.push(
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<istype>,
+                  QAST::Var.new(:$name, :scope<local>),
+                  $Failure,
                 ),
-
-                # On failure, capture the exception object into $!.
-                'CATCH', QAST::Stmts.new(
-                    QAST::Op.new(
-                        :op('p6store'),
-                        $bang,
-                        QAST::Op.new(
-                            :name<&EXCEPTION>, :op<call>,
-                            QAST::Op.new( :op('exception') )
-                        ),
-                    ),
-                    $nil
+                QAST::Op.new(:op<callmethod>, :name<sink>,
+                  QAST::Var.new(:$name, :scope<local>)
                 )
+              )
+            ) unless nqp::istype($blorst,RakuAST::Block)
+              && nqp::isconcrete($blorst.fatal)
+              && !$blorst.fatal;
+
+            QAST::Op.new(:op<handle>,
+              QAST::Stmt.new(:resultchild(0),
+                $success,
+                QAST::Op.new(:op<p6store>, $bang, $nil)
+              ),
+
+              # On failure, capture the exception object into $!.
+              'CATCH',
+              QAST::Stmts.new(
+                QAST::Op.new(:op<p6store>,
+                  $bang,
+                  QAST::Op.new(:op<call>, :name<&EXCEPTION>,
+                    QAST::Op.new(:op<exception>)
+                  ),
+                ),
+                $nil
+              )
             )
         }
     }
@@ -406,7 +432,9 @@ class RakuAST::StatementPrefix::Gather
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new( :op('call'), :name('&GATHER'), self.IMPL-CLOSURE-QAST($context) )
+        QAST::Op.new(:op<call>, :name<&GATHER>,
+          self.IMPL-CLOSURE-QAST($context)
+        )
     }
 }
 
@@ -423,10 +451,13 @@ class RakuAST::StatementPrefix::Blorst
 
     method apply-implicit-block-semantics(:$resolver, :$context) {
         self.blorst.set-fresh-variables(:match, :exception)
-          if nqp::istype(self.blorst, RakuAST::Block);
+          if nqp::istype(self.blorst,RakuAST::Block);
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.blorst.to-begin-time($resolver, $context);
         self.IMPL-STUB-CODE($resolver, $context);
         Nil
@@ -438,25 +469,30 @@ class RakuAST::StatementPrefix::Blorst
              RakuAST::Expression :$expression
     ) {
         if nqp::istype(self.blorst, RakuAST::Block) {
-            self.blorst.IMPL-QAST-FORM-BLOCK($context, :$blocktype, :$expression)
+            self.blorst.IMPL-QAST-FORM-BLOCK(
+              $context, :$blocktype, :$expression
+            )
         }
         else {
-            my $block := QAST::Block.new(
-              :blocktype('declaration_static'),
+            my $block := QAST::Block.new(:blocktype<declaration_static>,
               QAST::Stmts.new(
-                RakuAST::VarDeclaration::Implicit::Special.new(:name('$/')).IMPL-QAST-DECL($context),
-                RakuAST::VarDeclaration::Implicit::Special.new(:name('$!')).IMPL-QAST-DECL($context),
+                RakuAST::VarDeclaration::Implicit::Special.new(
+                  :name('$/')
+                ).IMPL-QAST-DECL($context),
+                RakuAST::VarDeclaration::Implicit::Special.new(
+                  :name('$!')
+                ).IMPL-QAST-DECL($context),
                 self.IMPL-QAST-NESTED-BLOCK-DECLS($context),
                 self.blorst.IMPL-TO-QAST($context)
-              ));
+              )
+            );
             $block.arity(0);
             $block
         }
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new(:op<call>,
-          :name('&' ~ nqp::uc(self.type)),
+        QAST::Op.new(:op<call>, :name('&' ~ nqp::uc(self.type)),
           self.IMPL-CLOSURE-QAST($context)
         )
     }
@@ -474,9 +510,15 @@ class RakuAST::StatementPrefix::Once
 
     method PRODUCE-IMPLICIT-DECLARATIONS() {
         my $state-name := QAST::Node.unique('once_');
-        nqp::bindattr_s(self, RakuAST::StatementPrefix::Once, '$!state-name', $state-name);
-        my $state-decl := RakuAST::VarDeclaration::Implicit::State.new($state-name, :sentinel);
-        nqp::bindattr(self, RakuAST::StatementPrefix::Once, '$!state-decl', $state-decl);
+        nqp::bindattr_s(self,RakuAST::StatementPrefix::Once,
+          '$!state-name',$state-name
+        );
+        my $state-decl := RakuAST::VarDeclaration::Implicit::State.new(
+          $state-name, :sentinel
+        );
+        nqp::bindattr(self,RakuAST::StatementPrefix::Once,
+          '$!state-decl', $state-decl
+        );
 
         [
             $state-decl
@@ -484,11 +526,13 @@ class RakuAST::StatementPrefix::Once
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+
         # A once in a sub in a role body reaches code generation before the
         # enclosing scope has produced this once's implicit state declaration,
         # so produce it now. The declaration itself is emitted afterwards, when
         # the block gathers its declarations.
         self.get-implicit-declarations unless nqp::isconcrete($!state-decl);
+
         # The state variable starts out holding a private sentinel. Testing
         # its value rather than nqp::p6stateinit makes the once fire exactly
         # once per clone of the frame that owns the variable, even when the
@@ -528,13 +572,12 @@ class RakuAST::StatementPrefix::Start
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $lookups := self.get-implicit-lookups;
-        my $qast := QAST::Op.new(
-            :op('callmethod'), :name('start'),
-            $lookups[0].IMPL-TO-QAST($context),
-            self.IMPL-CLOSURE-QAST($context)
+        my $qast := QAST::Op.new(:op<callmethod>, :name<start>,
+          nqp::atpos($lookups,0).IMPL-TO-QAST($context),
+          self.IMPL-CLOSURE-QAST($context)
         );
         unless $context.lang-version eq 'c' {
-            my $true := $lookups[1].IMPL-TO-QAST($context);
+            my $true := nqp::atpos($lookups,1).IMPL-TO-QAST($context);
             $true.named('report-broken-if-sunk');
             $qast.push($true);
         }
@@ -557,12 +600,14 @@ class RakuAST::StatementPrefix::Wheneverable
                     'instead, set the mode on that node');
             }
         }
-        nqp::bindattr($obj, RakuAST::StatementPrefix, '$!blorst', $blorst // RakuAST::Blorst);
+        nqp::bindattr($obj,RakuAST::StatementPrefix,
+          '$!blorst', $blorst // RakuAST::Blorst
+        );
         $obj
     }
 
     method replace-blorst(RakuAST::Blorst $blorst) {
-        nqp::bindattr(self, RakuAST::StatementPrefix, '$!blorst', $blorst);
+        nqp::bindattr(self,RakuAST::StatementPrefix,'$!blorst',$blorst);
     }
 
     method attach-target-names() {
@@ -570,31 +615,33 @@ class RakuAST::StatementPrefix::Wheneverable
     }
 
     method IMPL-WHENEVER-COUNT() {
-        nqp::isconcrete($!whenevers) ?? nqp::elems($!whenevers) !! 0;
+        nqp::isconcrete($!whenevers) && nqp::elems($!whenevers)
     }
 
     method IMPL-ADD-WHENEVER(RakuAST::Statement::Whenever $whenever) {
-        unless nqp::isconcrete($!whenevers) {
-            nqp::bindattr(self, RakuAST::StatementPrefix::Wheneverable, '$!whenevers', []);
-        }
-        nqp::push($!whenevers, $whenever);
+        nqp::push(
+          $!whenevers
+            // nqp::bindattr(self,RakuAST::StatementPrefix::Wheneverable,
+                 '$!whenevers',[]
+               ),
+          $whenever
+        )
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my str $name := '&' ~ nqp::uc(self.type);
         my $blorst   := self.blorst;
-        if $context.language-revision > 1 && self.IMPL-WHENEVER-COUNT == 1 {
-            if nqp::istype($blorst, RakuAST::Statement::Whenever) {
-                $name := $name ~ '-ONE-WHENEVER';
-            }
-            else {
-                $name := $name ~ '-ONE-WHENEVER'
-                  if nqp::istype($blorst, RakuAST::Block) && $blorst.body.statement-list.single-last-whenever;
-            }
-        }
 
-        QAST::Op.new(
-          :op<call>, :$name, self.IMPL-CLOSURE-QAST($context)
+        $name := $name ~ '-ONE-WHENEVER'
+          if $context.language-revision > 1
+          && self.IMPL-WHENEVER-COUNT == 1
+          && nqp::istype($blorst,RakuAST::Statement::Whenever)
+               || (nqp::istype($blorst,RakuAST::Block)
+                    && $blorst.body.statement-list.single-last-whenever
+                  );
+
+        QAST::Op.new(:op<call>, :$name,
+          self.IMPL-CLOSURE-QAST($context)
         )
     }
 }

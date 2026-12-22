@@ -906,7 +906,10 @@ class RakuAST::StatementPrefix::Phaser::Init
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         $resolver.find-attach-target('compunit').add-init-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
@@ -914,20 +917,26 @@ class RakuAST::StatementPrefix::Phaser::Init
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $container := $!container;
         $context.ensure-sc($container);
+
         # The cached result lives in a Scalar; hand back its value, not the
         # container itself, so `my $x = INIT $y` sees the value like the
         # unphased expression does. A block that bound nothing (e.g. it read a
         # variable not yet bound at INIT time) leaves a null, so map that to Mu
         # rather than leak a raw VMNull.
-        QAST::Op.new( :op<ifnull>,
-            QAST::Op.new( :op<decont>, QAST::WVal.new( :value($container) ) ),
-            QAST::WVal.new( :value(Mu) ) )
+        QAST::Op.new(:op<ifnull>,
+          QAST::Op.new(:op<decont>,
+            QAST::WVal.new(:value($container))
+          ),
+          QAST::WVal.new(:value(Mu))
+        )
     }
 
     method IMPL-CALLISH-QAST(RakuAST::IMPL::QASTContext $context) {
         my $block := self.meta-object;
         $context.ensure-sc($block);
-        QAST::Op.new( :op('call'), QAST::WVal.new(:value($block)))
+        QAST::Op.new(:op<call>,
+          QAST::WVal.new(:value($block))
+        )
     }
 }
 
@@ -946,19 +955,23 @@ class RakuAST::StatementPrefix::Phaser::Enter
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $resolver.find-attach-target('block', :or-compunit).add-enter-phaser(self);
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context) {
+        $resolver.find-attach-target(
+          'block', :or-compunit
+        ).add-enter-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 
     # The name of the lexical the enclosing scope declares for this
     # phaser's result, handed over when the scope takes the phaser.
-    method result-name() {
-        $!result-name
-    }
+    method result-name() { $!result-name }
 
     method set-result-name(str $name) {
-        nqp::bindattr_s(self, RakuAST::StatementPrefix::Phaser::Enter, '$!result-name', $name);
+        nqp::bindattr_s(self,RakuAST::StatementPrefix::Phaser::Enter,
+          '$!result-name',$name
+        );
         Nil
     }
 
@@ -969,12 +982,15 @@ class RakuAST::StatementPrefix::Phaser::Enter
     method IMPL-CALLISH-QAST(RakuAST::IMPL::QASTContext $context) {
         my $block := self.meta-object;
         $context.ensure-sc($block);
-        QAST::Op.new( :op('call'), QAST::WVal.new( :value($block) ) )
+        QAST::Op.new(:op<call>,
+          QAST::WVal.new(:value($block)) 
+        )
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        nqp::die("ENTER phaser not attached but result accessed") unless $!result-name;
-        QAST::Var.new(:name($!result-name), :scope<lexical>)
+        $!result-name
+          ?? QAST::Var.new(:name($!result-name), :scope<lexical>)
+          !! nqp::die("ENTER phaser not attached but result accessed")
     }
 }
 
@@ -987,8 +1003,13 @@ class RakuAST::StatementPrefix::Phaser::End
 
     method IMPL-THUNK-RUNS-ONCE() { True }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $resolver.find-attach-target('compunit').add-end-phaser(self.meta-object);
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $resolver.find-attach-target(
+          'compunit'
+        ).add-end-phaser(self.meta-object);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }
@@ -1003,22 +1024,24 @@ class RakuAST::StatementPrefix::Phaser::Quit
     # Like CATCH, QUIT takes the exception as its topic, so it needs a block.
     method new(RakuAST::Block $blorst) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::StatementPrefix, '$!blorst', $blorst);
+        nqp::bindattr($obj,RakuAST::StatementPrefix,'$!blorst',$blorst);
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         $resolver.find-attach-target('block').add-phaser("QUIT", self);
 
-        self.blorst.IMPL-SET-FIRED-BY-ITS-SCOPE;
-        self.blorst.set-needs-result(True);
-        self.blorst.set-nil-on-succeed();
-        self.blorst.set-topic-on-fallthrough();
+        my $blorst := self.blorst;
+        $blorst.IMPL-SET-FIRED-BY-ITS-SCOPE;
+        $blorst.set-needs-result(True);
+        $blorst.set-nil-on-succeed;
+        $blorst.set-topic-on-fallthrough;
     }
 
-    method meta-object() {
-        self.blorst.meta-object
-    }
+    method meta-object() { self.blorst.meta-object }
 }
 
 # base class for all other phasers that are connect to the current block
@@ -1026,9 +1049,14 @@ class RakuAST::StatementPrefix::Phaser::Block
   is RakuAST::StatementPrefix::Phaser::Sinky
   does RakuAST::StatementPrefix::Thunky
 {
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $target := $resolver.find-attach-target('block', :or-compunit);
-        $target.add-phaser(self.type, self, :has-exit-handler(self.exit-handler));
+        $target.add-phaser(
+          self.type, self, :has-exit-handler(self.exit-handler)
+        );
         self.IMPL-ATTACHED($target);
         self.IMPL-STUB-CODE($resolver, $context);
     }
@@ -1043,19 +1071,21 @@ class RakuAST::StatementPrefix::Phaser::Block
 # it is attached to declares the statement's variables, as it would for a
 # statement of its own.
 role RakuAST::StatementPrefix::Phaser::HoistsStatement {
+
     # The blorst as given, kept for the deparse and .raku of the phaser
     # once a block made around it has taken its place.
     has RakuAST::Blorst $!original-blorst;
 
     method original-blorst() {
-        $!original-blorst // nqp::getattr(self, RakuAST::StatementPrefix, '$!blorst')
+        $!original-blorst
+          // nqp::getattr(self,RakuAST::StatementPrefix,'$!blorst')
     }
 
     # The statement whose declarations the attach scope holds, or Mu for a
     # block, which keeps its own.
     method IMPL-HOISTED-STATEMENT() {
         my $blorst := self.original-blorst;
-        nqp::istype($blorst, RakuAST::Block) ?? Mu !! $blorst
+        nqp::istype($blorst,RakuAST::Block) ?? Mu !! $blorst
     }
 
     # An evaluated tree resolves the statement before the phaser attaches,
@@ -1063,31 +1093,40 @@ role RakuAST::StatementPrefix::Phaser::HoistsStatement {
     # declarations have their owner.
     method IMPL-ATTACHED(RakuAST::LexicalScope $target) {
         my $statement := self.IMPL-HOISTED-STATEMENT;
+
         if nqp::isconcrete($statement) {
-            $_.set-hoisted-to($target, :by-phaser) for $statement.IMPL-HOISTABLE-DECLARATIONS;
+            $_.set-hoisted-to($target, :by-phaser)
+              for $statement.IMPL-HOISTABLE-DECLARATIONS;
             $target.IMPL-DROP-DECLARATION-CACHES;
-            my $blorst := self.blorst;
-            $blorst.IMPL-DROP-DECLARATION-CACHES
-              if nqp::istype($blorst, RakuAST::LexicalScope);
+            self.blorst.IMPL-DROP-DECLARATION-CACHES
+              if nqp::istype(self.blorst,RakuAST::LexicalScope);
         }
         Nil
     }
 
     # A bound list's variables live in the frame binding them, which the
     # attach scope cannot reach.
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $statement := self.IMPL-HOISTED-STATEMENT;
+
         if nqp::isconcrete($statement) {
             $statement.visit-dfs: -> $node {
-                if nqp::istype($node, RakuAST::VarDeclaration::Signature)
-                  && nqp::isconcrete($node.initializer) && $node.initializer.is-binding {
-                    self.add-sorry($resolver.build-exception('X::Comp::AdHoc',
-                        payload => 'Cannot bind a list of variables in a ' ~ self.type
-                          ~ ' statement, only in a ' ~ self.type ~ ' block'));
+                if nqp::istype($node,RakuAST::VarDeclaration::Signature)
+                  && nqp::isconcrete($node.initializer)
+                  && $node.initializer.is-binding {
+                    my str $type := self.type;
+                    self.add-sorry(
+                      $resolver.build-exception('X::Comp::AdHoc',
+                        :payload("Cannot bind a list of variables in a $type statement, only in a $type block")
+                      )
+                    );
                     0
                 }
                 else {
-                    !nqp::istype($node, RakuAST::LexicalScope)
+                    nqp::not_i(nqp::istype($node,RakuAST::LexicalScope))
                 }
             }
         }
@@ -1105,34 +1144,44 @@ class RakuAST::StatementPrefix::Phaser::First
     # To give it return value semantics (my $once = FIRST unique-id),
     # we need to use two lexical state variables attached to the surrounding
     # (attach) block. Two are required because the return value of the FIRST
-    # blorst could very well be undefined, meaning that the truthiness (or even
-    # defined-ness) of the blorst's value cannot be used to record the 'triggered'
-    # state.
+    # blorst could very well be undefined, meaning that the truthiness (or
+    # even defined-ness) of the blorst's value cannot be used to record the
+    # 'triggered' # state.
     # Though we use two, only one's name needs to be remembered outside of the
     # synthetic AST generation in PERFORM-BEGIN.
     has str $!value-var-name;
 
-    # We do a lot of things like other RakuAST::StatementPrefix::Phaser::Block nodes,
-    # but being sinky isn't one of those things.
+    # We do a lot of things like other RakuAST::StatementPrefix::Phaser::Block
+    # nodes, but being sinky isn't one of those things.
     method propagate-sink(Bool $is-sunk) {
         self.blorst.apply-sink(False)
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-STUB-CODE($resolver, $context);
 
-        my $blorst := nqp::getattr(self, RakuAST::StatementPrefix, '$!blorst');
-        nqp::bindattr(self, RakuAST::StatementPrefix::Phaser::HoistsStatement,
-          '$!original-blorst', $blorst);
+        my $blorst := nqp::getattr(self,RakuAST::StatementPrefix,'$!blorst');
+        nqp::bindattr(self,RakuAST::StatementPrefix::Phaser::HoistsStatement,
+          '$!original-blorst',$blorst
+        );
 
-        my $True := RakuAST::Term::Name.new(RakuAST::Name.from-identifier('True'));
+        my $True := RakuAST::Term::Name.new(
+          RakuAST::Name.from-identifier('True')
+        );
 
         my $attach-block := $resolver.find-attach-target('block', :or-compunit);
         my $value-name := QAST::Node.unique('!first_block_value');
-        my $value-var := RakuAST::VarDeclaration::Implicit::State.new: $value-name;
+        my $value-var :=
+          RakuAST::VarDeclaration::Implicit::State.new($value-name);
+
         my $value-lookup := $value-var.generate-lookup;
         $attach-block.add-generated-lexical-declaration($value-var);
-        nqp::bindattr_s(self, RakuAST::StatementPrefix::Phaser::First, '$!value-var-name', $value-name);
+        nqp::bindattr_s(self,RakuAST::StatementPrefix::Phaser::First,
+          '$!value-var-name', $value-name
+        );
 
         # The blocks made here report the place of the FIRST code. A key
         # origin spares their statement lists a search for the key node.
@@ -1142,31 +1191,40 @@ class RakuAST::StatementPrefix::Phaser::First
               $origin.from, $origin.to, $origin.source
             );
         }
+
         my $as-block := -> $statement {
             my $block := $statement.as-block;
             if nqp::isconcrete($origin) {
-                $statement.set-origin($origin) unless nqp::isconcrete($statement.origin);
+                $statement.set-origin($origin)
+                  unless nqp::isconcrete($statement.origin);
                 $block.set-origin($origin);
                 $block.body.set-origin($origin);
                 $block.body.statement-list.set-origin($origin);
             }
             $block
         };
-        $blorst := $as-block($blorst) unless nqp::istype($blorst, RakuAST::Block);
-        $blorst := $as-block(RakuAST::Statement::Expression.new(
-            :expression(RakuAST::ApplyInfix.new:
-                :infix(RakuAST::Assignment.new(:item)),
-                :left($value-lookup),
-                :right(RakuAST::ApplyPostfix.new:
-                    :postfix(RakuAST::Call::Term.new),
-                    :operand($blorst))))); # 🛸 ... the actual FIRST code
+        $blorst := $as-block($blorst)
+          unless nqp::istype($blorst, RakuAST::Block);
+
+        $blorst := $as-block(
+          RakuAST::Statement::Expression.new(
+            :expression(RakuAST::ApplyInfix.new(
+              :infix(RakuAST::Assignment.new(:item)),
+              :left($value-lookup),
+              :right(RakuAST::ApplyPostfix.new(
+                :postfix(RakuAST::Call::Term.new),
+                :operand($blorst) # 🛸 ... the actual FIRST code
+              ))
+            ))
+          )
+        );
 
         $blorst.IMPL-BEGIN($resolver, $context);
-        nqp::bindattr(self, RakuAST::StatementPrefix, '$!blorst', $blorst);
+        nqp::bindattr(self,RakuAST::StatementPrefix,'$!blorst',$blorst);
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Var.new(:name($!value-var-name), :scope<lexical>);
+        QAST::Var.new(:name($!value-var-name), :scope<lexical>)
     }
 }
 
@@ -1190,8 +1248,13 @@ class RakuAST::StatementPrefix::Phaser::Leave
 {
     method type() { "LEAVE" }
     method exit-handler() { True }
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $resolver.find-attach-target('block', :or-compunit).add-leave-phaser(self);
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $resolver.find-attach-target(
+          'block', :or-compunit
+        ).add-leave-phaser(self);
         self.IMPL-STUB-CODE($resolver, $context);
     }
 }

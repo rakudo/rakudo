@@ -175,8 +175,8 @@ Such `RakuAST::Meta` elements have the methods:
 * `meta-object` - throws an exception if the element is in quasi state. In a
   non-quasi state, returns the meta-object that the node describes, producing
   and caching it if it has not already been produced.
-* `has-meta-object` - returns `True` if the meta-object has already been
-  produced, and `False` otherwise
+* `has-meta-object` - returns `1` if the meta-object has already been
+  produced, and `0` otherwise
 
 The production of the meta-object may entail the production of dependent
 meta-objects as a side-effect (for example, demanding the meta-object of a

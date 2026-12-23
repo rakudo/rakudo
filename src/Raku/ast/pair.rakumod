@@ -10,18 +10,18 @@ class RakuAST::FatArrow
   does RakuAST::ImplicitLookups
   does RakuAST::NamedArg
 {
-    has Str $.key;
+    has Str                 $.key;
     has RakuAST::Expression $.value;
 
     method new(Str :$key!, RakuAST::Expression :$value!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::FatArrow, '$!key', $key);
-        nqp::bindattr($obj, RakuAST::FatArrow, '$!value', $value);
+        nqp::bindattr($obj,RakuAST::FatArrow,'$!key',$key);
+        nqp::bindattr($obj,RakuAST::FatArrow,'$!value',$value);
         $obj
     }
 
     method set-key(Str $key) {
-        nqp::bindattr(self, RakuAST::FatArrow, '$!key', $key);
+        nqp::bindattr(self,RakuAST::FatArrow,'$!key',$key);
     }
 
     method named-arg-name() { $!key }
@@ -34,34 +34,31 @@ class RakuAST::FatArrow
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $pair-type :=
-          self.get-implicit-lookups[0].resolved-value;
+          nqp::atpos(self.get-implicit-lookups,0).resolved-value;
         my $key := $!key;
         $context.ensure-sc($key);
-        QAST::Op.new(
-            :op('callmethod'), :name('new'),
-            QAST::WVal.new( :value($pair-type) ),
-            QAST::WVal.new( :value($key) ),
-            $!value.IMPL-TO-QAST($context)
+        QAST::Op.new(:op<callmethod>, :name<new>,
+          QAST::WVal.new( :value($pair-type) ),
+          QAST::WVal.new( :value($key) ),
+          $!value.IMPL-TO-QAST($context)
         )
     }
 
     method IMPL-CAN-INTERPRET() { $!value.IMPL-CAN-INTERPRET }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.get-implicit-lookups[0].resolved-value.new(
+        nqp::atpos(self.get-implicit-lookups,0).resolved-value.new(
           $!key, $!value.IMPL-INTERPRET($ctx)
         )
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!value);
-    }
+    method visit-children(Code $visitor) { $visitor($!value) }
 }
 
 # The base of all colonpair like constructs that can be added to a name.
 role RakuAST::ColonPairish {
     method IMPL-QUOTE-VALUE($v) {
-        if nqp::istype($v, List) {
+        if nqp::istype($v,List) {
             # In bootstrap List may not be able to stringify yet
             my $list := RakuAST::Node.IMPL-UNWRAP-LIST($v);
             $v := '';
@@ -97,10 +94,12 @@ class RakuAST::ColonPair
 {
     has Str $.key;
 
-    method value() { nqp::die(self.HOW.name(self) ~ ' does not implement value') }
+    method value() {
+        nqp::die(self.HOW.name(self) ~ ' does not implement value');
+    }
 
     method set-key(Str $key) {
-        nqp::bindattr(self, RakuAST::ColonPair, '$!key', $key);
+        nqp::bindattr(self,RakuAST::ColonPair,'$!key',$key);
     }
 
     method named-arg-name() { $!key }
@@ -109,35 +108,40 @@ class RakuAST::ColonPair
 
     method properties() { OperatorProperties.postfix(':') }
 
-    method simple-compile-time-quote-value() { Nil }
+    method simple-compile-time-quote-value() { nqp::null }
 
     # Failure results are returned, not rethrown; callers decide, see
     # `IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW`. Value is memoized on the
     # node so side effects fire at most once.
-    method IMPL-EVAL-COLONPAIR-VALUE(RakuAST::Resolver $resolver,
-                                     RakuAST::IMPL::QASTContext $context) {
+    method IMPL-EVAL-COLONPAIR-VALUE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.simple-compile-time-quote-value
     }
 
     # `$Failure` is the caller's already-resolved Failure type, or
     # `nqp::null` during CORE setting bootstrap.
-    method IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW(RakuAST::Resolver $resolver,
-                                                RakuAST::IMPL::QASTContext $context,
-                                                Mu $Failure) {
+    method IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $Failure
+    ) {
         my $value := self.IMPL-EVAL-COLONPAIR-VALUE($resolver, $context);
-        $value.exception.throw
-            if !nqp::isnull($Failure) && nqp::istype($value, $Failure);
-        $value
+        nqp::not_i(nqp::isnull($Failure))
+          && nqp::istype($value,$Failure)
+          ?? $value.exception.throw
+          !! $value
     }
 
     method canonicalize() {
         my $value := self.simple-compile-time-quote-value;
-        $!key ~ (
-            $value
-                ?? self.IMPL-QUOTE-VALUE($value)
-                !! self.value.origin
-                    ?? self.value.origin.Str
-                    !! self.value.DEPARSE)
+        $!key ~ ($value
+          ?? self.IMPL-QUOTE-VALUE($value)
+          !! self.value.origin
+            ?? self.value.origin.Str
+            !! self.value.DEPARSE
+        )
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -145,23 +149,22 @@ class RakuAST::ColonPair
     }
 
     method IMPL-CREATE-PAIR(Str $key, Mu $value) {
-        my $Pair := self.get-implicit-lookups[0].resolved-value;
+        my $Pair := nqp::atpos(self.get-implicit-lookups,0).resolved-value;
         my $pair := nqp::create($Pair);
-        nqp::bindattr($pair, $Pair, '$!key', $key);
-        nqp::bindattr($pair, $Pair, '$!value', $value);
+        nqp::bindattr($pair,$Pair,'$!key',$key);
+        nqp::bindattr($pair,$Pair,'$!value',$value);
         $pair
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $pair-type :=
-          self.get-implicit-lookups[0].resolved-value;
+          nqp::atpos(self.get-implicit-lookups,0).resolved-value;
         my $key := $!key;
         $context.ensure-sc($key);
-        QAST::Op.new(
-            :op('callmethod'), :name('new'),
-            QAST::WVal.new( :value($pair-type) ),
-            QAST::WVal.new( :value($key) ),
-            self.IMPL-VALUE-QAST($context)
+        QAST::Op.new(:op<callmethod>, :name<new>,
+          QAST::WVal.new( :value($pair-type) ),
+          QAST::WVal.new( :value($key) ),
+          self.IMPL-VALUE-QAST($context)
         )
     }
 
@@ -215,7 +218,7 @@ class RakuAST::ColonPair::True
 {
     method new(Str $key) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ColonPair, '$!key', $key);
+        nqp::bindattr($obj,RakuAST::ColonPair,'$!key',$key);
         $obj
     }
 
@@ -240,13 +243,13 @@ class RakuAST::ColonPair::True
     method IMPL-VALUE-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := True;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 
     method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.get-implicit-lookups[0].resolved-value.new(
+        nqp::atpos(self.get-implicit-lookups,0).resolved-value.new(
           self.key, True
         )
     }
@@ -259,7 +262,7 @@ class RakuAST::ColonPair::False
 {
     method new(Str $key) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ColonPair, '$!key', $key);
+        nqp::bindattr($obj,RakuAST::ColonPair,'$!key',$key);
         $obj
     }
 
@@ -284,13 +287,13 @@ class RakuAST::ColonPair::False
     method IMPL-VALUE-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := False;
         $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        QAST::WVal.new(:$value)
     }
 
     method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.get-implicit-lookups[0].resolved-value.new(
+        nqp::atpos(self.get-implicit-lookups,0).resolved-value.new(
           self.key, False
         )
     }
@@ -305,8 +308,8 @@ class RakuAST::ColonPair::Number
 
     method new(Str :$key!, RakuAST::IntLiteral :$value) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ColonPair, '$!key', $key);
-        nqp::bindattr($obj, RakuAST::ColonPair::Number, '$!value', $value);
+        nqp::bindattr($obj,RakuAST::ColonPair,'$!key',$key);
+        nqp::bindattr($obj,RakuAST::ColonPair::Number,'$!value',$value);
         $obj
     }
 
@@ -316,14 +319,12 @@ class RakuAST::ColonPair::Number
         self.IMPL-CREATE-PAIR(self.key, $!value.value)
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!value);
-    }
+    method visit-children(Code $visitor) { $visitor($!value) }
 
     method IMPL-CAN-INTERPRET() { True }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.get-implicit-lookups[0].resolved-value.new(
+        nqp::atpos(self.get-implicit-lookups,0).resolved-value.new(
           self.key, $!value.IMPL-INTERPRET($ctx)
         )
     }
@@ -334,36 +335,33 @@ class RakuAST::ColonPair::Value
   is RakuAST::QuotePair
 {
     has RakuAST::Expression $.value;
-    has Mu  $!cached-value;
-    has int $!has-cached-value;
+    has Mu                  $!cached-value;
 
     method new(Str :$key!, RakuAST::Expression :$value!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ColonPair, '$!key', $key);
-        nqp::bindattr($obj, RakuAST::ColonPair::Value, '$!value', $value);
+        nqp::bindattr($obj,RakuAST::ColonPair,'$!key',$key);
+        nqp::bindattr($obj,RakuAST::ColonPair::Value,'$!value',$value);
+        nqp::bindattr($obj,RakuAST::ColonPair::Value,
+          '$!cached-value',nqp::null
+        );
         $obj
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!value);
-    }
-
-    # Memoise on $!cached-value/$!has-cached-value; treat the flag as the
-    # authoritative "is there a value" indicator so a legitimately falsy
-    # interpret result (`:foo(0)`, `:foo("")`) doesn't get re-evaluated.
-    method IMPL-CACHE-VALUE(Mu $value) {
-        nqp::bindattr(self, RakuAST::ColonPair::Value, '$!cached-value', $value);
-        nqp::bindattr_i(self, RakuAST::ColonPair::Value, '$!has-cached-value', 1);
-        $value
-    }
+    method visit-children(Code $visitor) { $visitor($!value) }
 
     # Never calls IMPL-INTERPRET, so callers that just need to introspect
     # (base canonicalize, adverb scanners) don't fire side effects.
     method simple-compile-time-quote-value() {
-        return $!cached-value if $!has-cached-value;
-        nqp::istype(self.value, RakuAST::QuotedString)
-            ?? self.IMPL-CACHE-VALUE(self.value.literal-value)
-            !! Nil
+        nqp::ifnull(
+          $!cached-value,
+          nqp::if(
+            nqp::istype(self.value,RakuAST::QuotedString),
+            nqp::bindattr(self,RakuAST::ColonPair::Value,
+              '$!cached-value',self.value.literal-value
+            ),
+            nqp::null
+          )
+        )
     }
 
     # Single source of truth for "interpret the value expression once and
@@ -371,54 +369,71 @@ class RakuAST::ColonPair::Value
     # is not IMPL-INTERPRET-able and a BEGIN-time evaluation is needed
     # (only IMPL-EVAL-COLONPAIR-VALUE has the resolver/context to do that).
     method IMPL-INTERPRETED-VALUE-OR-NIL() {
-        return $!cached-value if $!has-cached-value;
-        my $v := self.simple-compile-time-quote-value;
-        return $v if $!has-cached-value;
-        $!value.IMPL-CAN-INTERPRET
-            ?? self.IMPL-CACHE-VALUE($!value.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new))
-            !! Nil
+        nqp::ifnull(
+          $!cached-value,
+          nqp::ifnull(
+            self.simple-compile-time-quote-value,
+            nqp::if(
+              $!value.IMPL-CAN-INTERPRET,
+              nqp::bindattr(self,RakuAST::ColonPair::Value,
+                '$!cached-value',
+                $!value.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
+              ),
+              Nil
+            )
+          )
+        )
     }
 
     # Non-QuotedString values (`:foo['a','b']`, `:foo('a','b')`) need to
     # be interpreted so IMPL-QUOTE-VALUE can render the same `<a b>`
     # canonical form as `:foo<a b>`.
     method canonicalize() {
+        my int $has-value := nqp::not_i(nqp::isnull($!cached-value));
+
         # A name cannot wait for a heredoc body at the end of the line.
         RakuAST::Exception::TooComplex.new.throw
-          if !$!has-cached-value
+          if nqp::not_i($has-value)
           && nqp::isconcrete(RakuAST::Heredoc.IMPL-AWAITING-IN($!value));
+
         my $value := self.IMPL-INTERPRETED-VALUE-OR-NIL;
-        self.key ~ (
-            $!has-cached-value && nqp::isconcrete($value)
-                ?? self.IMPL-QUOTE-VALUE($value)
-                !! $!value.origin
-                    ?? $!value.origin.Str
-                    !! $!value.DEPARSE)
+        self.key
+          ~ ($has-value && nqp::isconcrete($value)
+              ?? self.IMPL-QUOTE-VALUE($value)
+              !! $!value.origin
+                ?? $!value.origin.Str
+                !! $!value.DEPARSE
+            )
     }
 
-    method IMPL-EVAL-COLONPAIR-VALUE(RakuAST::Resolver $resolver,
-                                     RakuAST::IMPL::QASTContext $context) {
-        my $value := self.IMPL-INTERPRETED-VALUE-OR-NIL;
-        return $value if $!has-cached-value;
-        # Not IMPL-INTERPRET-able; fall through to BEGIN-time evaluation.
-        # The CATCH re-attaches the colonpair's source location because
-        # IMPL-BEGIN-TIME-EVALUATE locates through the BeginTime type
-        # object it is dispatched on, which has no origin.
-        {
+    method IMPL-EVAL-COLONPAIR-VALUE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+
+        if nqp::eqaddr((my $value := self.IMPL-INTERPRETED-VALUE-OR-NIL),Nil) {
+            # Not IMPL-INTERPRET-able; fall through to BEGIN-time evaluation.
+            # The CATCH re-attaches the colonpair's source location because
+            # IMPL-BEGIN-TIME-EVALUATE locates through the BeginTime type
+            # object it is dispatched on, which has no origin.
             CATCH {
                 my $ex := $resolver.convert-begin-time-exception($_);
                 self.IMPL-LOCATE-EXCEPTION($ex);
                 $ex.rethrow;
             }
-            $value := RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(
-                $!value, $resolver, $context);
+
+            nqp::bindattr(self,RakuAST::ColonPair::Value,'$!cached-value',
+              RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(
+                $!value, $resolver, $context
+              )
+            )
         }
-        self.IMPL-CACHE-VALUE($value)
+        else {
+            $value
+        }
     }
 
-    method has-compile-time-value() {
-        $!value.has-compile-time-value
-    }
+    method has-compile-time-value() { $!value.has-compile-time-value }
 
     method maybe-compile-time-value() {
         self.IMPL-CREATE-PAIR(self.key, $!value.maybe-compile-time-value)
@@ -427,7 +442,7 @@ class RakuAST::ColonPair::Value
     method IMPL-CAN-INTERPRET() { $!value.IMPL-CAN-INTERPRET }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        self.get-implicit-lookups[0].resolved-value.new(
+        nqp::atpos(self.get-implicit-lookups,0).resolved-value.new(
           self.key, $!value.IMPL-INTERPRET($ctx)
         )
     }
@@ -441,12 +456,10 @@ class RakuAST::ColonPair::Variable
 
     method new(Str :$key!, RakuAST::Term :$value) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ColonPair, '$!key', $key);
-        nqp::bindattr($obj, RakuAST::ColonPair::Variable, '$!value', $value);
+        nqp::bindattr($obj,RakuAST::ColonPair,'$!key',$key);
+        nqp::bindattr($obj,RakuAST::ColonPair::Variable,'$!value',$value);
         $obj
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!value);
-    }
+    method visit-children(Code $visitor) { $visitor($!value) }
 }

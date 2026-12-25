@@ -1239,13 +1239,13 @@ my class List does Iterable does Positional { # declared in BOOTSTRAP
                         $tmp,
                         nqp::if(
                           nqp::can($tmp,'Str'),
-                          $tmp.Str,
+                          nqp::decont($tmp.Str),
                           nqp::box_s($tmp,Str)
                         )
                       )
                     )
                   ),
-                  nqp::push($strings,$tmp.Str)   # type object
+                  nqp::push($strings,nqp::decont($tmp.Str))   # type object
                 )
               )
             ),
@@ -1312,12 +1312,12 @@ my class List does Iterable does Positional { # declared in BOOTSTRAP
                     $tmp,
                     nqp::if(
                       nqp::can($tmp,'Str'),
-                      $tmp.Str,
+                      nqp::decont($tmp.Str),
                       nqp::box_s($tmp,Str)
                     )
                   ))
                 ),
-                nqp::push(strings,$tmp.Str)    # type object
+                nqp::push(strings,nqp::decont($tmp.Str))    # type object
               )
             )
           ),

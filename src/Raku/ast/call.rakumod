@@ -1845,7 +1845,7 @@ class RakuAST::Call::TermAsMethod
     ) {
         my $obj := nqp::create(self);
 
-        nqp::bindattr($obj, RakuAST::Call::TermAsMethod, '$!callee', $callee);
+        nqp::bindattr($obj,RakuAST::Call::TermAsMethod,'$!callee',$callee);
         $obj.replace-args($args // RakuAST::ArgList.new);
 
         $obj.set-dispatcher($dispatch);
@@ -1853,54 +1853,51 @@ class RakuAST::Call::TermAsMethod
     }
 
     method can-be-used-with-hyper() { True }
+    method default-operator-properties() { self.default-properties('.&') }
 
     method visit-children(Code $visitor) {
         $visitor($!callee);
         $visitor(self.args);
     }
 
-    method default-operator-properties() { self.default-properties('.&') }
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $invocant-qast
+    ) {
+        my str $dispatcher := self.dispatcher;
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        my $dispatcher := self.dispatcher;
-
-        my $call := $dispatcher
-            ?? QAST::Op.new(
-                :op('callmethod'),
-                :name($dispatcher),
-                $invocant-qast,
-                QAST::SVal.new( :value('dispatch:<var>')),
-                $!callee.IMPL-EXPR-QAST($context),
-            )
-            !! QAST::Op.new(
-                :op('callmethod'),
-                :name('dispatch:<var>'),
-                $invocant-qast,
-                $!callee.IMPL-EXPR-QAST($context),
+        my $qast := $dispatcher
+          ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
+               $invocant-qast,
+               QAST::SVal.new(:value('dispatch:<var>'))
+             )
+          !! QAST::Op.new(:op<callmethod>, :name('dispatch:<var>'),
+               $invocant-qast
             );
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+
+        $qast.push($!callee.IMPL-EXPR-QAST($context));
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $dispatcher := self.dispatcher;
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operand-qast
+    ) {
+        my str $dispatcher := self.dispatcher;
 
-        my $call := $dispatcher
-            ?? QAST::Op.new:
-                :op('callmethod'), :name('dispatch:<hyper>'),
-                $operand-qast,
-                $!callee.IMPL-EXPR-QAST($context),
-                QAST::SVal.new( :value($dispatcher) ),
-                QAST::SVal.new( :value('dispatch:<var>') ),
-                $!callee.IMPL-EXPR-QAST($context)
-            !! QAST::Op.new:
-                :op('callmethod'), :name('dispatch:<hyper>'),
-                $operand-qast,
-                $!callee.IMPL-EXPR-QAST($context),
-                QAST::SVal.new( :value('dispatch:<var>') ),
-                $!callee.IMPL-EXPR-QAST($context);
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+        my $qast := QAST::Op.new(:op<callmethod>, :name('dispatch:<hyper>'),
+          $operand-qast,
+          $!callee.IMPL-EXPR-QAST($context)
+        );
+
+        $qast.push(QAST::SVal.new(:value($dispatcher))) if $dispatcher;
+        $qast.push(QAST::SVal.new(:value('dispatch:<var>')));
+        $qast.push($!callee.IMPL-EXPR-QAST($context));
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 }
 
@@ -1913,7 +1910,7 @@ class RakuAST::Stub
 
     method new(RakuAST::ArgList :$args) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Stub, '$!args', $args);
+        nqp::bindattr($obj,RakuAST::Stub,'$!args',$args);
         $obj
     }
 
@@ -1921,13 +1918,16 @@ class RakuAST::Stub
         $visitor($!args) if nqp::isconcrete($!args);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # A stub in the setting mentions X::StubCode before that class is
         # declared, so the begin time resolution of the implicit lookup
         # comes up empty. Retry now that the whole compilation unit has
         # been parsed, so the emitted code carries the resolved type
         # rather than a run time package walk from GLOBAL.
-        my $lookup := self.get-implicit-lookups[0];
+        my $lookup := nqp::atpos(self.get-implicit-lookups,0);
         $lookup.PERFORM-CHECK($resolver, $context) unless $lookup.is-resolved;
         True
     }
@@ -1937,21 +1937,20 @@ class RakuAST::Stub
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $qast := QAST::Op.new(
-          :op<callmethod>, :name<new>,
-          self.get-implicit-lookups[0].IMPL-TO-QAST($context)
+        my $qast := QAST::Op.new(:op<callmethod>, :name<new>,
+          nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
         );
+
         if $!args {
             my @args := self.IMPL-UNWRAP-LIST($!args.args);
             if nqp::elems(@args) {
-                my $value := @args[0].IMPL-TO-QAST($context);
+                my $value := nqp::atpos(@args,0).IMPL-TO-QAST($context);
                 $value.named("message");
-                nqp::push($qast, $value);
+                nqp::push($qast,$value);
             }
         }
 
-        QAST::Op.new(
-          :op<callstatic>, :name('&' ~ self.IMPL-FUNC-NAME),
+        QAST::Op.new(:op<callstatic>, :name('&' ~ self.IMPL-FUNC-NAME),
           $qast
         )
     }
@@ -1965,11 +1964,12 @@ class RakuAST::Stub::Fail
     method name() { '...' }
     method IMPL-FUNC-NAME() { 'fail' }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $routine := $resolver.find-attach-target('routine');
-        if $routine {
-            $routine.set-may-use-return(True);
-        }
+        $routine.set-may-use-return(True) if $routine;
     }
 }
 

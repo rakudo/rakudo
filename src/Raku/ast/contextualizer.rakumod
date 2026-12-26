@@ -7,14 +7,13 @@ class RakuAST::Contextualizer
 
     method new(RakuAST::Contextualizable $target) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Contextualizer, '$!target', $target);
+        nqp::bindattr($obj,RakuAST::Contextualizer,'$!target',$target);
         $obj
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        QAST::Op.new(
-            :op('callmethod'), :name(self.IMPL-METHOD),
-            $!target.IMPL-TO-QAST($context)
+        QAST::Op.new(:op<callmethod>, :name(self.IMPL-METHOD),
+          $!target.IMPL-TO-QAST($context)
         )
     }
 
@@ -25,9 +24,7 @@ class RakuAST::Contextualizer
         $!target.IMPL-INTERPRET($ctx)."$method"()
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!target);
-    }
+    method visit-children(Code $visitor) { $visitor($!target) }
 }
 
 # The item contextualizer.

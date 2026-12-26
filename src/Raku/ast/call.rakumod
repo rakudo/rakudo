@@ -222,6 +222,9 @@ class RakuAST::ArgList
                   !! $arg.IMPL-TO-QAST($context))
             }
         }
+
+        # Return for convenience
+        $target
     }
 
     method IMPL-IS-ONE-POS-ARG() {
@@ -945,21 +948,25 @@ class RakuAST::Call::Term
 
     method IMPL-POSTFIX-QAST(
       RakuAST::IMPL::QASTContext $context,
-                              Mu $qast) {
-        my $call := QAST::Op.new(:op<call>, $qast);
-        self.args.IMPL-ADD-QAST-ARGS($context, $call, :native-pairing);
-        $call
+                              Mu $qast
+    ) {
+        self.args.IMPL-ADD-QAST-ARGS(
+          $context,
+          QAST::Op.new(:op<call>, $qast),
+          :native-pairing
+        )
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
       RakuAST::IMPL::QASTContext $context,
                               Mu $qast
     ) {
-        my $call := QAST::Op.new(:op<call>, :name<&METAOP_HYPER_CALL>,
-           $qast,
-        );
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+        self.args.IMPL-ADD-QAST-ARGS(
+          $context,
+          QAST::Op.new(:op<call>, :name<&METAOP_HYPER_CALL>,
+            $qast
+          )
+        )
     }
 
     method IMPL-CAN-INTERPRET() { self.args.IMPL-CAN-INTERPRET }
@@ -1236,8 +1243,8 @@ class RakuAST::Call::Method
         else {
             nqp::die('Qualified method calls NYI');
         }
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $call)
     }
 
     method IMPL-CAN-INTERPRET() {
@@ -1393,21 +1400,21 @@ class RakuAST::Call::QuotedMethod
         );
         my str $dispatcher := self.dispatcher;
 
-        my $qast := $dispatcher
-          ?? $dispatcher eq 'dispatch:<!>'
-            ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
-                 $invocant-qast,
-                 $name-qast,
-                 QAST::WVal.new(:value($!package))
-               )
-            !! QAST::Op.new(:op<callmethod>, :name($dispatcher),
-                 $invocant-qast,
-                 $name-qast
-               )
-          !! QAST::Op.new(:op<callmethod>, $invocant-qast, $name-qast);
-
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS(
+          $context,
+          $dispatcher
+            ?? $dispatcher eq 'dispatch:<!>'
+              ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                   $invocant-qast,
+                   $name-qast,
+                   QAST::WVal.new(:value($!package))
+                 )
+              !! QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                   $invocant-qast,
+                   $name-qast
+                 )
+            !! QAST::Op.new(:op<callmethod>, $invocant-qast, $name-qast)
+        )
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1438,8 +1445,8 @@ class RakuAST::Call::QuotedMethod
               $name-qast
             );
         }
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1579,8 +1586,7 @@ class RakuAST::Call::PrivateMethod
                       QAST::WVal.new(:value($meth)),
                       $invocant-qast
                     );
-                    self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-                    return $qast;
+                    return self.args.IMPL-ADD-QAST-ARGS($context, $qast);
                 }
                 else {
                     nqp::die( "Private method $name not found on "
@@ -1609,8 +1615,7 @@ class RakuAST::Call::PrivateMethod
             );
         }
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1639,8 +1644,7 @@ class RakuAST::Call::PrivateMethod
               !! QAST::WVal.new(:value($context.ensure-sc($package)))
         );
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1668,11 +1672,12 @@ class RakuAST::Call::MetaMethod
       RakuAST::IMPL::QASTContext $context,
                               Mu $invocant-qast
     ) {
-        my $qast := QAST::Op.new(:op<p6callmethodhow>, :name($!name),
-          $invocant-qast
-        );
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS(
+          $context,
+          QAST::Op.new(:op<p6callmethodhow>, :name($!name),
+            $invocant-qast
+          )
+        )
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1781,19 +1786,19 @@ class RakuAST::Call::NameAsMethod
           !! self.IMPL-CALLEE-QAST($context);
         my str $dispatcher := self.dispatcher;
 
-        my $qast := $dispatcher
-          ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
-               $invocant-qast,
-               QAST::SVal.new(:value('dispatch:<var>')),
-               $name-qast
-            )
-          !! QAST::Op.new(:op<call>,
-               $name-qast,
-               $invocant-qast
-            );
-
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS(
+          $context,
+          $dispatcher
+            ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                 $invocant-qast,
+                 QAST::SVal.new(:value('dispatch:<var>')),
+                 $name-qast
+              )
+            !! QAST::Op.new(:op<call>,
+                 $name-qast,
+                 $invocant-qast
+              )
+        )
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1828,8 +1833,7 @@ class RakuAST::Call::NameAsMethod
         $qast.push(QAST::SVal.new(:value('dispatch:<var>')));
         $qast.push($name-again);
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1877,8 +1881,7 @@ class RakuAST::Call::TermAsMethod
 
         $qast.push($!callee.IMPL-EXPR-QAST($context));
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1896,8 +1899,7 @@ class RakuAST::Call::TermAsMethod
         $qast.push(QAST::SVal.new(:value('dispatch:<var>')));
         $qast.push($!callee.IMPL-EXPR-QAST($context));
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
-        $qast
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 

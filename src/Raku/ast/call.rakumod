@@ -208,46 +208,56 @@ class RakuAST::ArgList
     }
 
     method IMPL-IS-ONE-POS-ARG() {
-        nqp::elems($!args) == 1 &&
-            !nqp::istype($!args[0], RakuAST::NamedArg) &&
-            !self.IMPL-IS-FLATTENING($!args[0])
+        my $args := $!args;
+        nqp::iseq_i(nqp::elems($args),1)
+          && nqp::not_i(nqp::istype(nqp::atpos($args,0),RakuAST::NamedArg))
+          && !self.IMPL-IS-FLATTENING(nqp::atpos($args,0))
     }
 
     method IMPL-IS-FLATTENING(RakuAST::Node $arg) {
-        nqp::istype($arg, RakuAST::ApplyPrefix) &&
-            nqp::istype($arg.prefix, RakuAST::Prefix) &&
-            $arg.prefix.operator eq '|' &&
-            !$arg.IMPL-PRIMED
+        nqp::istype($arg,RakuAST::ApplyPrefix)
+          && nqp::istype((my $prefix := $arg.prefix),RakuAST::Prefix)
+          && $prefix.operator eq '|'
+          && !$arg.IMPL-PRIMED
     }
 
     method IMPL-CAN-INTERPRET() {
-        for $!args -> $arg {
-            if self.IMPL-IS-FLATTENING($arg) {
-                # Flattening args not implemented in the interpreter
-                # (possible, maybe some ordering subtleties).
-                return False;
-            }
-            elsif nqp::istype($arg, RakuAST::NamedArg) {
-                return False unless $arg.named-arg-value.IMPL-CAN-INTERPRET;
-            }
-            else {
-                return False unless $arg.IMPL-CAN-INTERPRET;
-            }
-        }
-        True
+        my @args := $!args;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || self.IMPL-IS-FLATTENING(my $arg := nqp::atpos(@args,$i))
+            || (nqp::istype($arg,RakuAST::NamedArg)
+                 && !$arg.named-arg-value.IMPL-CAN-INTERPRET)
+            || !$arg.IMPL-CAN-INTERPRET,
+          nqp::null
+        );
+
+        nqp::iseq_i($i,$n)
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         my @pos;
         my %named;
-        for $!args -> $arg {
-            if nqp::istype($arg, RakuAST::NamedArg) {
-                %named{$arg.named-arg-name} := $arg.named-arg-value.IMPL-INTERPRET($ctx);
-            }
-            else {
-                nqp::push(@pos, $arg.IMPL-INTERPRET($ctx));
-            }
-        }
+
+        my @args := $!args;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::if(
+            nqp::istype((my $arg := nqp::atpos(@args,$i)),RakuAST::NamedArg),
+            nqp::bindkey(
+              %named,
+              $arg.named-arg-name,
+              $arg.named-arg-value.IMPL-INTERPRET($ctx)
+            ),
+            nqp::push(@pos,$arg.IMPL-INTERPRET($ctx))
+          )
+        );
+
         [@pos, %named]
     }
 
@@ -255,16 +265,29 @@ class RakuAST::ArgList
     # value, or the argument itself. One without such a value may be a lexical
     # in grouping parentheses, as in `:coerce(&foo)`, so look through those.
     method IMPL-ARG-COMPILE-TIME-SOURCE(Mu $arg) {
-        my $expr := nqp::istype($arg, RakuAST::NamedArg) ?? $arg.named-arg-value !! $arg;
-        return $expr if $expr.has-compile-time-value;
-        while nqp::istype($expr, RakuAST::Circumfix::Parentheses)
-          && nqp::istype($expr.semilist, RakuAST::SemiList)
-          && $expr.semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement := self.IMPL-UNWRAP-LIST($expr.semilist.statements)[0];
-            last if nqp::isconcrete($statement.condition-modifier)
-                 || nqp::isconcrete($statement.loop-modifier);
-            $expr := $statement.expression;
+        my $expr := nqp::istype($arg,RakuAST::NamedArg)
+          ?? $arg.named-arg-value
+          !! $arg;
+
+        unless $expr.has-compile-time-value {
+            nqp::while(
+              nqp::istype($expr,RakuAST::Circumfix::Parentheses)
+                && nqp::istype(
+                     (my $semilist := $expr.semilist),RakuAST::SemiList
+                   )
+                && $semilist.IMPL-IS-SINGLE-EXPRESSION
+#                && nqp::isconcrete(my $first := $semilist.first-statement)
+&& nqp::isconcrete(  # XXX needs ::SemiList.first-statement
+  my $first := self.IMPL-UNWRAP-LIST($expr.semilist.statements)[0]
+)
+                && nqp::not_i(
+                     nqp::isconcrete($first.condition-modifier)
+                       || nqp::isconcrete($first.loop-modifier)
+                   ),
+              ($expr := $first.expression)
+            );
         }
+
         $expr
     }
 

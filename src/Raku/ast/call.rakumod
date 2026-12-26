@@ -939,40 +939,36 @@ class RakuAST::Call::Term
         $obj
     }
 
-    method visit-children(Code $visitor) {
-        $visitor(self.args);
-    }
-
+    method visit-children(Code $visitor) { $visitor(self.args) }
     method default-operator-properties() { OperatorProperties.postfix('()') }
-
     method can-be-used-with-hyper() { True }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $callee-qast) {
-        my $call := QAST::Op.new( :op('call'), $callee-qast );
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast) {
+        my $call := QAST::Op.new(:op<call>, $qast);
         self.args.IMPL-ADD-QAST-ARGS($context, $call, :native-pairing);
         $call
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $call := QAST::Op.new(
-            :op<call>,
-            :name('&METAOP_HYPER_CALL'),
-            $operand-qast,
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        my $call := QAST::Op.new(:op<call>, :name<&METAOP_HYPER_CALL>,
+           $qast,
         );
         self.args.IMPL-ADD-QAST-ARGS($context, $call);
         $call
     }
 
-    method IMPL-CAN-INTERPRET() {
-        self.args.IMPL-CAN-INTERPRET
-    }
+    method IMPL-CAN-INTERPRET() { self.args.IMPL-CAN-INTERPRET }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx, Code $operand) {
-        my $code := $operand();
-        my @args := self.args.IMPL-INTERPRET($ctx);
-        my @pos := @args[0];
-        my %named := @args[1];
-        $code(|@pos, |%named)
+        my @args  := self.args.IMPL-INTERPRET($ctx);
+        my @pos   := nqp::atpos(@args,0);
+        my %named := nqp::atpos(@args,1);
+        $operand()(|@pos, |%named)
     }
 }
 
@@ -983,36 +979,38 @@ class RakuAST::Call::Methodish
 {
     has str $!dispatcher;
 
-    # Whether the result may come from foreign code and so needs hllize
-    method IMPL-HLLIZE-RESULT() { 1 }
-
-    # Set when the optimize pass has marked a `.=` call on the topic for inlining
-    # the method-call-and-assign dispatcher away.
+    # Set when the optimize pass has marked a `.=` call on the topic for
+    # inlining the method-call-and-assign dispatcher away.
     has int $!inline;
 
-    # expected to be '.?' | '.+' | '.*' | '.=' but custom ones will be codegenned also
+    # Expected to be '.?' | '.+' | '.*' | '.=' but custom ones will be
+    # codegenned also
     method set-dispatcher($dispatch) {
-        nqp::bindattr_s(self, RakuAST::Call::Methodish, '$!dispatcher',
-          $dispatch && $dispatch ne '.' ?? "dispatch:<$dispatch>" !! ""
+        nqp::bindattr_s(self, RakuAST::Call::Methodish,
+          '$!dispatcher',$dispatch && $dispatch ne '.'
+            ?? "dispatch:<$dispatch>"
+            !! ""
         );
     }
     method dispatcher() { $!dispatcher // "" }
     method dispatch() {
         $!dispatcher
-          ?? nqp::substr($!dispatcher, 10, nqp::chars($!dispatcher) - 11)
+          ?? nqp::substr($!dispatcher,10,nqp::chars($!dispatcher) - 11)
           !! ""
     }
 
+    # Whether the result may come from foreign code and so needs hllize
+    method IMPL-HLLIZE-RESULT() { 1 }
+    method IMPL-PRIMES() { 3 }
+
     method IMPL-SET-INLINE() {
-        nqp::bindattr_i(self, RakuAST::Call::Methodish, '$!inline', 1)
+        nqp::bindattr_i(self,RakuAST::Call::Methodish,'$!inline',1)
     }
     method IMPL-INLINE() { $!inline }
 
     method default-properties(str $default) {
         OperatorProperties.postfix(self.dispatch || $default)
     }
-
-    method IMPL-PRIMES() { 3 }
 }
 
 # A call to a method identified by a name. Some names (like WHAT and HOW) are
@@ -1034,7 +1032,6 @@ class RakuAST::Call::Method
 
         nqp::bindattr($obj, RakuAST::Call::Method, '$!name', $name);
         $obj.replace-args($args // RakuAST::ArgList.new);
-
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1045,11 +1042,12 @@ class RakuAST::Call::Method
     }
 
     method default-operator-properties() { self.default-properties(".") }
+    method can-be-used-with-hyper() { True }
 
     method macroish() {
         $!name.is-identifier
           && (my $name := $!name.canonicalize)
-          && nqp::istrue(self.IMPL-SPECIAL-OP($name))
+          && self.IMPL-SPECIAL-OP($name)
     }
 
     # A special op like .WHAT is a primitive op on the value itself, so
@@ -1061,25 +1059,24 @@ class RakuAST::Call::Method
         if $!name {
             my @parts := nqp::clone($!name.IMPL-UNWRAP-LIST($!name.parts));
             @parts.pop;
-            if @parts {
-                @lookups.push:
-                    RakuAST::Type::Simple.new: RakuAST::Name.new: |@parts;
-            }
+            @lookups.push(
+              RakuAST::Type::Simple.new(RakuAST::Name.new(|@parts))
+            ) if nqp::elems(@parts);
         }
         @lookups
     }
 
     method IMPL-SPECIAL-OP(str $name) {
         my constant SPECIAL-OPS := nqp::hash(
-            'WHAT',     'what',
-            'HOW',      'how',
-            'WHO',      'who',
-            'WHERE',    'where',
-            'VAR',      'p6var',
-            'REPR',     'p6reprname',
-            'DEFINITE', 'p6definite',
+          'WHAT',     'what',
+          'HOW',      'how',
+          'WHO',      'who',
+          'WHERE',    'where',
+          'VAR',      'p6var',
+          'REPR',     'p6reprname',
+          'DEFINITE', 'p6definite',
         );
-        SPECIAL-OPS{$name}
+        nqp::ifnull(nqp::atkey(SPECIAL-OPS,$name),"")
     }
 
     # Special-op postfixes (.WHAT, .HOW, .VAR, .DEFINITE, etc.) compile to
@@ -1088,119 +1085,112 @@ class RakuAST::Call::Method
     # to a WhateverCode and then take its WHAT, rather than being absorbed
     # into a primed `{ (5 ~~ $_).WHAT }`.
     method IMPL-PRIMES() {
-        $!name.is-identifier && nqp::istrue(self.IMPL-SPECIAL-OP($!name.canonicalize))
-            ?? 0
-            !! 3
+        $!name.is-identifier
+          && self.IMPL-SPECIAL-OP($!name.canonicalize)
+          ?? 0
+          !! 3
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        my $name := $!name.canonicalize;
+    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $qast) {
+        my $Name := $!name;
+        my str $name := $Name.canonicalize;
         my $call;
         my int $inline-dot;
+
+        # Helper sub for creating nqp::dispatch QAST
+        my sub dispatch-qast(str $dispatcher, $additional?) {
+            my str $temp := QAST::Node.unique('inv_once');
+            my $stmts    := QAST::Stmts.new(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:name($temp), :scope<local>, :decl<var>),
+                $qast
+              ),
+              my $call := QAST::Op.new(:op<dispatch>,
+                QAST::SVal.new(:value($dispatcher)),
+                QAST::Op.new(:op<decont>,
+                  QAST::Var.new(:name($temp), :scope<local>),
+                ),
+                QAST::SVal.new(:value($name))
+              )
+            );
+            $call.push($additional) if nqp::isconcrete($additional);
+            $call.push(QAST::Var.new(:name($temp), :scope<local>));
+
+            self.args.IMPL-ADD-QAST-ARGS($context, $call);
+
+            $stmts
+        }
+
         if $name {
-            my @parts := nqp::split('::', $name);
+            my @parts := nqp::split('::',$name);
+
             if nqp::elems(@parts) == 1 {
                 my $dispatcher := self.dispatcher;
-                if $dispatcher eq 'dispatch:<.?>' && $!name.is-identifier {
-                    # A maybe-method call ($obj.?meth) with a known method
-                    # name. Resolve the method through the invocant's
-                    # metaclass and call it, or produce Nil. Going through the
-                    # raku-meth-call-me-maybe dispatcher rather than a
-                    # dispatch:<.?> method call lets this reach any object with
-                    # a metaclass, not only Mu-rooted ones.
-                    my $temp := QAST::Node.unique('inv_once');
-                    my $stmts := QAST::Stmts.new(
-                        QAST::Op.new(
-                            :op('bind'),
-                            QAST::Var.new( :name($temp), :scope('local'), :decl('var') ),
-                            $invocant-qast
-                        ),
-                        $call := QAST::Op.new(
-                            :op('dispatch'),
-                            QAST::SVal.new( :value('raku-meth-call-me-maybe') ),
-                            QAST::Op.new(
-                                :op('decont'),
-                                QAST::Var.new( :name($temp), :scope('local') ),
-                            ),
-                            QAST::SVal.new( :value($name) ),
-                            QAST::Var.new( :name($temp), :scope('local') ),
-                        )
+
+                # A maybe-method call ($obj.?meth) with a known method
+                # name. Resolve the method through the invocant's
+                # metaclass and call it, or produce Nil. Going through the
+                # raku-meth-call-me-maybe dispatcher rather than a
+                # dispatch:<.?> method call lets this reach any object with
+                # a metaclass, not only Mu-rooted ones.
+                return dispatch-qast('raku-meth-call-me-maybe')
+                  if $dispatcher eq 'dispatch:<.?>'
+                  && $Name.is-identifier;
+
+                # A method call going through a dispatch: method
+                if $dispatcher {
+                    $call := QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                      $qast,
+                      QAST::SVal.new(:value($name))
                     );
-                    self.args.IMPL-ADD-QAST-ARGS($context, $call);
-                    return $stmts;
+                    $inline-dot := self.IMPL-INLINE
+                      && $dispatcher eq 'dispatch:<.=>';
                 }
 
-                if $dispatcher {
-                    # A method call going through a dispatch: method
-                    $call := QAST::Op.new(
-                        :op('callmethod'),
-                        :name($dispatcher),
-                        $invocant-qast,
-                        QAST::SVal.new(:value($name))
-                    );
-                    $inline-dot := self.IMPL-INLINE && $dispatcher eq 'dispatch:<.=>';
-                }
+                # A method call or a macro-like
                 else {
-                    my $op := self.IMPL-SPECIAL-OP($name);
-                    $call  := $op
+                    $call := (my str $op := self.IMPL-SPECIAL-OP($name))
                        # Not really a method call, just using that syntax
-                       ?? QAST::Op.new(:$op, $invocant-qast)
+                       ?? QAST::Op.new(:$op, $qast)
                        # A standard method call
-                       !! QAST::Op.new(:op('callmethod'), :$name, $invocant-qast);
+                       !! QAST::Op.new(:op<callmethod>, :$name, $qast);
                 }
             }
-            else {
-                # Emit the qualifier through its own QAST so a name that does
-                # not resolve at compile time (for example a type only loaded
-                # by the consuming program) becomes a runtime lookup rather
-                # than a compile-time failure.
-                my $qualified-qast :=
-                  self.get-implicit-lookups[0].IMPL-EXPR-QAST($context);
-                $name := @parts[ nqp::elems(@parts)-1 ];
-                my $dispatcher := self.dispatcher;
 
-                if $dispatcher {
-                    $call := QAST::Op.new:
-                        :op('callmethod'),
-                        :name($dispatcher),
-                        QAST::SVal.new( :value('dispatch:<::>') ),
-                        $invocant-qast,
-                        QAST::SVal.new(:value($name)),
-                        $qualified-qast;
+            # Emit the qualifier through its own QAST so a name that does
+            # not resolve at compile time (for example a type only loaded
+            # by the consuming program) becomes a runtime lookup rather
+            # than a compile-time failure.
+            else {
+                my $qualified-qast := nqp::atpos(
+                  self.get-implicit-lookups,0
+                ).IMPL-EXPR-QAST($context);
+                $name := nqp::atpos(@parts,-1);
+
+                if (my $dispatcher := self.dispatcher) {
+                    $call := QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                      QAST::SVal.new(:value('dispatch:<::>')),
+                      $qast,
+                      QAST::SVal.new(:value($name)),
+                      $qualified-qast
+                    );
                 }
                 else {
-                    my $temp := QAST::Node.unique('inv_once');
-                    my $stmts := QAST::Stmts.new(
-                        QAST::Op.new(
-                            :op('bind'),
-                            QAST::Var.new( :name($temp), :scope('local'), :decl('var') ),
-                            $invocant-qast
-                        ),
-                        $call := QAST::Op.new(
-                            :op('dispatch'),
-                            QAST::SVal.new( :value('raku-meth-call-qualified') ),
-                            QAST::Op.new(
-                                :op('decont'),
-                                QAST::Var.new( :name($temp), :scope('local') ),
-                            ),
-                            QAST::SVal.new(:value($name)),
-                            $qualified-qast,
-                            QAST::Var.new( :name($temp), :scope('local') ),
-                        )
+                    return dispatch-qast(
+                      'raku-meth-call-qualified', $qualified-qast
                     );
-                    self.args.IMPL-ADD-QAST-ARGS($context, $call);
-                    return $stmts;
                 }
             }
         }
         else {
             nqp::die('Qualified method calls NYI');
         }
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $inline-dot ?? self.IMPL-INLINE-DOT-ASSIGN($call) !! $call
-    }
 
-    method can-be-used-with-hyper() { True }
+        self.args.IMPL-ADD-QAST-ARGS($context, $call);
+        $inline-dot
+          ?? self.IMPL-INLINE-DOT-ASSIGN($call)
+          !! $call
+    }
 
     method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
         my $name := $!name.canonicalize;

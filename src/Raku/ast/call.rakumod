@@ -89,16 +89,14 @@ class RakuAST::ArgList
 
     method visit-children(Code $visitor) {
         $visitor($!invocant) if nqp::isconcrete($!invocant);
-        my @args := $!args;
-        for @args {
+        for $!args {
             $visitor($_);
         }
     }
 
     method propagate-sink(Bool $is-sunk) {
         $!invocant.apply-sink($is-sunk) if $!invocant;
-        my @args := $!args;
-        for @args {
+        for $!args {
             $_.apply-sink($is-sunk);
         }
     }
@@ -108,59 +106,75 @@ class RakuAST::ArgList
     # as native. Exactly two positional arguments qualify, since with more
     # there is no single native context for a literal to adopt.
     method IMPL-NATIVE-PAIRED-LITERAL() {
-        return nqp::null() unless nqp::elems($!args) == 2 && !nqp::isconcrete($!invocant);
-        my $first  := nqp::atpos($!args, 0);
-        my $second := nqp::atpos($!args, 1);
-        return nqp::null() if nqp::istype($first, RakuAST::NamedArg)
-            || nqp::istype($second, RakuAST::NamedArg)
-            || self.IMPL-IS-FLATTENING($first)
-            || self.IMPL-IS-FLATTENING($second);
-        self.IMPL-NATIVE-PAIRED-LITERAL-OF($first, $second)
+        if nqp::not_i(nqp::isconcrete($!invocant))
+          && nqp::iseq_i(nqp::elems(my $args := $!args),2) {
+            my $first  := nqp::atpos($args,0);
+            my $second := nqp::atpos($args,1);
+            nqp::istype($first,RakuAST::NamedArg)
+              || nqp::istype($second, RakuAST::NamedArg)
+              || self.IMPL-IS-FLATTENING($first)
+              || self.IMPL-IS-FLATTENING($second)
+              ?? nqp::null
+              !! self.IMPL-NATIVE-PAIRED-LITERAL-OF($first, $second)
+        }
+        else {
+            nqp::null
+        }
     }
 
     # Only a sub call opts into native pairing. A method call resolves its
     # callee at runtime from an open set of candidates, and no compile time
     # analysis commits a choice for it, so its literal arguments stay the
     # boxed values they always were.
-    method IMPL-ADD-QAST-ARGS(RakuAST::IMPL::QASTContext $context, QAST::Node $target, Bool :$native-pairing) {
+    method IMPL-ADD-QAST-ARGS(
+      RakuAST::IMPL::QASTContext  $context,
+                      QAST::Node  $target,
+                            Bool :$native-pairing
+    ) {
         my $native-literal := $native-pairing
-            ?? self.IMPL-NATIVE-PAIRED-LITERAL
-            !! nqp::null();
+          ?? self.IMPL-NATIVE-PAIRED-LITERAL
+          !! nqp::null;
 
-        # We need to remove duplicate named args, so make a first pass through to
-        # collect those.
+        # We need to remove duplicate named args, so make a first pass
+        # through to collect those.
         my %named-counts;
         for $!args -> $arg {
-            if nqp::istype($arg, RakuAST::NamedArg) {
-                %named-counts{$arg.named-arg-name}++;
+            if nqp::istype($arg,RakuAST::NamedArg) {
+                my str $name := $arg.named-arg-name;
+                nqp::bindkey(%named-counts,$name,
+                  nqp::ifnull(nqp::atkey(%named-counts,$name),0) + 1
+                );
             }
         }
+
+        my int $not-in-return := nqp::not_i($!on-return);
 
         # Now emit code to compile and pass each argument.
         for $!args -> $arg {
             if self.IMPL-IS-FLATTENING($arg) {
-                # Flattening argument; evaluate it once and pass the array and hash
+                # Flattening argument; evaluate it once and pass the array
+                # and hash
                 # flattening parts.
-                my $temp := QAST::Node.unique('flattening_');
-                $target.push(QAST::Op.new(
-                    :op('callmethod'), :name('FLATTENABLE_LIST'),
-                    QAST::Op.new(
-                        :op('bind'),
-                        QAST::Var.new( :name($temp), :scope('local'), :decl('var') ),
-                        $arg.operand.IMPL-TO-QAST($context)
+                my str $name := QAST::Node.unique('flattening_');
+                $target.push(
+                  QAST::Op.new(:op<callmethod>, :name<FLATTENABLE_LIST>,
+                    QAST::Op.new(:op<bind>,
+                      QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                      $arg.operand.IMPL-TO-QAST($context)
                     ),
                     :flat(1)
-                ));
-                $target.push(QAST::Op.new(
-                    :op('callmethod'), :name('FLATTENABLE_HASH'),
-                    QAST::Var.new( :name($temp), :scope('local') ),
+                  )
+                );
+                $target.push(
+                  QAST::Op.new(:op<callmethod>, :name<FLATTENABLE_HASH>,
+                    QAST::Var.new(:$name, :scope<local>),
                     :flat(1), :named(1)
-                ));
+                  )
+                );
             }
-            elsif nqp::istype($arg,RakuAST::NamedArg)
-              && nqp::not_i($!on-return) {
-                my $name := $arg.named-arg-name;
-                if %named-counts{$name} == 1 {
+            elsif $not-in-return && nqp::istype($arg,RakuAST::NamedArg) {
+                my str $name := $arg.named-arg-name;
+                if nqp::iseq_i(nqp::atkey(%named-counts,$name),1) {
                     # It's the final appearance of this name, so emit it as the
                     # named argument.
                     my $val-ast := $arg.named-arg-value.IMPL-TO-QAST($context);
@@ -171,21 +185,24 @@ class RakuAST::ArgList
                     # It's a discarded value. If it has side-effects, then we
                     # must evaluate those.
                     my $value := $arg.named-arg-value;
-                    unless $value.pure {
-                        $target.push(QAST::Stmts.new(
-                            :flat,
-                            $value.IMPL-TO-QAST($context),
-                            QAST::Op.new( :op('list') ) # flattens to nothing
-                        ));
-                    }
-                    %named-counts{$name}--;
+                    $target.push(
+                      QAST::Stmts.new(
+                        :flat,
+                        $value.IMPL-TO-QAST($context),
+                        QAST::Op.new(:op<list>) # flattens to nothing
+                      )
+                    ) unless $value.pure;
+
+                    nqp::bindkey(%named-counts,$name,
+                      nqp::atkey(%named-counts,$name) - 1
+                    );
                 }
             }
             else {
                 # Positional argument.
                 $target.push(nqp::eqaddr($arg, $native-literal)
-                    ?? $arg.IMPL-TO-QAST-ARG($context)
-                    !! $arg.IMPL-TO-QAST($context))
+                  ?? $arg.IMPL-TO-QAST-ARG($context)
+                  !! $arg.IMPL-TO-QAST($context))
             }
         }
     }

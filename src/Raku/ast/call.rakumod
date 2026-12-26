@@ -368,7 +368,7 @@ role RakuAST::Call {
     has Bool $.feed-stage;
 
     method set-feed-stage() {
-        nqp::bindattr(self, RakuAST::Call, '$!feed-stage', True);
+        nqp::bindattr(self,RakuAST::Call,'$!feed-stage',True);
     }
 
     method add-colonpair(RakuAST::ColonPair $pair) {
@@ -377,7 +377,7 @@ role RakuAST::Call {
     }
 
     method replace-args(RakuAST::ArgList $args) {
-        nqp::bindattr(self, RakuAST::Call, '$!args', $args);
+        nqp::bindattr(self,RakuAST::Call,'$!args',$args);
     }
 }
 
@@ -389,9 +389,10 @@ class RakuAST::Call::Name
   does RakuAST::ParseTime
   does RakuAST::BeginTime
 {
-    has RakuAST::Name $.name;
-    has RakuAST::Code $!block;
+    has RakuAST::Name    $.name;
+    has RakuAST::Code    $!block;
     has RakuAST::Routine $!routine;
+
     has Mu $!lexical; # For top-level package if we can only partially resolve
     has Mu $!package;
     has Mu $!native-return-type;
@@ -421,52 +422,68 @@ class RakuAST::Call::Name
         # stash into the enclosing gather, so sinking the result would drain a
         # value that is not ours to consume. A same-named user routine has no
         # such aliasing and is sunk like any other call.
-        my $name := $!name.canonicalize;
+        my str $name := $!name.canonicalize;
         !(($name eq 'take' || $name eq 'take-rw')
-            && self.is-resolved
-            && nqp::istype(self.resolution, RakuAST::Declaration::External::Setting))
+          && self.is-resolved
+          && nqp::istype(
+               self.resolution,RakuAST::Declaration::External::Setting
+             )
+         )
     }
 
     method undeclared-symbol-details() {
-        RakuAST::UndeclaredSymbolDescription::Routine.new($!name.canonicalize())
+        RakuAST::UndeclaredSymbolDescription::Routine.new($!name.canonicalize)
     }
 
     # A call reports the name it calls, not the lexical of the routine.
     method IMPL-HEREDOC-SYMBOL(str $name) {
-        nqp::eqat($name, '&', 0) && nqp::substr($name, 1) eq $!name.canonicalize
+        nqp::eqat($name,'&',0) && nqp::substr($name,1) eq $!name.canonicalize
           ?? nqp::substr($name, 1)
           !! $name
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Call::Name, '$!block',
-            $resolver.find-attach-target('block'));
-        nqp::bindattr(self, RakuAST::Call::Name, '$!routine',
-            $resolver.find-attach-target('routine'));
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Call::Name,
+          '$!block',$resolver.find-attach-target('block')
+        );
+        nqp::bindattr(self,RakuAST::Call::Name,
+          '$!routine',$resolver.find-attach-target('routine')
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Call::Name, '$!package', $resolver.current-package);
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Call::Name,
+          '$!package',$resolver.current-package
+        );
+
         # A qualified callee is late-bound: the stash entry is a fresh
         # closure clone after every mainline run, and binding it at
         # compilation time would serialize a per-consumer copy of it and
         # of the module state it closes over.
-        my $resolved := $!name.is-identifier
-            ?? $resolver.resolve-lexical('&' ~ $!name.canonicalize)
-            !! $!name.is-multi-part && !$!name.is-pseudo-package
-                ?? Nil
-                !! $resolver.resolve-name($!name, :sigil('&'));
+        my $Name := $!name;
+        my $resolved := $Name.is-identifier
+          ?? $resolver.resolve-lexical('&' ~ $Name.canonicalize)
+          !! $Name.is-multi-part && !$Name.is-pseudo-package
+            ?? Nil
+            !! $resolver.resolve-name($Name, :sigil<&>);
+
         if $resolved {
             self.set-resolution($resolved);
         }
-        elsif $!name.is-identifier {
+        elsif $Name.is-identifier {
             # A type or a term the heredoc body may not use parses as a call.
-            self.IMPL-NOTE-HEREDOC-REFUSAL($resolver, $!name.canonicalize);
+            self.IMPL-NOTE-HEREDOC-REFUSAL($resolver, $Name.canonicalize);
         }
-        elsif $!name.is-package-lookup {
-            my $name := $!name.base-name;
-            if $name.canonicalize {
-                $resolved := $resolver.resolve-name($name);
+        elsif $Name.is-package-lookup {
+            my $base-name := $Name.base-name;
+            if $base-name.canonicalize {
+                $resolved := $resolver.resolve-name($base-name);
                 if $resolved {
                     my $v := $resolved.compile-time-value;
                     self.set-resolution($resolved);
@@ -474,130 +491,161 @@ class RakuAST::Call::Name
             }
         }
 
-        if !$resolved && $!name.is-multi-part {
+        if !$resolved && $Name.is-multi-part {
+
             # The leading part may be a runtime lexical (the package is only
             # known at runtime, e.g. `my \t := SomeType; t::foo()`); codegen
             # takes .WHO on its value, so resolve it without requiring a
             # compile-time value.
-            my $resolved := $resolver.resolve-lexical($!name.IMPL-UNWRAP-LIST($!name.parts)[0].name);
-            if $resolved {
-                nqp::bindattr(self, RakuAST::Call::Name, '$!lexical', $resolved);
-            }
+            my $resolved := $resolver.resolve-lexical($Name.first-part.name);
+            nqp::bindattr(self,RakuAST::Call::Name,'$!lexical',$resolved)
+              if $resolved;
         }
 
-        my str $name := $!name.canonicalize;
+        my str $name := $Name.canonicalize;
         self.args.set-on-return(nqp::iseq_s($name,'return'));
 
         my constant RETURNISH := nqp::hash(
-            'return',    1,
-            'return-rw', 1,
-            'fail',      1,
-            'nextsame',  1,
-            'nextwith',  1,
-            'EVAL',      1,
-            'EVALFILE',  1
+          'return', 0, 'return-rw', 0, 'fail', 0, 'nextsame', 0, 'nextwith', 0,
+          'EVAL', 0, 'EVALFILE', 0
         );
-        if nqp::existskey(RETURNISH, $name) {
+        if nqp::existskey(RETURNISH,$name) {
             my $routine := $!routine;
-            if $routine {
-                $routine.set-may-use-return(True);
-            }
+            $routine.set-may-use-return(True) if nqp::isconcrete($routine);
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my int $ARG_IS_LITERAL := 32;
-        my $name := $!name.canonicalize;
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my int $ARG_IS_LITERAL := 32;  # from bootstrap.c
+        my str $name := $!name.canonicalize;
+        my $block    := $!block;
 
-        my $block := $!block;
-        if $name eq 'return'
-            && $block && $block.signature && (my $ret := $block.signature.returns)
-            && $ret.has-compile-time-value
-            && (nqp::isconcrete($ret.maybe-compile-time-value) || nqp::istype($ret.maybe-compile-time-value, Nil))
-            && self.args && self.args.has-args {
-            self.add-sorry(
-                $resolver.build-exception: 'X::Comp::AdHoc',
-                    payload => "No return arguments allowed when return value {$block.signature.returns.DEPARSE} is already specified in the signature",
-            );
-        }
+        self.add-sorry(  # XXX check whether &CORE::return ???
+          $resolver.build-exception('X::Comp::AdHoc',
+            :payload("No return arguments allowed when return value "
+              ~ $block.signature.returns.DEPARSE
+              ~ " is already specified in the signature"
+            )
+          )
+        ) if ($name eq 'return' || $name eq 'return-rw')
+          && $block
+          && nqp::isconcrete(my $signature := $block.signature)
+          && nqp::isconcrete(my $returns := $signature.returns)
+          && $returns.has-compile-time-value
+          && (nqp::isconcrete($returns.maybe-compile-time-value)
+               || nqp::istype($returns.maybe-compile-time-value,Nil)
+             )
+          && self.args
+          && self.args.has-args;
 
-        unless self.is-resolved {
-            self.PERFORM-BEGIN($resolver, $context);
-        }
+        self.PERFORM-BEGIN($resolver, $context) unless self.is-resolved;
 
         # A `sub foo { }` declaration is hoisted to the start of its
         # lexical scope. When the existing resolution is an `External`
         # (typically `CORE`), re-query and adopt the closer non-`External`
         # match if one is present.
         if $!name.is-identifier
-            && self.is-resolved
-            && nqp::istype(self.resolution, RakuAST::Declaration::External)
-        {
+          && self.is-resolved
+          && nqp::istype(self.resolution,RakuAST::Declaration::External) {
             my $lexical := $resolver.resolve-lexical('&' ~ $name);
-            if $lexical && !nqp::istype($lexical, RakuAST::Declaration::External) {
-                self.set-resolution($lexical);
-            }
+            self.set-resolution($lexical)
+              if nqp::isconcrete($lexical)
+              && nqp::not_i(
+                   nqp::istype($lexical,RakuAST::Declaration::External)
+                 );
         }
 
-        if !self.is-resolved && ($name eq 'pi' || $name eq 'tau' || $name eq 'e') {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Undeclared',
-                    :what<Variable>,
-                    :symbol($name);
-        }
+        self.add-sorry(
+          $resolver.build-exception('X::Undeclared',
+            :what<Variable>, :symbol($name)
+          )
+        ) if !self.is-resolved
+          && ($name eq 'pi' || $name eq 'tau' || $name eq 'e');
 
-        if self.is-resolved && !self.feed-stage && (
-            nqp::istype(self.resolution, RakuAST::CompileTimeValue)
-            || nqp::can(self.resolution, 'maybe-compile-time-value')
-        ) {
-            my $routine := nqp::istype(self.resolution, RakuAST::CompileTimeValue)
-                ?? self.resolved-value
-                !! self.resolution.maybe-compile-time-value;
-            if nqp::isconcrete($routine) && nqp::istype($routine, Code) && nqp::can($routine, 'signature') {
+        if self.is-resolved
+          && !self.feed-stage
+          && (nqp::istype(
+               (my $resolution := self.resolution),RakuAST::CompileTimeValue
+              ) || nqp::can($resolution,'maybe-compile-time-value')
+             ) {
+            my $routine := nqp::istype($resolution,RakuAST::CompileTimeValue)
+              ?? self.resolved-value
+              !! self.resolution.maybe-compile-time-value;
+
+            if nqp::isconcrete($routine)
+              && nqp::istype($routine,Code)
+              && nqp::can($routine,'signature') {
                 my $sig := $routine.signature;
                 my @types;
                 my @flags;
                 my $ok := 1;
                 my @args := self.IMPL-UNWRAP-LIST(self.args.args);
+
                 for @args {
                     my $type := $_.IMPL-STATIC-ARG-TYPE;
+                    my $HOW  := $type.HOW;
+
                     # No istype relation holds between a definite type
                     # and a nominal one, Mu:D and Any included, so the
                     # trial bind would call any such pairing impossible.
-                    $type := $type.HOW.base_type($type)
-                        if nqp::istype($type.HOW, Metamodel::DefiniteHOW);
-                    nqp::push(@types, $type);
-                    $ok := 0 if $type =:= Mu; # Don't know the type
+                    $type := $HOW.base_type($type)
+                      if nqp::istype($HOW,Metamodel::DefiniteHOW);
+
+                    nqp::push(@types,$type);
+                    $ok := 0 if nqp::eqaddr($type,Mu); # Don't know the type
                     last unless $ok;
-                    $ok := 0 if nqp::istype($type.HOW, Metamodel::SubsetHOW); # Avoid side-effects of comparing subset
-                    $ok := 0 if nqp::istype($type.HOW, Metamodel::GenericHOW); # These bind at instantiation time
-                    nqp::push(@flags, nqp::objprimspec($type));
+
+                    # Avoid side-effects of comparing subset
+                    $ok := 0 if nqp::istype($HOW,Metamodel::SubsetHOW);
+
+                    # These bind at instantiation time
+                    $ok := 0 if nqp::istype($HOW,Metamodel::GenericHOW);
+
+                    nqp::push(@flags,nqp::objprimspec($type));
                 }
+
                 if $ok {
                     if nqp::elems(@types) == 1 {
+
                         # The literal kind covers a constant quoted string as
                         # well as the literal nodes, so a string passed to an
                         # `int` parameter is refused here rather than failing
                         # to unbox at run time.
-                        @flags[0] := @args[0].IMPL-PRIMSPEC +| $ARG_IS_LITERAL;
+                        nqp::bindpos(@flags,0,
+                          nqp::atpos(@args,0).IMPL-PRIMSPEC +| $ARG_IS_LITERAL
+                        );
                     }
                     elsif nqp::elems(@types) == 2 {
+
                         # A native-paired literal is passed in its native
                         # form, so it is diagnosed with the native reading,
                         # which also rules out a candidate that takes a
                         # native `is rw` parameter.
                         my $paired := self.args.IMPL-NATIVE-PAIRED-LITERAL;
-                        if !nqp::isnull($paired) && $paired.IMPL-PRIMSPEC {
-                            my int $idx := nqp::eqaddr(@args[0], $paired) ?? 0 !! 1;
-                            @flags[$idx] := $paired.IMPL-PRIMSPEC +| $ARG_IS_LITERAL;
-                        }
+                        nqp::bindpos(
+                          @flags,
+                          nqp::not_i(nqp::eqaddr(nqp::atpos(@args,0),$paired)),
+                          $paired.IMPL-PRIMSPEC +| $ARG_IS_LITERAL
+                        ) if nqp::not_i(nqp::isnull($paired))
+                          && $paired.IMPL-PRIMSPEC;
                     }
+
                     my $ct_result := nqp::p6trialbind($sig, @types, @flags);
                     my @ct_result_multi;
-                    if nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher && $routine.onlystar {
-                        @ct_result_multi := $routine.analyze_dispatch(@types, @flags);
-                    }
-                    if $ct_result == -1 || @ct_result_multi && @ct_result_multi[0] == -1 {
+
+                    @ct_result_multi := $routine.analyze_dispatch(
+                      @types, @flags
+                    ) if nqp::can($routine,'is_dispatcher')
+                      && $routine.is_dispatcher
+                      && $routine.onlystar;
+
+                    # Typecheck failure?
+                    if $ct_result == -1
+                      || @ct_result_multi
+                      && nqp::atpos(@ct_result_multi,0) == -1 {
                         my @arg_names;
                         my int $i := -1;
                         while ++$i < +@types {
@@ -609,20 +657,23 @@ class RakuAST::Call::Name
                                 @types[$i].HOW.name(@types[$i]));
                         }
 
-                        my $protoguilt := @ct_result_multi && $ct_result == -1 ?? True !! False;
-                        my $signature :=
-                            nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher && !$protoguilt
-                                ?? self.IMPL-MULTI-SIG-LIST($routine)
-                                !! [try $routine.signature.gist];
+                        my $protoguilt := @ct_result_multi && $ct_result == -1;
+                        my $signature := nqp::can($routine,'is_dispatcher')
+                          && $routine.is_dispatcher
+                          && !$protoguilt
+                          ?? self.IMPL-MULTI-SIG-LIST($routine)
+                          !! [try $routine.signature.gist];
 
                         self.add-sorry(
-                            $resolver.build-exception: 'X::TypeCheck::Argument',
-                                :objname($name),
-                                :$signature,
-                                :arguments(@arg_names),
-                                :$protoguilt,
+                          $resolver.build-exception('X::TypeCheck::Argument',
+                            :objname($name),
+                            :$signature,
+                            :arguments(@arg_names),
+                            :$protoguilt
+                          )
                         );
                     }
+
                     else {
                         # The call is settled at compile time, so the chosen
                         # candidate's native return type describes the result.
@@ -633,10 +684,14 @@ class RakuAST::Call::Name
                         # and the argument emission use.
                         my @info := self.IMPL-CT-ARG-TYPES($resolver, @args);
                         if nqp::elems(@info) {
-                            my $ret := self.IMPL-NATIVE-RETURN-TYPE($routine,
-                                @info[0], @info[1]);
-                            nqp::bindattr(self, RakuAST::Call::Name,
-                                '$!native-return-type', $ret) unless nqp::isnull($ret);
+                            my $ret := self.IMPL-NATIVE-RETURN-TYPE(
+                              $routine,
+                              nqp::atpos(@info,0),
+                              nqp::atpos(@info,1)
+                            );
+                            nqp::bindattr(self,RakuAST::Call::Name,
+                              '$!native-return-type',$ret
+                            ) unless nqp::isnull($ret);
                         }
                     }
                 }
@@ -647,15 +702,16 @@ class RakuAST::Call::Name
                 # when the analysis settled nothing. A callee compiled
                 # under the soft pragma can be wrapped at run time, so it
                 # promises nothing.
-                if !nqp::objprimspec($!native-return-type)
-                    && !(nqp::can($routine, 'is_dispatcher') && $routine.is_dispatcher)
-                    && !(nqp::can($routine, 'rw') && $routine.rw)
-                    && !(nqp::can($routine, 'soft') && $routine.soft)
-                    && nqp::can($routine, 'returns')
-                    && nqp::objprimspec($routine.returns) {
-                    nqp::bindattr(self, RakuAST::Call::Name,
-                        '$!native-return-type', $routine.returns);
-                }
+                nqp::bindattr(self,RakuAST::Call::Name,
+                  '$!native-return-type',$routine.returns
+                ) if nqp::not_i(nqp::objprimspec($!native-return-type))
+                  && !(nqp::can($routine,'is_dispatcher')
+                        && $routine.is_dispatcher
+                      )
+                  && !(nqp::can($routine,'rw') && $routine.rw)
+                  && !(nqp::can($routine,'soft') && $routine.soft)
+                  && nqp::can($routine,'returns')
+                  && nqp::objprimspec($routine.returns);
             }
         }
     }

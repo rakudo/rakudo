@@ -30,8 +30,16 @@ throws-like ｢sprintf "%d", class Foo {}.new｣,
 
 # https://github.com/rakudo/rakudo/issues/1560
 subtest 'subsets get named in typecheck errors' => {
-    plan 4;
+    plan 6;
     my subset MeowMix of Int where .so;
+
+    throws-like { -> UInt @a {}([]) },
+        X::TypeCheck::Binding::Parameter, :message{.contains: 'expected Positional[UInt]'},
+        'array parameter retains its container type for a subset';
+
+    throws-like { -> MeowMix %h {}({}) },
+        X::TypeCheck::Binding::Parameter, :message{.contains: 'expected Associative[MeowMix]'},
+        'hash parameter retains its container type for a subset';
 
     throws-like { -> MeowMix {}("x") },
         X::TypeCheck::Binding::Parameter, :message{.contains: 'MeowMix'},

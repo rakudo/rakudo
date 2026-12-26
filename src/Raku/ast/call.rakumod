@@ -4,13 +4,13 @@ class RakuAST::ArgList
   does RakuAST::CaptureSource
   does RakuAST::SinkPropagator
 {
-    has List $!args;
+    has List                $!args;
     has RakuAST::Expression $.invocant;
-    has Bool $!on-return;
+    has int                 $!on-return;
 
     method new(*@args) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ArgList, '$!args', []);
+        nqp::bindattr($obj,RakuAST::ArgList,'$!args',[]);
         for @args {
             $obj.push: $_;
         }
@@ -19,30 +19,31 @@ class RakuAST::ArgList
 
     method from-comma-list(RakuAST::ApplyListInfix $comma-apply) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ArgList, '$!args', []);
+        nqp::bindattr($obj,RakuAST::ArgList,'$!args',[]);
         for self.IMPL-UNWRAP-LIST($comma-apply.operands) {
-            $obj.push: $_;
+            $obj.push($_);
         }
         $obj
     }
 
     method from-invocant-list(RakuAST::ApplyListInfix $colon-apply) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ArgList, '$!args', []);
+        nqp::bindattr($obj,RakuAST::ArgList,'$!args',[]);
+
         my @args := nqp::clone(self.IMPL-UNWRAP-LIST($colon-apply.operands));
-        nqp::bindattr($obj, RakuAST::ArgList, '$!invocant', nqp::shift(@args));
+        nqp::bindattr($obj,RakuAST::ArgList,'$!invocant',nqp::shift(@args));
 
         # The arguments after the colon arrive as one comma list
         if nqp::elems(@args) == 1 {
-            my $arg := @args[0];
-            if nqp::istype($arg, RakuAST::ApplyListInfix)
-              && nqp::istype($arg.infix, RakuAST::Infix)
-              && $arg.infix.operator eq ',' {
+            my $arg := nqp::atpos(@args,0);
+            if nqp::istype($arg,RakuAST::ApplyListInfix)
+              && nqp::istype((my $infix := $arg.infix),RakuAST::Infix)
+              && $infix.operator eq ',' {
                 @args := self.IMPL-UNWRAP-LIST($arg.operands);
             }
         }
         for @args {
-            $obj.push: $_;
+            $obj.push($_);
         }
         $obj
     }
@@ -54,52 +55,49 @@ class RakuAST::ArgList
     }
 
     method replace-args(List @args) {
-        nqp::bindattr(self, RakuAST::ArgList, '$!args', self.IMPL-UNWRAP-LIST(@args));
+        nqp::bindattr(self,RakuAST::ArgList,
+          '$!args',self.IMPL-UNWRAP-LIST(@args)
+        );
         Nil
     }
 
     method set-invocant(RakuAST::Expression $invocant) {
-        nqp::bindattr(self, RakuAST::ArgList, '$!invocant', $invocant);
+        nqp::bindattr(self,RakuAST::ArgList,'$!invocant',$invocant);
         Nil
     }
 
-    method set-on-return(Bool $on-return) {
-        nqp::bindattr(self, RakuAST::ArgList, '$!on-return', $on-return);
+    method set-on-return(int $on-return) {
+        nqp::bindattr_i(self,RakuAST::ArgList,'$!on-return',$on-return);
     }
 
     method push($arg) {
-        if nqp::istype($arg, RakuAST::ColonPairs) {
+        if nqp::istype($arg,RakuAST::ColonPairs) {
             for $arg.colonpairs {
-                self.push: $_
+                self.push($_);
             }
         }
         else {
-            nqp::push($!args, $arg)
+            nqp::push($!args,$arg)
         }
     }
 
-    method unshift($arg) {
-        nqp::unshift($!args, $arg)
-    }
-
+    method unshift($arg) { nqp::unshift($!args,$arg) }
     method has-args(--> Bool) { nqp::elems($!args) }
     method arity() { nqp::elems($!args) }
 
-    method args() {
-        self.IMPL-WRAP-LIST($!args)
-    }
+    method args() { self.IMPL-WRAP-LIST($!args) }
 
     method visit-children(Code $visitor) {
-        my @args := $!args;
         $visitor($!invocant) if nqp::isconcrete($!invocant);
+        my @args := $!args;
         for @args {
             $visitor($_);
         }
     }
 
     method propagate-sink(Bool $is-sunk) {
-        my @args := $!args;
         $!invocant.apply-sink($is-sunk) if $!invocant;
+        my @args := $!args;
         for @args {
             $_.apply-sink($is-sunk);
         }
@@ -159,7 +157,8 @@ class RakuAST::ArgList
                     :flat(1), :named(1)
                 ));
             }
-            elsif nqp::istype($arg, RakuAST::NamedArg) && !$!on-return {
+            elsif nqp::istype($arg,RakuAST::NamedArg)
+              && nqp::not_i($!on-return) {
                 my $name := $arg.named-arg-name;
                 if %named-counts{$name} == 1 {
                     # It's the final appearance of this name, so emit it as the
@@ -411,10 +410,8 @@ class RakuAST::Call::Name
             }
         }
 
-        my $name := $!name.canonicalize;
-        if $name eq 'return' {
-            self.args.set-on-return(True);
-        }
+        my str $name := $!name.canonicalize;
+        self.args.set-on-return(nqp::iseq_s($name,'return'));
 
         my constant RETURNISH := nqp::hash(
             'return',    1,

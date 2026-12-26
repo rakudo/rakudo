@@ -496,8 +496,6 @@ sub custom-env() {
 }
 
 task ‘rakudo-inline-perl5’, {
-    run :cwd($RAKUDO-PATH), 'rakudo-m', 'tools/build/install-core-dist.raku',
-      $RAKUDO-PATH.add(‘gen/build_rakudo_home/core’).absolute;
     run :cwd($RAKUDO-PATH), <git clone>, ‘https://github.com/ugexe/zef’;
     my %env = custom-env;
     run :cwd($RAKUDO-PATH.add: ‘zef’), :%env, <rakudo-m -I. bin/zef install Inline::Perl5>;

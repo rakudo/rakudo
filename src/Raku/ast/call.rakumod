@@ -1240,20 +1240,29 @@ class RakuAST::Call::Method
         $call
     }
 
-    method IMPL-CAN-INTERPRET() { $!name.is-identifier && $!name.canonicalize ne 'EVAL' && self.args.IMPL-CAN-INTERPRET }
+    method IMPL-CAN-INTERPRET() {
+        $!name.is-identifier
+          && $!name.canonicalize ne 'EVAL'
+          && self.args.IMPL-CAN-INTERPRET
+    }
 
-    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx, Mu $invocant-compiler) {
+    method IMPL-INTERPRET(
+      RakuAST::IMPL::InterpContext $ctx,
+                                Mu $invocant-compiler
+    ) {
         my $invocant := $invocant-compiler();
-        my $name := $!name.canonicalize;
-        my $dispatcher := self.dispatcher;
+        my str $name := $!name.canonicalize;
+        my str $dispatcher := self.dispatcher;
         if $dispatcher {
-            my @args := self.args.IMPL-INTERPRET($ctx);
-            my @pos := @args[0];
-            my %named := @args[1];
+            my @args  := self.args.IMPL-INTERPRET($ctx);
+            my @pos   := nqp::atpos(@args,0);
+            my %named := nqp::atpos(@args,1);
+
             if $dispatcher eq 'dispatch:<.?>' {
-                my $obj := nqp::decont($invocant);
-                nqp::isconcrete(nqp::decont(nqp::how_nd($obj).find_method($obj, $name)))
-                  ?? $invocant."$name"(|@pos, |%named)
+                my $obj  := nqp::decont($invocant);
+                my $code := nqp::decont(nqp::how($obj).find_method($obj,$name));
+                nqp::isconcrete($code)
+                  ?? $code($invocant, |@pos, |%named)
                   !! Nil
             }
             else {
@@ -1269,48 +1278,44 @@ class RakuAST::Call::Method
         elsif $name eq 'WHO' {
             $invocant.WHO
         }
-        elsif $name eq 'WHERE' {
-            nqp::box_i(nqp::where($invocant), Int)
-        }
         elsif $name eq 'VAR' {
             if nqp::isconcrete_nd($invocant) && nqp::iscont($invocant) {
                 my $var := nqp::create(ScalarVAR);
-                nqp::bindattr($var, Scalar, '$!value', $invocant);
+                nqp::bindattr($var,Scalar,'$!value',$invocant);
                 $var
             }
             else {
                 $invocant
             }
         }
-        elsif $name eq 'REPR' {
-            nqp::box_s(nqp::reprname($invocant), Str)
-        }
         elsif $name eq 'DEFINITE' {
             nqp::isconcrete($invocant) ?? True !! False
         }
+        elsif $name eq 'REPR' {
+            nqp::box_s(nqp::reprname($invocant),Str)
+        }
+        elsif $name eq 'WHERE' {
+            nqp::box_i(nqp::where($invocant),Int)
+        }
         else {
-            my @args := self.args.IMPL-INTERPRET($ctx);
-            my @pos := @args[0];
-            my %named := @args[1];
+            my @args  := self.args.IMPL-INTERPRET($ctx);
+            my @pos   := nqp::atpos(@args,0);
+            my %named := nqp::atpos(@args,1);
             $invocant."$name"(|@pos, |%named)
         }
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my constant RETURNISH := nqp::hash(
-          'return',    1,
-          'return-rw', 1,
-          'fail',      1,
-          'nextsame',  1,
-          'nextwith',  1,
-          'EVAL',      1,
-          'EVALFILE',  1
+          'return', 0, 'return-rw', 0, 'fail', 0, 'nextsame', 0, 'nextwith', 0,
+          'EVAL', 0, 'EVALFILE', 0
         );
-        if nqp::existskey(RETURNISH, $!name.canonicalize) {
+        if nqp::existskey(RETURNISH,$!name.canonicalize) {
             my $routine := $resolver.find-attach-target('routine');
-            if $routine {
-                $routine.set-may-use-return(True);
-            }
+            $routine.set-may-use-return(True) if $routine;
         }
     }
 
@@ -1318,16 +1323,21 @@ class RakuAST::Call::Method
       RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        if self.macroish && self.args.has-args {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Syntax::Argument::MOPMacro',
-                macro => $!name.canonicalize;
-        }
+        if self.macroish {
+            self.add-sorry(
+              $resolver.build-exception('X::Syntax::Argument::MOPMacro',
+                :macro($!name.canonicalize)
+              )
+            ) if self.args.has-args;
 
-        if self.macroish && self.dispatcher {
-            self.add-sorry:
-              $resolver.build-exception: 'X::AdHoc',
-                  payload => 'Cannot use ' ~ self.dispatch ~ ' on a non-identifier method call';
+            self.add-sorry(
+              $resolver.build-exception('X::AdHoc',
+                :payload('Cannot use '
+                  ~ self.dispatch
+                  ~ ' on a non-identifier method call'
+                )
+              )
+            ) if self.dispatcher;
         }
     }
 }

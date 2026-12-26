@@ -862,59 +862,65 @@ class RakuAST::Call::Name
     method IMPL-COPY-RETURNS(Mu $call) {
         # The attribute reads assume the stock Routine layout; a routine of
         # another lineage declines rather than breaks the compile.
-        CATCH {
-            return $call;
-        }
+        CATCH { return $call }
+
         my $decl := self.resolution;
-        return $call unless nqp::istype($decl, RakuAST::CompileTimeValue)
-            || nqp::can($decl, 'maybe-compile-time-value');
-        my $routine := nqp::istype($decl, RakuAST::CompileTimeValue)
-            ?? $decl.compile-time-value
-            !! $decl.maybe-compile-time-value;
+        return $call
+          unless nqp::istype($decl,RakuAST::CompileTimeValue)
+          || nqp::can($decl, 'maybe-compile-time-value');
+
+        my $routine := nqp::istype($decl,RakuAST::CompileTimeValue)
+          ?? $decl.compile-time-value
+          !! $decl.maybe-compile-time-value;
+
         # An our-scoped callee imports as its Scalar container, whose value a
         # later assignment can replace, so it promises no return type.
         return $call if nqp::iscont($routine);
-        return $call unless nqp::isconcrete($routine)
-            && nqp::istype($routine, Routine);
+
+        return $call
+          unless nqp::isconcrete($routine)
+          && nqp::istype($routine,Routine);
+
         # Attribute reads rather than the rw, is_dispatcher, and returns
         # methods: this runs for every marked call, and dispatching against
         # the setting's own meta-objects during its compile is pathologically
         # slow in the compiling process.
-        return $call if nqp::bitand_i(
-            nqp::getattr_i($routine, Routine, '$!flags'), 0x01);
-        return $call if nqp::defined(
-            nqp::getattr($routine, Routine, '@!dispatchees'));
-        my $signature := nqp::getattr($routine, Code, '$!signature');
+        return $call
+          if nqp::bitand_i(nqp::getattr_i($routine,Routine,'$!flags'),0x01);
+
+        return $call
+          if nqp::defined(nqp::getattr($routine,Routine,'@!dispatchees'));
+
+        my $signature := nqp::getattr($routine,Code,'$!signature');
         return $call unless nqp::isconcrete($signature);
-        my $returns := nqp::ifnull(
-            nqp::getattr($signature, Signature, '$!returns'), Mu);
-        return $call if $returns =:= Mu;
-        if nqp::objprimspec($returns) {
-            $call := self.IMPL-NATIVE-RETURN-WANT($call, $returns);
-        }
-        else {
-            $call.returns($returns);
-        }
+
+        my $returns :=
+          nqp::ifnull(nqp::getattr($signature,Signature,'$!returns'),Mu);
+        return $call if nqp::eqaddr($returns,Mu);
+
+        nqp::objprimspec($returns)
+          ?? ($call := self.IMPL-NATIVE-RETURN-WANT($call, $returns))
+          !! $call.returns($returns);
+
         $call
     }
 
     # A call to callframe compiles, since the frame calling it would otherwise
     # be the interpreter's own.
     method IMPL-CAN-INTERPRET() {
-        (
-            $!name.is-identifier && $!name.canonicalize ne 'EVAL' && self.is-resolved
-                && nqp::istype(self.resolution, RakuAST::CompileTimeValue)
-                && !self.IMPL-RESOLVES-TO-SETTING('&callframe')
-        )
-        && self.args.IMPL-CAN-INTERPRET
+        $!name.is-identifier
+          && $!name.canonicalize ne 'EVAL'
+          && self.is-resolved
+          && nqp::istype(self.resolution,RakuAST::CompileTimeValue)
+          && !self.IMPL-RESOLVES-TO-SETTING('&callframe')
+          && self.args.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        my $resolved := self.resolved-value;
-        my @args := self.args.IMPL-INTERPRET($ctx);
-        my @pos := @args[0];
-        my %named := @args[1];
-        $resolved(|@pos, |%named);
+        my @args  := self.args.IMPL-INTERPRET($ctx);
+        my @pos   := nqp::atpos(@args,0);
+        my %named := nqp::atpos(@args,1);
+        self.resolved-value()(|@pos, |%named)
     }
 }
 

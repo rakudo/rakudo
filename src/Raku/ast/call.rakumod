@@ -1483,52 +1483,60 @@ class RakuAST::Call::PrivateMethod
             my $name := nqp::pop(@parts);
             my $package-name := RakuAST::Name.new(|@parts);
             my $resolution := $resolver.resolve-name-constant($package-name);
-            if $resolution {
-                self.set-resolution($resolution);
-            }
+            self.set-resolution($resolution) if $resolution;
         }
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+
+        # Helper sub for adding a sorry for package not allowing private methods
+        my sub maybe-sorry-for-package($package) {
+            self.add-sorry(
+              $resolver.build-exception('X::Method::Private::Unqualified',
+                :method($!name.canonicalize)
+              )
+            ) unless nqp::can($package.HOW,'find_private_method')
+        }
+
         if self.is-resolved {
             my $methpkg := self.resolved-value;
             if $!name.is-multi-part {
-                unless nqp::can($methpkg.HOW, 'is_trusted') && $methpkg.HOW.is_trusted($methpkg, $!package) {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Method::Private::Permission',
-                            :method(         $!name.last-part.name),
-                            :source-package( $methpkg.HOW.name($methpkg)),
-                            :calling-package( $!package.HOW.name($!package));
-                }
+                self.add-sorry(
+                  $resolver.build-exception('X::Method::Private::Permission',
+                    :method($!name.last-part.name),
+                    :source-package($methpkg.HOW.name($methpkg)),
+                    :calling-package($!package.HOW.name($!package))
+                  )
+                ) unless nqp::can($methpkg.HOW,'is_trusted')
+                  && $methpkg.HOW.is_trusted($methpkg, $!package);
             }
             else {
-                unless nqp::can($methpkg.HOW, 'find_private_method') {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Method::Private::Unqualified',
-                            :method($!name.canonicalize);
-                }
+                maybe-sorry-for-package($methpkg);
             }
         }
         else {
-            unless nqp::can($!package.HOW, 'find_private_method') {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Method::Private::Unqualified',
-                        :method($!name.canonicalize);
-            }
+            maybe-sorry-for-package($!package);
         }
 
         if $!name.is-identifier {
-            my $name := self.IMPL-UNWRAP-LIST($!name.parts)[0].name;
-            my $package := $!package;
+            my str $name := $!name.first-part.name;
+            my $package  := $!package;
+
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
-                unless nqp::defined($meth) && $meth {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Method::NotFound',
-                            :method($!name.canonicalize), :typename($package.HOW.name($package)),
-                            :private(True), :invocant($package), :in-class-call(True);
-                }
+                self.add-sorry(
+                  $resolver.build-exception('X::Method::NotFound',
+                    :method($!name.canonicalize),
+                    :typename($package.HOW.name($package)),
+                    :private(True),
+                    :invocant($package),
+                    :in-class-call(True)
+                  )
+                ) unless nqp::defined($meth) && $meth;
             }
         }
     }
@@ -1539,84 +1547,100 @@ class RakuAST::Call::PrivateMethod
     # composes) may gain the method later, so those calls fall back to the
     # runtime private-method dispatch instead.
     method IMPL-PRIVATE-RESOLVABLE-AT-COMPILE(Mu $package) {
-        nqp::can($package.HOW, 'archetypes')
-          && !$package.HOW.archetypes.generic
-          && !$package.HOW.archetypes.parametric
-          && nqp::can($package.HOW, 'find_private_method')
-          && (!nqp::can($package.HOW, 'is_composed')
-                || $package.HOW.is_composed($package))
+        my $packageHOW := $package.HOW;
+
+        nqp::can($packageHOW,'archetypes')
+          && nqp::not_i((my $archetypes := $package.HOW.archetypes).generic)
+          && nqp::not_i($archetypes.parametric)
+          && nqp::can($packageHOW,'find_private_method')
+          && (nqp::not_i(nqp::can($packageHOW,'is_composed'))
+                || $packageHOW.is_composed($package)
+             )
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [ RakuAST::Var::Lexical::Constant.new('::?CLASS') ]
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        my $call;
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $invocant-qast
+    ) {
+        my $qast;
         if $!name.is-identifier {
-            my $name := self.IMPL-UNWRAP-LIST($!name.parts)[0].name;
-            my $package := $!package;
+            my str $name := $!name.first-part.name;
+            my $package  := $!package;
+
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
                 if nqp::defined($meth) && $meth {
                     $context.ensure-sc($meth);
-                    my $call := QAST::Op.new(:op('call'), QAST::WVal.new( :value($meth) ), $invocant-qast);
-                    self.args.IMPL-ADD-QAST-ARGS($context, $call);
-                    return $call;
+                    my $qast := QAST::Op.new(:op<call>,
+                      QAST::WVal.new(:value($meth)),
+                      $invocant-qast
+                    );
+                    self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+                    return $qast;
                 }
                 else {
-                    nqp::die("Private method $name not found on " ~ $package.HOW.name($package));
+                    nqp::die( "Private method $name not found on "
+                      ~ $package.HOW.name($package)
+                    );
                 }
             }
-            $call := QAST::Op.new(
-                :op('dispatch'),
-                QAST::SVal.new(:value('raku-meth-private')),
-                $!package.HOW.archetypes.parametric
-                  ?? self.get-implicit-lookups[0].IMPL-EXPR-QAST($context)
-                  !! QAST::WVal.new(:value($!package)),
-                QAST::SVal.new(:value($name)),
-                $invocant-qast,
+            $qast := QAST::Op.new(:op<dispatch>,
+              QAST::SVal.new(:value('raku-meth-private')),
+              $package.HOW.archetypes.parametric
+                ?? nqp::atpos(
+                     self.get-implicit-lookups,0
+                   ).IMPL-EXPR-QAST($context)
+                !! QAST::WVal.new(:value($package)),
+              QAST::SVal.new(:value($name)),
+              $invocant-qast
             );
         }
         else {
-            $call := QAST::Op.new(
-                :op('callmethod'),
-                :name('dispatch:<!>'),
-                $invocant-qast,
-                RakuAST::StrLiteral.new($!name.last-part.name).IMPL-EXPR-QAST($context),
-                self.resolution.IMPL-TO-QAST($context),
+            $qast := QAST::Op.new(:op<callmethod>, :name('dispatch:<!>'),
+              $invocant-qast,
+              RakuAST::StrLiteral.new(
+                $!name.last-part.name
+              ).IMPL-EXPR-QAST($context),
+              self.resolution.IMPL-TO-QAST($context)
             );
         }
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name := $!name.last-part.name;
-        # The package to look the private method up in: a qualified name
-        # resolves it directly, an unqualified name uses the current package
-        # (the parametric form going through the `::?CLASS` lookup, as the
-        # non-hyper path does).
-        my $package-qast;
-        if $!name.is-multi-part {
-            $package-qast := self.resolution.IMPL-TO-QAST($context);
-        }
-        elsif $!package.HOW.archetypes.parametric {
-            $package-qast := self.get-implicit-lookups[0].IMPL-EXPR-QAST($context);
-        }
-        else {
-            $context.ensure-sc($!package);
-            $package-qast := QAST::WVal.new( :value($!package) );
-        }
-        my $call := QAST::Op.new:
-            :op('callmethod'), :name('dispatch:<hyper>'),
-            $operand-qast,
-            QAST::SVal.new( :value($name) ),
-            QAST::SVal.new( :value('dispatch:<!>') ),
-            QAST::SVal.new( :value($name) ),
-            $package-qast;
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operand-qast
+    ) {
+        my $package  := $!package;
+        my str $name := $!name.last-part.name;
+
+        my $qast := QAST::Op.new(:op<callmethod>, :name('dispatch:<hyper>'),
+          $operand-qast,
+          QAST::SVal.new(:value($name)),
+          QAST::SVal.new(:value('dispatch:<!>')),
+          QAST::SVal.new(:value($name)),
+
+          # The package to look the private method up in: a qualified name
+          # resolves it directly, an unqualified name uses the current package
+          # (the parametric form going through the `::?CLASS` lookup, as the
+          # non-hyper path does).
+          $!name.is-multi-part
+            ?? self.resolution.IMPL-TO-QAST($context)
+            !! $package.HOW.archetypes.parametric
+              ?? nqp::atpos(
+                   self.get-implicit-lookups,0
+                 ).IMPL-EXPR-QAST($context)
+              !! QAST::WVal.new(:value($context.ensure-sc($package)))
+        );
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 }
 

@@ -291,16 +291,25 @@ class RakuAST::ArgList
         $expr
     }
 
-    method IMPL-HAS-ONLY-COMPILE-TIME-VALUES(:$allow-generic, :$allow-variable) {
+    method IMPL-HAS-ONLY-COMPILE-TIME-VALUES(
+      int :$allow-generic,
+      int :$allow-variable
+    ) {
+        my int $no-generics := nqp::not_i($allow-generic);
+
         for $!args -> $arg {
             my $value := self.IMPL-ARG-COMPILE-TIME-SOURCE($arg);
             if $value.has-compile-time-value {
-                return False if !$allow-generic && $value.maybe-compile-time-value.HOW.archetypes.generic;
+                return False
+                  if $no-generics
+                  && $value.maybe-compile-time-value.HOW.archetypes.generic;
             }
             else {
-                unless $allow-variable && nqp::istype($value, RakuAST::Var::Lexical) && $value.is-resolved && $value.resolution.has-compile-time-value {
-                    return False;
-                }
+                return False
+                  unless $allow-variable
+                  && nqp::istype($value,RakuAST::Var::Lexical)
+                  && $value.is-resolved
+                  && $value.resolution.has-compile-time-value;
             }
         }
         True

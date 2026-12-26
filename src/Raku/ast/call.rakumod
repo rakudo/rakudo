@@ -89,16 +89,26 @@ class RakuAST::ArgList
 
     method visit-children(Code $visitor) {
         $visitor($!invocant) if nqp::isconcrete($!invocant);
-        for $!args {
-            $visitor($_);
-        }
+
+        my @args  := $!args;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          $visitor(nqp::atpos(@args,$i))
+        );
     }
 
     method propagate-sink(Bool $is-sunk) {
         $!invocant.apply-sink($is-sunk) if $!invocant;
-        for $!args {
-            $_.apply-sink($is-sunk);
-        }
+
+        my @args  := $!args;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::atpos(@args,$i).apply-sink($is-sunk)
+        );
     }
 
     # The literal of a native-paired pair of positional arguments, which the
@@ -138,19 +148,26 @@ class RakuAST::ArgList
         # We need to remove duplicate named args, so make a first pass
         # through to collect those.
         my %named-counts;
-        for $!args -> $arg {
-            if nqp::istype($arg,RakuAST::NamedArg) {
-                my str $name := $arg.named-arg-name;
-                nqp::bindkey(%named-counts,$name,
-                  nqp::ifnull(nqp::atkey(%named-counts,$name),0) + 1
-                );
-            }
-        }
+        my @args  := $!args;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::if(
+            nqp::istype((my $arg := nqp::atpos(@args,$i)),RakuAST::NamedArg),
+            nqp::stmts(
+              (my str $name := $arg.named-arg-name),
+              nqp::bindkey(%named-counts,$name,
+                nqp::ifnull(nqp::atkey(%named-counts,$name),0) + 1
+              )
+            )
+          )
+        );
 
         my int $not-in-return := nqp::not_i($!on-return);
 
         # Now emit code to compile and pass each argument.
-        for $!args -> $arg {
+        for @args -> $arg {
             if self.IMPL-IS-FLATTENING($arg) {
                 # Flattening argument; evaluate it once and pass the array
                 # and hash
@@ -222,7 +239,7 @@ class RakuAST::ArgList
     }
 
     method IMPL-CAN-INTERPRET() {
-        my @args := $!args;
+        my @args  := $!args;
         my int $n := nqp::elems(@args);
         my int $i := -1;
 
@@ -242,7 +259,7 @@ class RakuAST::ArgList
         my @pos;
         my %named;
 
-        my @args := $!args;
+        my @args  := $!args;
         my int $n := nqp::elems(@args);
         my int $i := -1;
         nqp::while(
@@ -318,15 +335,24 @@ class RakuAST::ArgList
     method IMPL-COMPILE-TIME-VALUES() {
         my @pos;
         my %named;
-        for $!args -> $arg {
-            my $value := self.IMPL-ARG-COMPILE-TIME-SOURCE($arg).maybe-compile-time-value;
-            if nqp::istype($arg, RakuAST::NamedArg) {
-                %named{$arg.named-arg-name} := $value;
-            }
-            else {
-                nqp::push(@pos, $value);
-            }
-        }
+
+        my @args  := $!args;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n),
+          nqp::stmts(
+            (my $value := self.IMPL-ARG-COMPILE-TIME-SOURCE(
+              my $arg := nqp::atpos(@args,$i)
+            ).maybe-compile-time-value),
+            nqp::if(
+              nqp::istype($arg,RakuAST::NamedArg),
+              nqp::bindkey(%named,$arg.named-arg-name,$value),
+              nqp::push(@pos,$value)
+            )
+          )
+        );
+
         [@pos, %named]
     }
 }

@@ -1347,8 +1347,8 @@ class RakuAST::Call::QuotedMethod
   is RakuAST::Call::Methodish
   does RakuAST::BeginTime
 {
-    has RakuAST::QuotedString   $.name;
-    has Mu $!package;
+    has RakuAST::QuotedString $.name;
+    has Mu                    $!package;
 
     method new(
       RakuAST::QuotedString :$name!,
@@ -1373,53 +1373,73 @@ class RakuAST::Call::QuotedMethod
 
     method can-be-used-with-hyper() { True }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Call::QuotedMethod, '$!package', $resolver.current-package);
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $contexti
+    ) {
+        nqp::bindattr(self,RakuAST::Call::QuotedMethod,
+          '$!package',$resolver.current-package
+        );
         my $routine := $resolver.find-attach-target('routine');
-        if $routine {
-            $routine.set-may-use-return(True);
-        }
+        $routine.set-may-use-return(True) if $routine;
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        my $name-qast := QAST::Op.new( :op<unbox_s>, $!name.IMPL-TO-QAST($context) );
-        my $dispatcher := self.dispatcher;
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $invocant-qast
+    ) {
+        my $name-qast := QAST::Op.new(:op<unbox_s>,
+          $!name.IMPL-TO-QAST($context)
+        );
+        my str $dispatcher := self.dispatcher;
 
-        my $call := $dispatcher
+        my $qast := $dispatcher
           ?? $dispatcher eq 'dispatch:<!>'
-            ?? QAST::Op.new( :op('callmethod'), :name($dispatcher), $invocant-qast, $name-qast, QAST::WVal.new(:value($!package)) )
-            !! QAST::Op.new( :op('callmethod'), :name($dispatcher), $invocant-qast, $name-qast )
-          !! QAST::Op.new( :op('callmethod'), $invocant-qast, $name-qast );
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+            ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                 $invocant-qast,
+                 $name-qast,
+                 QAST::WVal.new(:value($!package))
+               )
+            !! QAST::Op.new(:op<callmethod>, :name($dispatcher),
+                 $invocant-qast,
+                 $name-qast
+               )
+          !! QAST::Op.new(:op<callmethod>, $invocant-qast, $name-qast);
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $name-qast := QAST::Op.new( :op<unbox_s>, $!name.IMPL-TO-QAST($context) );
-        my $call;
-        my $dispatcher := self.dispatcher;
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operand-qast
+    ) {
+        my $name-qast := QAST::Op.new(:op<unbox_s>,
+          $!name.IMPL-TO-QAST($context)
+        );
 
-        if $dispatcher {
-            my $name-var := QAST::Node.unique: 'nodal-name';
-            my $nodal-name := QAST::Op.new: :op<bind>,
-                QAST::Var.new(:name($name-var), :scope<lexical>, :decl<var>),
-                $name-qast;
-            $call := QAST::Op.new:
-                :op('callmethod'), :name('dispatch:<hyper>'),
-                $operand-qast,
-                $nodal-name,
-                QAST::SVal.new( :value($dispatcher) ),
-                QAST::Var.new: :name($name-var), :scope<lexical>
+        my $qast;
+        if (my str $dispatcher := self.dispatcher) {
+            my str $name := QAST::Node.unique('nodal-name');
+            $qast := QAST::Op.new(:op<callmethod>, :name('dispatch:<hyper>'),
+              $operand-qast,
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<lexical>, :decl<var>),
+                $name-qast
+              ),
+              QAST::SVal.new(:value($dispatcher)),
+              QAST::Var.new(:$name, :scope<lexical>)
+            );
         }
         else {
-            $call := QAST::Op.new:
-                :op('callmethod'), :name('dispatch:<hyper>'),
-                $operand-qast,
-                QAST::SVal.new( :value('') ),
-                $name-qast;
+            $qast := QAST::Op.new(:op<callmethod>, :name('dispatch:<hyper>'),
+              $operand-qast,
+              QAST::SVal.new(:value('')),
+              $name-qast
+            );
         }
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 }
 
@@ -1432,11 +1452,11 @@ class RakuAST::Call::PrivateMethod
   does RakuAST::CheckTime
 {
     has RakuAST::Name $.name;
-    has Mu $!package;
+    has Mu            $!package;
 
     method new(RakuAST::Name :$name!, RakuAST::ArgList :$args) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Call::PrivateMethod, '$!name', $name);
+        nqp::bindattr($obj,RakuAST::Call::PrivateMethod,'$!name',$name);
         $obj.replace-args($args // RakuAST::ArgList.new);
         $obj
     }
@@ -1449,11 +1469,15 @@ class RakuAST::Call::PrivateMethod
     method default-operator-properties() { OperatorProperties.postfix('!') }
 
     method needs-resolution() { False }
-
     method can-be-used-with-hyper() { True }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Call::PrivateMethod, '$!package', $resolver.current-package);
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Call::PrivateMethod,
+          '$!package',$resolver.current-package
+        );
         if $!name.is-multi-part {
             my @parts := nqp::clone($!name.IMPL-UNWRAP-LIST($!name.parts));
             my $name := nqp::pop(@parts);

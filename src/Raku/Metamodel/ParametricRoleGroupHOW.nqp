@@ -33,6 +33,8 @@ class Metamodel::ParametricRoleGroupHOW
     );
     method archetypes($XXX?) { $archetypes }
 
+    method declarator($XXXX?) { 'role' }
+
     my $selector_creator;
     method set_selector_creator($sc) { $selector_creator := $sc }
 

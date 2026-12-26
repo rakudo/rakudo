@@ -12,6 +12,8 @@ class Metamodel::ModuleHOW
     my $archetypes := Metamodel::Archetypes.new;
     method archetypes($XXX?) { $archetypes }
 
+    method declarator($XXXX?) { 'module' }
+
     method new_type(:$repr, *%_) {
         nqp::die("'module' does not support custom representations")
           if $repr;

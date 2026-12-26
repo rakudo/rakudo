@@ -3,27 +3,25 @@ class RakuAST::Pragma
   does RakuAST::ProducesNil
   does RakuAST::BeginTime
 {
-    has Str $.name;
+    has Str                 $.name;
     has RakuAST::Expression $.argument;
-    has int $.off;
+    has int                 $.off;
 
     method new(Str :$name!, RakuAST::Expression :$argument, :$off) {
         my $obj := nqp::create(self);
-        nqp::bindattr(  $obj, RakuAST::Pragma, '$!name', $name // "");
-        nqp::bindattr(  $obj, RakuAST::Pragma, '$!argument',
-          $argument // RakuAST::Expression);
-        nqp::bindattr_i($obj, RakuAST::Pragma, '$!off', $off ?? 1 !! 0);
+        nqp::bindattr($obj,RakuAST::Pragma,'$!name',$name // "");
+        nqp::bindattr($obj,RakuAST::Pragma,
+          '$!argument',$argument // RakuAST::Expression
+        );
+        nqp::bindattr_i($obj,RakuAST::Pragma,'$!off',$off ?? 1 !! 0);
         $obj
     }
 
     method IS-NYI(Str $name) {
         my constant NYI-PRAGMAS := nqp::hash(
-          'internals',  1,
-          'invocant',   1,
-          'parameters', 1,
+          'internals', 0, 'invocant', 0, 'parameters', 0
         );
-
-        nqp::existskey(NYI-PRAGMAS, $name)
+        nqp::existskey(NYI-PRAGMAS,$name)
     }
 
     method KNOWN-PRAGMAS() {
@@ -77,9 +75,8 @@ class RakuAST::Pragma
       RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        CATCH {
-            self.IMPL-BEGIN-TIME-FAILURE($_, $resolver);
-        }
+        CATCH { self.IMPL-BEGIN-TIME-FAILURE($_, $resolver) }
+
         my $name    := $!name;
         my $LANG    := $*LANG;
         my int $on  := nqp::not_i($!off);
@@ -87,8 +84,7 @@ class RakuAST::Pragma
           self.IMPL-BEGIN-TIME-ARGLIST($!argument, $resolver, $context);
 
         if self.IS-NYI($name) {
-            $resolver.build-exception(
-              'X::NYI',
+            $resolver.build-exception('X::NYI',
               :feature(($on ?? 'use' !! 'no') ~ " $name"),
             ).throw;
         }
@@ -103,18 +99,18 @@ class RakuAST::Pragma
         }
         elsif $name eq 'lib' {
             if $!off {
-                $resolver.build-exception(
-                  'X::Pragma::CannotWhat', :what<no>, :$name
+                $resolver.build-exception('X::Pragma::CannotWhat',
+                  :what<no>, :$name
                 ).throw;
             }
             elsif try $*CU.precompilation-mode {
-                $resolver.build-exception(
-                  'X::Pragma::CannotPrecomp', :what("'use lib'")
+                $resolver.build-exception('X::Pragma::CannotPrecomp',
+                  :what("'use lib'")
                 ).throw;
             }
             elsif $*PKGDECL {
-                $resolver.build-exception(
-                  'X::Package::UseLib', :what($*PKGDECL)
+                $resolver.build-exception('X::Package::UseLib',
+                  :what($*PKGDECL)
                 ).throw;
             }
             elsif nqp::islist($arglist) {
@@ -141,21 +137,20 @@ class RakuAST::Pragma
         }
         elsif $name eq 'precompilation' {
             if $!off && $*CU.precompilation-mode {
-                nqp::ifnull(
-                  nqp::atkey(nqp::getenvhash, 'RAKUDO_PRECOMP_WITH'), 0
-                ) ?? nqp::exit(0)
-                  !! $resolver.build-exception(
-                       'X::Pragma::CannotPrecomp', :what<no>, :$name
+                nqp::atkey(nqp::getenvhash,'RAKUDO_PRECOMP_WITH')
+                  ?? nqp::exit(0)
+                  !! $resolver.build-exception('X::Pragma::CannotPrecomp',
+                       :what<no>, :$name
                      ).throw;
             }
         }
         elsif $name eq 'isms' {
             if nqp::islist($arglist) {
-                for $arglist -> $ism {
-                    (my $pragma := self.KNOWN-ISMS{$ism})
+                for $arglist -> str $ism {
+                    (my $pragma := nqp::atkey(self.KNOWN-ISMS,$ism))
                       ?? $LANG.set_pragma($pragma, $on)
-                      !! $resolver.build-exception(
-                           "X::Ism::Unknown", :name($ism)
+                      !! $resolver.build-exception("X::Ism::Unknown",
+                           :name($ism)
                          ).throw;
                 }
             }
@@ -165,10 +160,9 @@ class RakuAST::Pragma
         }
         elsif $name eq 'soft' {
             if nqp::islist($arglist) {
-                $resolver.build-exception(
-                   'X::NYI',
+                $resolver.build-exception('X::NYI',
                    :feature("Arguments to '{$on ?? 'use' !! 'no' } soft'"),
-                 ).throw
+                ).throw
             }
             else {
                 $LANG.set_pragma($name, $on);
@@ -180,12 +174,12 @@ class RakuAST::Pragma
            || $name eq 'parameters'
            || $name eq 'variables' {
 
-            $resolver.build-exception(
-              'X::Pragma::CannotWhat', :what<no>, :$name
+            $resolver.build-exception('X::Pragma::CannotWhat',
+              :what<no>, :$name
             ).throw unless $on;
 
-            $resolver.build-exception(
-              'X::Pragma::MustOneOf', :$name, :alternatives(':D, :U or :_')
+            $resolver.build-exception('X::Pragma::MustOneOf',
+              :$name, :alternatives(':D, :U or :_')
             ).throw unless $arglist;
 
             my $Pair := $resolver.type-from-setting('Pair');
@@ -195,8 +189,8 @@ class RakuAST::Pragma
             for $arglist -> $arg {
                 # Seen a type before
                 if $type {
-                    $resolver.build-exception(
-                      'X::Pragma::OnlyOne', :$name
+                    $resolver.build-exception('X::Pragma::OnlyOne',
+                      :$name
                     ).throw;
                 }
 
@@ -215,12 +209,12 @@ class RakuAST::Pragma
                             next;
                         }
                     }
-                    $resolver.build-exception(
-                      'X::InvalidTypeSmiley', :name($type)
+                    $resolver.build-exception('X::InvalidTypeSmiley',
+                      :name($type)
                     ).throw;
                 }
-                $resolver.build-exception(
-                  'X::Pragma::UnknownArg', :$name, :$arg
+                $resolver.build-exception('X::Pragma::UnknownArg',
+                  :$name, :$arg
                 ).throw;
             }
         }
@@ -229,9 +223,11 @@ class RakuAST::Pragma
                 # Just some variables.
                 my %dyn;
                 for $arglist {
-                    %dyn{$_} := 1;
+                    nqp::bindkey(%dyn,$_,1);
                 }
-                $LANG.set_pragma('dynamic-scope', sub ($var) { %dyn{$var} || 0 });
+                $LANG.set_pragma('dynamic-scope', sub (str $var) {
+                    nqp::ifnull(nqp::atkey(%dyn,$var),0)
+                });
             }
             else {
                 # All variables.
@@ -245,7 +241,9 @@ class RakuAST::Pragma
             $resolver.current-scope.set-worries($on ?? True !! False);
         }
         else {
-            $resolver.build-exception("X::Pragma::Unknown",:$name).throw;
+            $resolver.build-exception("X::Pragma::Unknown",
+              :$name
+            ).throw;
         }
     }
 }

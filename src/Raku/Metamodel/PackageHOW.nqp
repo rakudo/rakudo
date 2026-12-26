@@ -11,6 +11,8 @@ class Metamodel::PackageHOW
     my $archetypes := Metamodel::Archetypes.new;
     method archetypes($XXX?) { $archetypes }
 
+    method declarator($XXX?) { 'package' }
+
     method new_type(:$name = '<anon>', :$repr, *%_) {
         nqp::die("'package' does not support custom representations")
           if $repr;

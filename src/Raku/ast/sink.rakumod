@@ -9,11 +9,15 @@ role RakuAST::SinkBoundary {
     method calculate-sink() {
         unless $!sink-calculated {
             self.set-nil-on-succeed()
-                if self.is-boundary-sunk() && nqp::istype(self, RakuAST::LexicalScope);
-            self.get-boundary-sink-propagator().propagate-sink(self.is-boundary-sunk(), :has-block-parent);
+              if self.is-boundary-sunk
+              && nqp::istype(self,RakuAST::LexicalScope);
+
+            self.get-boundary-sink-propagator.propagate-sink(
+              self.is-boundary-sunk(), :has-block-parent
+            );
             self.IMPL-VISIT-HEADER(-> $trait { $trait.apply-sink(False) })
               if nqp::istype(self, RakuAST::LexicalScope);
-            nqp::bindattr_i(self, RakuAST::SinkBoundary, '$!sink-calculated', 1);
+            nqp::bindattr_i(self,RakuAST::SinkBoundary,'$!sink-calculated',1);
         }
         Nil
     }
@@ -51,7 +55,7 @@ role RakuAST::Sinkable {
     has int $!sunk;
 
     method mark-sunk() {
-        nqp::bindattr_i(self, RakuAST::Sinkable, '$!sunk', 1);
+        nqp::bindattr_i(self,RakuAST::Sinkable,'$!sunk',1);
     }
 
     method sunk(--> Bool) { $!sunk }
@@ -61,8 +65,11 @@ role RakuAST::Sinkable {
     method needs-sink-call() { False }
 
     method add-sunk-worry(RakuAST::Resolver $resolver, $what) {
-        self.add-worry: $resolver.build-exception: 'X::AdHoc',
-            payload => "Useless use of $what in sink context";
+        self.add-worry(
+          $resolver.build-exception('X::AdHoc',
+            :payload("Useless use of $what in sink context")
+          )
+        );
     }
 }
 
@@ -73,7 +80,9 @@ role RakuAST::BlockStatementSensitive {
     has int $!block-statement;
 
     method mark-block-statement() {
-        nqp::bindattr_i(self, RakuAST::BlockStatementSensitive, '$!block-statement', 1);
+        nqp::bindattr_i(self,RakuAST::BlockStatementSensitive,
+          '$!block-statement',1
+        );
         self.IMPL-ON-BLOCK-STATEMENT;
     }
 

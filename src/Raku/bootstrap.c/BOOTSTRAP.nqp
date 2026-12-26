@@ -266,11 +266,14 @@ my class Binder {
       :$oval,
       :$param_type,
     ) {
-        # Try to figure out the most helpful name for the
-        # expected
+        # For an array or hash parameter the subset constrains the
+        # elements.  The nominal check failed on the container itself.
+        my int $flags := nqp::getattr_i($param, Parameter, '$!flags');
+        my $post := nqp::getattr($param, Parameter, '@!post_constraints');
         my $expected := (
-          (my $post := nqp::getattr($param, Parameter,
-            '@!post_constraints'))
+          $post
+          && !($flags +& (nqp::const::SIG_ELEM_ARRAY_SIGIL
+                       +| nqp::const::SIG_ELEM_HASH_SIGIL))
           && nqp::not_i(nqp::istype(nqp::atpos($post, 0), Code))
         ) ?? nqp::atpos($post, 0)
           !! $param_type;

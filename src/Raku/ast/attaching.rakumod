@@ -15,62 +15,39 @@ class RakuAST::Declaration::External::Package
   is RakuAST::Declaration::External::Constant
   does RakuAST::AttachTarget
 {
-    method attach-target-names() {
-        ['package']
-    }
+    method attach-target-names() { ['package'] }
 
     method declarator() {
         my $how := self.compile-time-value.HOW;
-        nqp::istype($how, Metamodel::PackageHOW)
-            ?? 'package'
-            !! nqp::istype($how, Metamodel::ModuleHOW)
-                ?? 'module'
-                !! nqp::istype($how, Metamodel::RoleHOW)
-                    ?? 'role'
-                    !! nqp::istype($how, Metamodel::ClassHOW)
-                        ?? 'class'
-                        !! nqp::die("Unexpected HOW: " ~ $how.HOW.name($how));
+        nqp::can($how,'declarator')
+          ?? $how.declarator
+          !! nqp::die("Unexpected HOW: " ~ $how.HOW.name($how));
     }
 
     method parsed-declarator() { self.declarator }
-
-    method stubbed-meta-object() {
-        self.compile-time-value
-    }
-
-    method meta-object() {
-        self.compile-time-value
-    }
+    method stubbed-meta-object() { self.compile-time-value }
+    method meta-object() { self.compile-time-value }
+    method can-have-attributes() { False }
+    method attribute-type() { Attribute }
 
     method can-have-methods(--> Bool) {
-        nqp::istype(self.compile-time-value.HOW, Metamodel::MethodContainer)
-    }
-
-    method can-have-attributes() {
-        False
-    }
-
-    method attribute-type() {
-        Attribute
+        nqp::istype(self.compile-time-value.HOW,Metamodel::MethodContainer)
     }
 
     method ATTACH-METHOD(RakuAST::Methodish $method) {
-        my $type := self.compile-time-value;
-        my $how := $type.HOW;
-        my $name := $method.name.canonicalize;
-        my $meta-object := $method.meta-object;
+        my str $method-name := nqp::istype($method,RakuAST::Method)
+          && $method.private
+          ?? "add_private_method"
+          !! nqp::istype($method,RakuAST::Method)
+               && $method.meta
+            ?? "add_meta_method"
+            !! $method.multiness eq 'multi'
+              ?? "add_multi_method"
+              !! "add_method";
 
-        if nqp::istype($method, RakuAST::Method) && $method.private {
-            $how.add_private_method($type, $name, $meta-object);
-        }
-        elsif nqp::istype($method, RakuAST::Method) && $method.meta {
-            $how.add_meta_method($type, $name, $meta-object);
-        }
-        elsif $method.multiness eq 'multi' {
-            $how.add_multi_method($type, $name, $meta-object);
-        }
-        else {
-            $how.add_method($type, $name, $meta-object);
-        }
+        my $type := self.compile-time-value;
+        $type.HOW."$method-name"(
+          $type, $method.name.canonicalize, $method.meta-object
+        );
     }
 }

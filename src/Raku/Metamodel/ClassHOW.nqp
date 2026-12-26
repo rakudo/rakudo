@@ -64,6 +64,8 @@ class Metamodel::ClassHOW
 #?endif
     }
 
+    method declarator($XXXX?) { 'class' }
+
     method !refresh_archetypes($target) {
         $!archetypes :=
             nqp::can($target, 'is-generic') && $target.is-generic

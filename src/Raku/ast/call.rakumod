@@ -1796,8 +1796,11 @@ class RakuAST::Call::NameAsMethod
         $qast
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
-        my $dispatcher := self.dispatcher;
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $operand-qast
+    ) {
+        my str $dispatcher := self.dispatcher;
 
         # The routine appears twice in the dispatch. A runtime indirect
         # lookup must run once and feed both positions, so its result is
@@ -1805,35 +1808,28 @@ class RakuAST::Call::NameAsMethod
         my $name-qast;
         my $name-again;
         if $!name.is-indirect-lookup {
-            my str $tmp := QAST::Node.unique('indirect_var_method');
-            $name-qast := QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($tmp), :scope('local'), :decl('var') ),
-                $!name.IMPL-QAST-INDIRECT-LOOKUP($context, :sigil('&'))
+            my str $name := QAST::Node.unique('indirect_var_method');
+            $name-qast := QAST::Op.new(:op<bind>,
+              QAST::Var.new(:$name, :scope<local>, :decl<var>),
+              $!name.IMPL-QAST-INDIRECT-LOOKUP($context, :sigil<&>)
             );
-            $name-again := QAST::Var.new( :name($tmp), :scope('local') );
+            $name-again := QAST::Var.new(:$name, :scope<local>);
         }
         else {
             $name-qast  := self.IMPL-CALLEE-QAST($context);
             $name-again := self.IMPL-CALLEE-QAST($context);
         }
 
-        my $call := $dispatcher
-            ?? QAST::Op.new:
-                :op('callmethod'), :name('dispatch:<hyper>'),
-                $operand-qast,
-                $name-qast,
-                QAST::SVal.new( :value($dispatcher) ),
-                QAST::SVal.new( :value('dispatch:<var>') ),
-                $name-again
-            !! QAST::Op.new:
-                :op('callmethod'), :name('dispatch:<hyper>'),
-                $operand-qast,
-                $name-qast,
-                QAST::SVal.new( :value('dispatch:<var>') ),
-                $name-again;
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+        my $qast := QAST::Op.new(:op<callmethod>, :name('dispatch:<hyper>'),
+          $operand-qast,
+          $name-qast
+        );
+        $qast.push(QAST::SVal.new(:value($dispatcher))) if $dispatcher;
+        $qast.push(QAST::SVal.new(:value('dispatch:<var>')));
+        $qast.push($name-again);
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 }
 

@@ -1192,50 +1192,45 @@ class RakuAST::Call::Method
           !! $call
     }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
         my $name := $!name.canonicalize;
         my $call;
         if $name {
-            my @parts := nqp::split('::', $name);
+            my @parts := nqp::split('::',$name);
+            my str $dispatcher := self.dispatcher;
+
+            $call := QAST::Op.new(:op<callmethod>, :name('dispatch:<hyper>'),
+              $qast
+            );
 
             if nqp::elems(@parts) == 1 {
-                my $dispatcher := self.dispatcher;
-
-                $call := $dispatcher
-                  ?? QAST::Op.new:
-                       :op('callmethod'), :name('dispatch:<hyper>'),
-                       $operand-qast,
-                       QAST::SVal.new( :value($name) ),
-                       QAST::SVal.new( :value($dispatcher) ),
-                       QAST::SVal.new( :value($name) )
-                  !! QAST::Op.new:
-                       :op('callmethod'), :name('dispatch:<hyper>'),
-                       $operand-qast,
-                       QAST::SVal.new( :value('') ),
-                       QAST::SVal.new( :value($name) );
+                if $dispatcher {
+                    $call.push(QAST::SVal.new(:value($name)));
+                    $call.push(QAST::SVal.new(:value($dispatcher)));
+                }
+                else {
+                    $call.push(QAST::SVal.new(:value('')));
+                }
+                $call.push(QAST::SVal.new(:value($name)));
             }
             else {
-                my $qualified-qast :=
-                  self.get-implicit-lookups[0].IMPL-EXPR-QAST($context);
-                $name := @parts[ nqp::elems(@parts)-1 ];
-                my $dispatcher := self.dispatcher;
+                $name := nqp::atpos(@parts,-1);
 
-                $call := $dispatcher
-                  ?? QAST::Op.new:
-                       :op('callmethod'), :name('dispatch:<hyper>'),
-                       $operand-qast,
-                       QAST::SVal.new( :value($name) ),
-                       QAST::SVal.new( :value($dispatcher) ),
-                       QAST::SVal.new( :value('dispatch:<::>') ),
-                       QAST::SVal.new( :value($name) ),
-                       $qualified-qast
-                  !! QAST::Op.new:
-                       :op('callmethod'), :name('dispatch:<hyper>'),
-                       $operand-qast,
-                       QAST::SVal.new( :value($name) ),
-                       QAST::SVal.new( :value('dispatch:<::>') ),
-                       QAST::SVal.new( :value($name) ),
-                       $qualified-qast;
+                $call.push(QAST::SVal.new(:value($name)));
+
+                $call.push(QAST::SVal.new(:value($dispatcher)))
+                  if $dispatcher;
+
+                $call.push(QAST::SVal.new(:value('dispatch:<::>')));
+                $call.push(QAST::SVal.new(:value($name)));
+                $call.push(
+                  nqp::atpos(
+                    self.get-implicit-lookups,0
+                  ).IMPL-EXPR-QAST($context)
+                );
             }
         }
         else {

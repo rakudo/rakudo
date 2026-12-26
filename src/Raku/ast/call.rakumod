@@ -1648,34 +1648,40 @@ class RakuAST::Call::PrivateMethod
 class RakuAST::Call::MetaMethod
   is RakuAST::Call::Methodish
 {
-    # Not a RakuAST::Name like the other RakuAST::Call::* classes, because metamethod
-    # names can only be simple identifiers. Not multiple parts and no colonpairs.
+    # Not a RakuAST::Name like the other RakuAST::Call::* classes, because
+    # metamethod names can only be simple identifiers. Not multiple parts
+    # and no colonpairs.
     has str $.name;
 
     method new(str :$name!, RakuAST::ArgList :$args) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Call::MetaMethod, '$!name', $name);
+        nqp::bindattr_s($obj,RakuAST::Call::MetaMethod,'$!name',$name);
         $obj.replace-args($args // RakuAST::ArgList.new);
         $obj
     }
 
-    method visit-children(Code $visitor) {
-        $visitor(self.args);
-    }
-
+    method visit-children(Code $visitor) { $visitor(self.args); }
     method default-operator-properties() { OperatorProperties.postfix('.^') }
-
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        my $call := QAST::Op.new( :op('p6callmethodhow'), :name($!name), $invocant-qast );
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
-    }
-
     method can-be-used-with-hyper() { True }
 
-    method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        # A meta-method acts on the meta-object, so the hyper has no effect: it
-        # calls the meta-method once on the operand, matching the legacy
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $invocant-qast
+    ) {
+        my $qast := QAST::Op.new(:op<p6callmethodhow>, :name($!name),
+          $invocant-qast
+        );
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
+    }
+
+    method IMPL-POSTFIX-HYPER-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $invocant-qast
+    ) {
+
+        # A meta-method acts on the meta-object, so the hyper has no effect:
+        # it calls the meta-method once on the operand, matching the legacy
         # frontend (`@a>>.^name` is `@a.^name`).
         self.IMPL-POSTFIX-QAST($context, $invocant-qast)
     }
@@ -1696,63 +1702,58 @@ class RakuAST::Call::NameAsMethod
     ) {
         my $obj := nqp::create(self);
 
-        nqp::bindattr($obj, RakuAST::Call::NameAsMethod, '$!name', $name);
+        nqp::bindattr($obj,RakuAST::Call::NameAsMethod,'$!name',$name);
         $obj.replace-args($args // RakuAST::ArgList.new);
-
         $obj.set-dispatcher($dispatch);
         $obj
     }
 
     method can-be-used-with-hyper() { True }
+    method default-operator-properties() { self.default-properties('.&') }
 
     method visit-children(Code $visitor) {
         $visitor($!name);
         $visitor(self.args);
     }
 
-    method default-operator-properties() { self.default-properties('.&') }
-
     method needs-resolution(--> Bool) {
         ?$!name.is-identifier && !$!name.is-indirect-lookup
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+
         # An indirect lookup is a runtime symbolic lookup, so it keeps no
         # compile-time resolution, as with Term::Name.
         my $resolved := $!name.is-indirect-lookup
             ?? Nil
-            !! $resolver.resolve-name($!name, :sigil('&'));
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+            !! $resolver.resolve-name($!name, :sigil<&>);
+        self.set-resolution($resolved) if $resolved;
 
         my constant RETURNISH := nqp::hash(
-          'return',    1,
-          'return-rw', 1,
-          'fail',      1,
-          'nextsame',  1,
-          'nextwith',  1,
-          'EVAL',      1,
-          'EVALFILE',  1
+          'return', 0, 'return-rw', 0, 'fail', 0, 'nextsame', 0, 'nextwith', 0,
+          'EVAL', 0, 'EVALFILE', 0
         );
-        if nqp::existskey(RETURNISH, $!name.canonicalize) {
+
+        if nqp::existskey(RETURNISH,$!name.canonicalize) {
             my $routine := $resolver.find-attach-target('routine');
-            if $routine {
-                $routine.set-may-use-return(True);
-            }
+            $routine.set-may-use-return(True) if $routine;
         }
 
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless self.is-resolved {
-            self.PERFORM-BEGIN($resolver, $context);
-        }
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.PERFORM-BEGIN($resolver, $context) unless self.is-resolved;
     }
 
     method undeclared-symbol-details() {
-        RakuAST::UndeclaredSymbolDescription::Routine.new($!name.canonicalize())
+        RakuAST::UndeclaredSymbolDescription::Routine.new($!name.canonicalize)
     }
 
     # A role body is compiled when the role is composed, which can precede
@@ -1760,34 +1761,39 @@ class RakuAST::Call::NameAsMethod
     # by name at run time.
     method IMPL-CALLEE-QAST(RakuAST::IMPL::QASTContext $context) {
         self.is-resolved
-            ?? self.resolution.IMPL-LOOKUP-QAST($context)
-            !! QAST::Op.new( :op('getlexouter'), QAST::SVal.new( :value('&' ~ $!name.canonicalize) ) )
+          ?? self.resolution.IMPL-LOOKUP-QAST($context)
+          !! QAST::Op.new(:op<getlexouter>,
+               QAST::SVal.new(:value('&' ~ $!name.canonicalize))
+             )
     }
 
-    method IMPL-POSTFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $invocant-qast) {
-        unless $!name.is-identifier {
-            nqp::die('compiling complex call names NYI')
-        }
-        my $name-qast  := $!name.is-indirect-lookup
-            ?? $!name.IMPL-QAST-INDIRECT-LOOKUP($context, :sigil('&'))
-            !! self.IMPL-CALLEE-QAST($context);
-        my $dispatcher := self.dispatcher;
+    method IMPL-POSTFIX-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $invocant-qast
+    ) {
+        my $name := $!name;
 
-        my $call := $dispatcher
-            ?? QAST::Op.new(
-                :op('callmethod'),
-                :name($dispatcher),
-                $invocant-qast,
-                QAST::SVal.new( :value('dispatch:<var>')),
-                $name-qast
+        nqp::die('compiling complex call names NYI')
+          unless $name.is-identifier;
+
+        my $name-qast  := $name.is-indirect-lookup
+          ?? $name.IMPL-QAST-INDIRECT-LOOKUP($context, :sigil<&>)
+          !! self.IMPL-CALLEE-QAST($context);
+        my str $dispatcher := self.dispatcher;
+
+        my $qast := $dispatcher
+          ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
+               $invocant-qast,
+               QAST::SVal.new(:value('dispatch:<var>')),
+               $name-qast
             )
-            !! QAST::Op.new(
-                :op('call'),
-                $name-qast,
-                $invocant-qast
+          !! QAST::Op.new(:op<call>,
+               $name-qast,
+               $invocant-qast
             );
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
-        $call
+
+        self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+        $qast
     }
 
     method IMPL-POSTFIX-HYPER-QAST(RakuAST::IMPL::QASTContext $context, Mu $operand-qast) {

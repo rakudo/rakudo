@@ -397,6 +397,16 @@ class RakuAST::Call::Name
     has Mu $!package;
     has Mu $!native-return-type;
 
+    # Set by the optimize pass when the resolved callee's lexical is bound
+    # once, so the callee lookup can be compiled as a static one the VM
+    # resolves a single time.
+    has int $!callstatic;
+
+    # Set by the optimize pass when the argument types decide the dispatch
+    # at compile time: the routine, for a multi the chosen candidate, whose
+    # inline info, when it has any, is spliced in place of the call.
+    has Mu $!ct-inline-candidate;
+
     method new(RakuAST::Name :$name!, RakuAST::ArgList :$args) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj, RakuAST::Call::Name, '$!name', $name);
@@ -717,99 +727,96 @@ class RakuAST::Call::Name
     }
 
     method IMPL-MULTI-SIG-LIST($dispatcher) {
-        my @sigs := [];
+        my @sigs;
         for $dispatcher.dispatchees {
             @sigs.push("\n    " ~ $_.signature.gist);
         }
         @sigs
     }
 
-    # Set by the optimize pass when the resolved callee's lexical is bound
-    # once, so the callee lookup can be compiled as a static one the VM
-    # resolves a single time.
-    has int $!callstatic;
-
     method IMPL-SET-CALLSTATIC(int $on) {
-        nqp::bindattr_i(self, RakuAST::Call::Name, '$!callstatic', $on)
+        nqp::bindattr_i(self,RakuAST::Call::Name,'$!callstatic',$on)
     }
 
     method IMPL-CALL-OP() { $!callstatic ?? 'callstatic' !! 'call' }
 
-    # Set by the optimize pass when the argument types decide the dispatch
-    # at compile time: the routine, for a multi the chosen candidate, whose
-    # inline info, when it has any, is spliced in place of the call.
-    has Mu $!ct-inline-candidate;
-
     method IMPL-SET-CT-INLINE-CANDIDATE(Mu $routine) {
-        nqp::bindattr(self, RakuAST::Call::Name, '$!ct-inline-candidate', $routine)
+        nqp::bindattr(self,RakuAST::Call::Name,
+          '$!ct-inline-candidate',$routine
+        )
     }
 
     method IMPL-CLEAR-CT-INLINE-CANDIDATE() {
-        nqp::bindattr(self, RakuAST::Call::Name, '$!ct-inline-candidate', nqp::null())
+        nqp::bindattr(self,RakuAST::Call::Name,
+          '$!ct-inline-candidate',nqp::null
+        )
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         if nqp::isconcrete($!ct-inline-candidate) {
-            my $info := nqp::getattr($!ct-inline-candidate, Routine, '$!inline_info');
-            if nqp::isconcrete($info) && nqp::istype($info, QAST::Node) {
+            my $info :=
+              nqp::getattr($!ct-inline-candidate,Routine,'$!inline_info'
+            );
+
+            if nqp::isconcrete($info) && nqp::istype($info,QAST::Node) {
                 my @args-qast;
                 for self.IMPL-UNWRAP-LIST(self.args.args) {
-                    nqp::push(@args-qast, $_.IMPL-TO-QAST($context));
+                    nqp::push(@args-qast,$_.IMPL-TO-QAST($context));
                 }
-                my $inlined := self.IMPL-CT-INLINE-QAST($context, $!ct-inline-candidate, @args-qast);
+                my $inlined := self.IMPL-CT-INLINE-QAST(
+                  $context, $!ct-inline-candidate, @args-qast
+                );
                 return $inlined unless nqp::isnull($inlined);
             }
         }
-        my $call := QAST::Op.new( :op('call') );
-        if $!name.is-identifier {
-            if !self.is-resolved && $!name.canonicalize eq 'die' {
+
+        my $call := QAST::Op.new(:op<call>);
+
+        my $Name := $!name;
+        if $Name.is-identifier {
+            my $is-resolved := self.is-resolved;
+
+            if !$is-resolved && $Name.canonicalize eq 'die' {
                 $call.op('die');
             }
             else {
-                my $name;
-                if self.is-resolved || !$*COMPILING_CORE_SETTING && !$*IMPL-COMPILE-DYNAMICALLY {
-                    $name := self.resolution.lexical-name;
-                }
-                else {
-                    $name := '&' ~ $!name.canonicalize;
-                }
+                my str $name := $is-resolved
+                  || !$*COMPILING_CORE_SETTING
+                  && !$*IMPL-COMPILE-DYNAMICALLY
+                  ?? self.resolution.lexical-name
+                  !! ('&' ~ $!name.canonicalize);
+
                 $call.name($name);
                 $call.op('callstatic') if $!callstatic;
             }
         }
+
         else {
-            if my $op := $!name.IMPL-IS-NQP-OP {
+            if (my $op := $Name.IMPL-IS-NQP-OP) {
                 return RakuAST::Nqp.new($op, self.args).IMPL-TO-QAST($context);
             }
-            elsif $!name.is-package-lookup {
-                return self.is-resolved && !$!name.is-global-lookup
-                    ?? QAST::Op.new(:op<who>, self.resolution.IMPL-LOOKUP-QAST($context))
-                    !! $!name.IMPL-QAST-PACKAGE-LOOKUP(
-                        $context,
-                        $!package
-                    );
+            elsif $Name.is-package-lookup {
+                return self.is-resolved
+                  && !$Name.is-global-lookup
+                  ?? QAST::Op.new(:op<who>,
+                       self.resolution.IMPL-LOOKUP-QAST($context)
+                     )
+                  !! $Name.IMPL-QAST-PACKAGE-LOOKUP($context, $!package);
             }
-            elsif $!name.is-indirect-lookup {
-                return $!name.IMPL-QAST-INDIRECT-LOOKUP($context);
+            elsif $Name.is-indirect-lookup {
+                return $Name.IMPL-QAST-INDIRECT-LOOKUP($context);
             }
             else {
                 $call.push(
-                    self.is-resolved
-                        ?? self.resolution.IMPL-LOOKUP-QAST($context)
-                        !! $!lexical
-                            ?? $!name.IMPL-QAST-PACKAGE-LOOKUP(
-                                $context,
-                                $!package,
-                                :lexical($!lexical),
-                                :sigil<&>,
-                                :global-fallback,
-                            )
-                            !! $!name.IMPL-QAST-PACKAGE-LOOKUP(
-                                $context,
-                                $!package,
-                                :sigil<&>,
-                                :global-fallback,
-                            )
+                  self.is-resolved
+                    ?? self.resolution.IMPL-LOOKUP-QAST($context)
+                    !! $Name.IMPL-QAST-PACKAGE-LOOKUP(
+                         $context,
+                         $!package,
+                         :lexical($!lexical),
+                         :sigil<&>,
+                         :global-fallback,
+                       )
                 );
             }
         }
@@ -817,12 +824,15 @@ class RakuAST::Call::Name
 
         # Add return value from signature if this is a return without args
         my $block := $!block;
-        if $!name.canonicalize eq 'return'
-            && $block && $block.signature && (my $ret := $block.signature.returns)
-            && $ret.has-compile-time-value
-            && (nqp::isconcrete($ret.maybe-compile-time-value) || nqp::istype($ret.maybe-compile-time-value, Nil))
-        {
-            $call.push(QAST::WVal.new(:value($ret.maybe-compile-time-value)));
+        if $Name.canonicalize eq 'return'
+          && $block
+          && nqp::isconcrete(my $signature := $block.signature)
+          && (my $returns := $signature.returns)
+          && $returns.has-compile-time-value
+          && (nqp::isconcrete(my $value := $returns.maybe-compile-time-value)
+               || nqp::istype($value,Nil)
+             ) {
+            $call.push(QAST::WVal.new(:$value))
         }
 
         # A call the check-time analysis settled on one candidate carries

@@ -391,7 +391,7 @@ class RakuAST::Name
         $result
     }
 
-    method IMPL-QAST-PACKAGE-LOOKUP(RakuAST::IMPL::QASTContext $context, Mu $start-package, RakuAST::Declaration :$lexical, str :$sigil, str :$twigil, Bool :$global-fallback, Bool :$global-root) {
+    method IMPL-QAST-PACKAGE-LOOKUP(RakuAST::IMPL::QASTContext $context, Mu $start-package, :$lexical, str :$sigil, str :$twigil, Bool :$global-fallback, Bool :$global-root) {
         my $result;
         my $final := $!parts[nqp::elems($!parts) - 1];
         my int $first;

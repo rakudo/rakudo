@@ -484,7 +484,7 @@ class RakuAST::Name
     method IMPL-QAST-PACKAGE-LOOKUP(
       RakuAST::IMPL::QASTContext  $context,
                               Mu  $start-package,
-            RakuAST::Declaration :$lexical,
+                              Mu :$lexical,
                              str :$sigil,
                              str :$twigil,
                             Bool :$global-fallback,

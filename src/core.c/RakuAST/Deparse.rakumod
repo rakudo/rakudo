@@ -799,7 +799,7 @@ CODE
           ~ ($macroish && !$ends-interpolation
               ?? ''
               !! self.parenthesize(
-                   $ast.args,
+                   $ast.arglist,
                    :only-non-empty($only-non-empty && !$ends-interpolation)
                  )
             )
@@ -1239,7 +1239,7 @@ CODE
               !! self.deparse($callee)
             )
           ~ self.parenthesize(
-              $ast.args,
+              $ast.arglist,
               :only-non-empty(!$*INTERPOLATING || $*METHOD-CALL-FOLLOWS)
             )
     }
@@ -1251,29 +1251,31 @@ CODE
 
     multi method deparse(RakuAST::Call::Name:D $ast --> Str:D) {
         my $name-ast := $ast.name;
-        my $args     := $ast.args;
+        my $arglist  := $ast.arglist;
         my $name     := self.deparse($name-ast);
         # an indirect lookup without arguments is a term, not a call
         my $complete := $name.ends-with('::')
-          || !($args && $args.args) && $name-ast.is-indirect-lookup;
+          || !($arglist && $arglist.args) && $name-ast.is-indirect-lookup;
 
         $name := self.hsyn("core-$name", self.xsyn('core', $name));
         $complete
           ?? $name
-          !! $name ~ self.parenthesize($args)
+          !! $name ~ self.parenthesize($arglist)
     }
 
     multi method deparse(RakuAST::Call::Name::WithoutParentheses:D $ast
     --> Str:D) {
-        my $name := self.deparse($ast.name);
-           $name := self.hsyn("core-$name", self.xsyn('core', $name));
-        my $args := $ast.args.defined ?? self.deparse($ast.args).chomp !! '';
+        my $name    := self.deparse($ast.name);
+           $name    := self.hsyn("core-$name", self.xsyn('core', $name));
+        my $arglist := $ast.arglist.defined
+          ?? self.deparse($ast.arglist).chomp
+          !! '';
 
-        $args ?? "$name $args" !! $name
+        $arglist ?? "$name $arglist" !! $name
     }
 
     multi method deparse(RakuAST::Call::Term:D $ast --> Str:D) {
-        self.parenthesize($ast.args)
+        self.parenthesize($ast.arglist)
     }
 
 #- Circumfix -------------------------------------------------------------------
@@ -1881,7 +1883,7 @@ CODE
 
     multi method deparse(RakuAST::Nqp:D $ast --> Str:D) {
         my str $op = $ast.op;
-        self.hsyn("nqp-$op", "nqp::$op") ~ self.parenthesize($ast.args)
+        self.hsyn("nqp-$op", "nqp::$op") ~ self.parenthesize($ast.arglist)
     }
 
     multi method deparse(RakuAST::Nqp::Const:D $ast --> Str:D) {
@@ -2404,10 +2406,10 @@ CODE
     multi method deparse(
       RakuAST::Regex::Assertion::Callable:D $ast
     --> Str:D) {
-        my $args := $ast.args;
+        my $arglist := $ast.arglist;
         '<'
           ~ self.deparse($ast.callee)
-          ~ ($args && $args.args ?? self.parenthesize($args) !! "")
+          ~ ($arglist && $arglist.args ?? self.parenthesize($arglist) !! "")
           ~ '>'
     }
 
@@ -2451,7 +2453,7 @@ CODE
     --> Str:D) {
         ($ast.capturing ?? '<' !! '<.')
           ~ self.deparse($ast.name)
-          ~ self.parenthesize($ast.args)
+          ~ self.parenthesize($ast.arglist)
           ~ '>'
     }
 
@@ -3391,9 +3393,9 @@ CODE
 
     multi method deparse(RakuAST::Stub:D $ast --> Str:D) {
         my str $hsyn = self.hsyn('stub', $ast.name);
-        my $args := $ast.args;
-        $args && $args.args
-          ?? $hsyn ~ ' ' ~ self.deparse($args)
+        my $arglist := $ast.arglist;
+        $arglist && $arglist.args
+          ?? $hsyn ~ ' ' ~ self.deparse($arglist)
           !! $hsyn
     }
 
@@ -3497,12 +3499,12 @@ CODE
     }
 
     multi method deparse(RakuAST::Term::Reduce:D $ast --> Str:D) {
-        my $args := $ast.args;
+        my $arglist := $ast.arglist;
 
         ($ast.triangle ?? $.reduce-triangle !! $.reduce-open)
           ~ self.deparse($ast.infix)
-          ~ ($args.defined && $args.args
-              ?? $.reduce-close ~ self.deparse($args)
+          ~ ($arglist.defined && $arglist.args
+              ?? $.reduce-close ~ self.deparse($arglist)
               !! $.reduce-close.trim-trailing
             )
     }
@@ -3657,10 +3659,10 @@ CODE
     # smiley that came from a pragma is not written
     method type-with-smiley($type, str $smiley --> Str:D) {
         my $base-type := $type;
-        my str $args;
+        my str $arglist;
         if nqp::istype($base-type,RakuAST::Type::Parameterized) {
-            my str $deparsed = self.deparse($base-type.args);
-            $args = "[$deparsed]" if $deparsed;
+            my str $deparsed = self.deparse($base-type.arglist);
+            $arglist = "[$deparsed]" if $deparsed;
             $base-type := $base-type.base-type;
         }
 
@@ -3671,7 +3673,7 @@ CODE
         self.hsyn("type-$name", $smiley
           ?? $name ~ self.hsyn("smiley-$smiley", ":$smiley")
           !! ($name eq 'Any' ?? '' !! $name)
-        ) ~ $args
+        ) ~ $arglist
     }
 
     multi method deparse(RakuAST::Type::Enum:D $ast --> Str:D) {
@@ -3697,8 +3699,8 @@ CODE
     }
 
     multi method deparse(RakuAST::Type::Parameterized:D $ast --> Str:D) {
-        my str $args = self.deparse($ast.args);
-        self.deparse($ast.base-type) ~ ($args ?? "[$args]" !! "")
+        my str $arglist = self.deparse($ast.arglist);
+        self.deparse($ast.base-type) ~ ($arglist ?? "[$arglist]" !! "")
     }
 
     multi method deparse(RakuAST::Type::Setting:D $ast --> Str:D) {
@@ -3746,8 +3748,9 @@ CODE
 
     multi method deparse(RakuAST::Var::Attribute::Public:D $ast --> Str:D) {
         my str $deparsed = self.hsyn('var-public', $ast.name);
-        if $ast.args && $ast.args.args {
-            $deparsed ~ '(' ~ self.deparse($ast.args) ~ ')'
+        my $arglist     := $ast.arglist;
+        if $arglist && $arglist.args {
+            $deparsed ~ '(' ~ self.deparse($arglist) ~ ')'
         }
         else {
             $deparsed

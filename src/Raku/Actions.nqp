@@ -4786,15 +4786,17 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         my $ast;
 
         if $<bracket> {
-            $ast := Nodify('Term::RadixNumber').new:
-              :radix($literals.intern-Int(~$<radix>)),
-              :value($<bracket>.ast),
-              :multi-part;
+            $ast := Nodify('Term::RadixNumber').new(
+              radix  => $literals.intern-Int(~$<radix>),
+              value  => $<bracket>.ast,
+              multi-part => True
+            );
         }
         elsif $<circumfix> {
-            $ast := Nodify('Term::RadixNumber').new:
-              :radix($literals.intern-Int(~$<radix>)),
-              :value($<circumfix>.ast);
+            $ast := Nodify('Term::RadixNumber').new(
+              radix => $literals.intern-Int(~$<radix>),
+              value => $<circumfix>.ast
+            );
         }
 
         else {
@@ -5126,8 +5128,13 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         else {
             my $type := self.type-for-name($/, $base-name);
             if $<typename> { # Foo of Bar
-                $type := Nodify('Type::Parameterized').new(:base-type($type),
-                  :args(self.SET-ORIGIN-OF($<typename>, Nodify('ArgList').new($<typename>.ast))));
+                $type := Nodify('Type::Parameterized').new(
+                  base-type => $type,
+                  arglist   => self.SET-ORIGIN-OF(
+                    $<typename>,
+                    Nodify('ArgList').new($<typename>.ast)
+                  )
+                );
             }
             self.attach: $/, $type;
         }
@@ -5278,9 +5285,12 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                 $parameter.set-where(@wheres[0]);
             }
             elsif nqp::elems(@wheres) > 1 {
-                $parameter.set-where(Nodify('Call::Name').new(
-                    name => Nodify('Name').from-identifier('all'),
-                    args => Nodify('ArgList').new(|@wheres)));
+                $parameter.set-where(
+                  Nodify('Call::Name').new(
+                    name    => Nodify('Name').from-identifier('all'),
+                    arglist => Nodify('ArgList').new(|@wheres)
+                  )
+                );
             }
         }
         if $<param-var><name><sigterm> || $<param-var><sigterm> -> $sig {
@@ -6601,7 +6611,7 @@ class Raku::RegexActions is HLL::Actions does Raku::CommonActions {
                 !! $/.panic('Can only use <sym> token in a proto regex')
             !! $<arglist>
               ?? Nodify('Regex::Assertion::Named::Args').new(
-                   :$name, :capturing, :args($<arglist>.ast)
+                   :$name, :capturing, :arglist($<arglist>.ast)
                  )
               !! $<nibbler>
                 ?? Nodify('Regex::Assertion::Named::RegexArg').new(
@@ -6635,7 +6645,7 @@ class Raku::RegexActions is HLL::Actions does Raku::CommonActions {
         if $<call> {
             my $node := Nodify('Regex::Assertion::Callable');
             self.attach: $/, $<arglist>
-              ?? $node.new(:callee($<call>.ast), :args($<arglist>.ast))
+              ?? $node.new(:callee($<call>.ast), :arglist($<arglist>.ast))
               !! $node.new(:callee($<call>.ast));
         }
         else {

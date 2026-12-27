@@ -356,7 +356,7 @@ subtest "Spans" => {
     is text(node(RakuAST::ApplyPostfix, 0).postfix.name), 'foo',
       'the name of a method call covers its identifier';
     my $abs = node(RakuAST::ApplyDottyInfix, 0).right;
-    is $abs.args.origin.from, $source.index('abs;') + 3,
+    is $abs.arglist.origin.from, $source.index('abs;') + 3,
       'the empty argument list of a method call sits after its name';
     is text(node(RakuAST::VarDeclaration::Simple, *.name eq '$v').type.name), 'Int',
       'the name of a type covers its identifier';
@@ -365,7 +365,7 @@ subtest "Spans" => {
       'a parameter target covers its variable';
     is text($p.target.declaration), '$p',
       'the declaration of a parameter target covers its variable';
-    is text(node(RakuAST::ApplyInfix, 1).args), '$a + 1',
+    is text(node(RakuAST::ApplyInfix, 1).arglist), '$a + 1',
       'the argument list of an infix application spans its operands';
     is text(node(RakuAST::Sub, 3).WHY), "#| doc for dd\nsub dd(Int \$q = 3) \{ } #= trailing for dd",
       'a declarator doc spans its leading and trailing doc comments';
@@ -390,7 +390,7 @@ subtest "Spans" => {
       'a backslash character class covers its backslash';
     is text(node(RakuAST::ApplyInfix, { .infix ~~ RakuAST::MetaInfix::Assign }).infix.infix), '+',
       'the operator an assignment meta operator wraps leaves out the =';
-    is text(node(RakuAST::ApplyPostfix, { .postfix ~~ RakuAST::Call::Method && .postfix.name.canonicalize eq 'new' }).postfix.args),
+    is text(node(RakuAST::ApplyPostfix, { .postfix ~~ RakuAST::Call::Method && .postfix.name.canonicalize eq 'new' }).postfix.arglist),
       ':key<a>',
       'an adverb on a method call without arguments starts its argument list';
 

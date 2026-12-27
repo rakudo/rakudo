@@ -496,8 +496,8 @@ subtest 'Postfix on a parenthesized call without parentheses' => {
     # (min 1, 5).succ
     ast RakuAST::ApplyPostfix.new(
       operand => RakuAST::Call::Name::WithoutParentheses.new(
-        name => RakuAST::Name.from-identifier('min'),
-        args => RakuAST::ArgList.new(
+        name    => RakuAST::Name.from-identifier('min'),
+        arglist => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(1),
           RakuAST::IntLiteral.new(5)
         )
@@ -515,8 +515,8 @@ subtest 'Postfix on a parenthesized reduction' => {
     # ([*] 2, 3).succ
     ast RakuAST::ApplyPostfix.new(
       operand => RakuAST::Term::Reduce.new(
-        infix => RakuAST::Infix.new('*'),
-        args  => RakuAST::ArgList.new(
+        infix    => RakuAST::Infix.new('*'),
+        arglist  => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(2),
           RakuAST::IntLiteral.new(3)
         )
@@ -614,7 +614,7 @@ subtest 'Postfix on a parenthesized block' => {
         )
       ),
       postfix => RakuAST::Call::Term.new(
-        args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(41))
+        arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(41))
       )
     );
     is-deeply $deparsed, q:to/CODE/.chomp, 'deparse';
@@ -770,14 +770,14 @@ subtest 'Argument list applied to a term' => {
               RakuAST::Name.from-identifier('t')
             ),
             postfix => RakuAST::Call::Term.new(
-              args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(1))
+              arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(1))
             )
           ),
           infix => RakuAST::Infix.new('+'),
           right => RakuAST::ApplyPostfix.new(
             operand => RakuAST::Var::Lexical.new('$f'),
             postfix => RakuAST::Call::Term.new(
-              args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(1))
+              arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(1))
             )
           )
         )
@@ -809,7 +809,7 @@ subtest 'WhateverCode keeps its .raku after BEGIN time' => {
         )
       ),
       postfix => RakuAST::Call::Term.new(
-        args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(2))
+        arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(2))
       )
     );
     is-deeply $deparsed, '(* > 1)(2)', 'deparse';
@@ -834,7 +834,7 @@ subtest 'HyperWhateverCode keeps its .raku after BEGIN time' => {
         )
       ),
       postfix => RakuAST::Call::Term.new(
-        args => RakuAST::ArgList.new(
+        arglist => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(1),
           RakuAST::IntLiteral.new(2)
         )

@@ -54,8 +54,8 @@ nok EVAL(RakuAST::StatementList.new(
           initializer => RakuAST::Initializer::Assign.new(
             RakuAST::ApplyPostfix.new(
               operand => RakuAST::Call::Name.new(
-                name => RakuAST::Name.from-identifier('callframe'),
-                args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(0))),
+                name    => RakuAST::Name.from-identifier('callframe'),
+                arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(0))),
               postfix => RakuAST::Call::Method.new(
                 name => RakuAST::Name.from-identifier('file')))))),
       RakuAST::Statement::Expression.new(

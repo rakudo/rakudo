@@ -692,8 +692,8 @@ subtest 'Invocant parameter with a following parameter' => {
               )
             ),
             postfix => RakuAST::Call::Method.new(
-              name => RakuAST::Name.from-identifier('m'),
-              args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+              name    => RakuAST::Name.from-identifier('m'),
+              arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
             )
           ),
           postfix => RakuAST::Call::Method.new(
@@ -741,8 +741,8 @@ subtest 'Type capture with a target' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
         )
       )
     );
@@ -781,8 +781,8 @@ subtest 'Parameter with a where constraint' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
         )
       )
     );
@@ -836,8 +836,8 @@ subtest 'Parameter that is only a sub-signature' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::IntLiteral.new(1),
             RakuAST::Circumfix::Parentheses.new(
               RakuAST::SemiList.new(
@@ -893,8 +893,8 @@ subtest 'Parameter that is only the type Any' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::IntLiteral.new(1),
             RakuAST::IntLiteral.new(2)
           )
@@ -940,8 +940,8 @@ subtest 'Type capture with a type and a target' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
         )
       )
     );
@@ -1034,8 +1034,10 @@ subtest 'Where constraint of a parameter stays as written' => {
                 expression => RakuAST::StatementPrefix::Try.new(
                   RakuAST::Statement::Expression.new(
                     expression => RakuAST::Call::Name.new(
-                      name => RakuAST::Name.from-identifier('f'),
-                      args => RakuAST::ArgList.new(RakuAST::RatLiteral.new(1.5))
+                      name    => RakuAST::Name.from-identifier('f'),
+                      arglist => RakuAST::ArgList.new(
+                        RakuAST::RatLiteral.new(1.5)
+                      )
                     )
                   )
                 )
@@ -1044,8 +1046,8 @@ subtest 'Where constraint of a parameter stays as written' => {
           ),
           infix => RakuAST::Infix.new('//'),
           right => RakuAST::Call::Name.new(
-            name => RakuAST::Name.from-identifier('f'),
-            args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+            name    => RakuAST::Name.from-identifier('f'),
+            arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
           )
         )
       )
@@ -1166,8 +1168,8 @@ subtest 'An unpacking parameter keeps its brackets and slurpy' => {
         expression => RakuAST::ApplyInfix.new(
           left  => RakuAST::ApplyInfix.new(
             left  => RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier('foo'),
-              args => RakuAST::ArgList.new(
+              name    => RakuAST::Name.from-identifier('foo'),
+              arglist => RakuAST::ArgList.new(
                 RakuAST::Circumfix::ArrayComposer.new(
                   RakuAST::SemiList.new(
                     RakuAST::Statement::Expression.new(
@@ -1179,8 +1181,8 @@ subtest 'An unpacking parameter keeps its brackets and slurpy' => {
             ),
             infix => RakuAST::Infix.new('+'),
             right => RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier('bar'),
-              args => RakuAST::ArgList.new(
+              name    => RakuAST::Name.from-identifier('bar'),
+              arglist => RakuAST::ArgList.new(
                 RakuAST::IntLiteral.new(2),
                 RakuAST::IntLiteral.new(3)
               )
@@ -1188,8 +1190,8 @@ subtest 'An unpacking parameter keeps its brackets and slurpy' => {
           ),
           infix => RakuAST::Infix.new('+'),
           right => RakuAST::Call::Name.new(
-            name => RakuAST::Name.from-identifier('baz'),
-            args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(9))
+            name    => RakuAST::Name.from-identifier('baz'),
+            arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(9))
           )
         )
       )
@@ -1448,8 +1450,8 @@ subtest 'Type capture with a definedness smiley' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
         )
       )
     );

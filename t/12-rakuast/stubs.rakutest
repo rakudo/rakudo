@@ -43,7 +43,7 @@ subtest 'can make a ... stub with info' => {
     ast RakuAST::StatementList.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Stub::Fail.new(
-          args => RakuAST::ArgList.new(
+          arglist => RakuAST::ArgList.new(
             RakuAST::StrLiteral.new("foobar")
           )
         )
@@ -88,7 +88,7 @@ subtest 'can make a !!! stub with info' => {
     ast RakuAST::StatementList.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Stub::Die.new(
-          args => RakuAST::ArgList.new(
+          arglist => RakuAST::ArgList.new(
             RakuAST::StrLiteral.new("foobar")
           )
         )
@@ -132,7 +132,7 @@ subtest 'can make a ??? stub with info' => {
     ast RakuAST::StatementList.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Stub::Warn.new(
-          args => RakuAST::ArgList.new(
+          arglist => RakuAST::ArgList.new(
             RakuAST::StrLiteral.new("foobar")
           )
         )
@@ -158,7 +158,7 @@ subtest 'can make a ... stub with an empty argument list' => {
     # ...
     ast RakuAST::StatementList.new(
       RakuAST::Statement::Expression.new(
-        expression => RakuAST::Stub::Fail.new(args => RakuAST::ArgList.new)
+        expression => RakuAST::Stub::Fail.new(arglist => RakuAST::ArgList.new)
       )
     );
     is-deeply $deparsed, qq/...\n/, 'deparse';

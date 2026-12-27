@@ -98,7 +98,7 @@ subtest 'parameterized type with type' => {
     # Rational[Int]
     ast RakuAST::Type::Parameterized.new(
       base-type => RakuAST::Type::Simple.from-identifier("Rational"),
-      args      => RakuAST::ArgList.new(
+      arglist   => RakuAST::ArgList.new(
         RakuAST::Type::Simple.from-identifier("Int")
       )
     );
@@ -146,8 +146,10 @@ subtest 'Definedness of a parameterized type' => {
               RakuAST::Parameter.new(
                 type => RakuAST::Type::Definedness.new(
                   base-type => RakuAST::Type::Parameterized.new(
-                    base-type => RakuAST::Type::Simple.from-identifier('Positional'),
-                    args => RakuAST::ArgList.new(
+                    base-type => RakuAST::Type::Simple.from-identifier(
+                      'Positional'
+                    ),
+                    arglist   => RakuAST::ArgList.new(
                       RakuAST::Type::Simple.from-identifier('Int')
                     )
                   ),
@@ -173,18 +175,18 @@ subtest 'Definedness of a parameterized type' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('f'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('f'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::ApplyPostfix.new(
               operand => RakuAST::Type::Parameterized.new(
                 base-type => RakuAST::Type::Simple.from-identifier('Array'),
-                args => RakuAST::ArgList.new(
+                arglist   => RakuAST::ArgList.new(
                   RakuAST::Type::Simple.from-identifier('Int')
                 )
               ),
               postfix => RakuAST::Call::Method.new(
-                name => RakuAST::Name.from-identifier('new'),
-                args => RakuAST::ArgList.new(
+                name    => RakuAST::Name.from-identifier('new'),
+                arglist => RakuAST::ArgList.new(
                   RakuAST::IntLiteral.new(1),
                   RakuAST::IntLiteral.new(2)
                 )
@@ -213,7 +215,7 @@ subtest 'Declaration with the definedness of a parameterized type' => {
           type        => RakuAST::Type::Definedness.new(
             base-type => RakuAST::Type::Parameterized.new(
               base-type => RakuAST::Type::Simple.from-identifier('Hash'),
-              args      => RakuAST::ArgList.new(
+              arglist   => RakuAST::ArgList.new(
                 RakuAST::Type::Simple.from-identifier('Str')
               )
             ),

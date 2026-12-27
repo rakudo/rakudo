@@ -51,8 +51,8 @@ subtest 'Can make a call on a method with positional arguments' => {
     ast RakuAST::ApplyPostfix.new(
       operand => RakuAST::Type::Simple.from-identifier('TestTarget'),
       postfix => RakuAST::Call::Method.new(
-        name => RakuAST::Name.from-identifier('subtract'),
-        args => RakuAST::ArgList.new(
+        name    => RakuAST::Name.from-identifier('subtract'),
+        arglist => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(14),
           RakuAST::IntLiteral.new(6),
         )
@@ -148,10 +148,10 @@ subtest 'Can make a quoted call on a method with positional arguments' => {
     ast RakuAST::ApplyPostfix.new(
       operand => RakuAST::Type::Simple.from-identifier('TestTarget'),
       postfix => RakuAST::Call::QuotedMethod.new(
-        name => RakuAST::QuotedString.new(
+        name    => RakuAST::QuotedString.new(
           :segments[RakuAST::StrLiteral.new('subtract')]
         ),
-        args => RakuAST::ArgList.new(
+        arglist => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(14),
           RakuAST::IntLiteral.new(6),
         )
@@ -180,7 +180,7 @@ subtest 'Can make a method call if the method exists' => {
       postfix => RakuAST::Call::Method.new(
         name     => RakuAST::Name.from-identifier('subtract'),
         dispatch => '.?',
-        args     => RakuAST::ArgList.new(
+        arglist  => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(50),
           RakuAST::IntLiteral.new(8),
         )

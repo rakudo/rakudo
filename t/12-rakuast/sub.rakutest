@@ -112,8 +112,8 @@ subtest 'Can call a named sub declaration' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('my-sub'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('my-sub'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::IntLiteral.new(66),
           )
         )
@@ -262,8 +262,8 @@ subtest 'Using return with acceptable type works' => {
           RakuAST::StatementList.new(
             RakuAST::Statement::Expression.new(
               expression => RakuAST::Call::Name::WithoutParentheses.new(
-                name => RakuAST::Name.from-identifier('return'),
-                args => RakuAST::ArgList.new(
+                name    => RakuAST::Name.from-identifier('return'),
+                arglist => RakuAST::ArgList.new(
                   RakuAST::Var::Lexical.new('$x')
                 )
               )
@@ -611,8 +611,8 @@ subtest 'A routine with a documented parameter ends with its body' => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('documented'),
-          args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+          name    => RakuAST::Name.from-identifier('documented'),
+          arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
         )
       )
     );

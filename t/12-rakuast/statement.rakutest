@@ -1118,8 +1118,8 @@ CODE
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('ok'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('ok'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::IntLiteral.new(1),
             RakuAST::StrLiteral.new('use statements work')
           )
@@ -1190,8 +1190,8 @@ subtest "check parsing of 'need' pragma" => {
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier("ok"),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier("ok"),
+          arglist => RakuAST::ArgList.new(
             RakuAST::Var::Lexical.new("\$type")
           )
         )

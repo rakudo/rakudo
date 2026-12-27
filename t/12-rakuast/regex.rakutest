@@ -599,8 +599,8 @@ subtest 'Match with block' => {
             RakuAST::StatementList.new(
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::Call::Name.new(
-                  name => RakuAST::Name.from-identifier('is'),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier('is'),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::Var::Lexical.new('$/'),
                     RakuAST::StrLiteral.new("o"),
                     RakuAST::StrLiteral.new("block")

@@ -579,8 +579,8 @@ subtest 'Character class enumeration with characters that do not print' => {
 subtest 'named assertion with an empty argument list' => {
     # /<.alpha()>/
     ast RakuAST::Regex::Assertion::Named::Args.new(
-      name => RakuAST::Name.from-identifier("alpha"),
-      args => RakuAST::ArgList.new
+      name    => RakuAST::Name.from-identifier("alpha"),
+      arglist => RakuAST::ArgList.new
     );
     is-deeply $deparsed, '/<.alpha()>/', 'deparse';
     match-ok "abc", "a";

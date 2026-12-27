@@ -352,8 +352,8 @@ for
         ast RakuAST::ApplyPostfix.new(
           operand => RakuAST::Var::Lexical.new("\@source"),
           postfix => RakuAST::Call::Method.new(
-            name => RakuAST::Name.from-identifier("grep"),
-            args => RakuAST::ArgList.new(
+            name    => RakuAST::Name.from-identifier("grep"),
+            arglist => RakuAST::ArgList.new(
               RakuAST::Block.new(
                 body => RakuAST::Blockoid.new(
                   RakuAST::StatementList.new(
@@ -387,8 +387,8 @@ for
         ast RakuAST::ApplyPostfix.new(
           operand => RakuAST::Var::Lexical.new("\@source"),
           postfix => RakuAST::Call::Method.new(
-            name => RakuAST::Name.from-identifier("grep"),
-            args => RakuAST::ArgList.new(
+            name    => RakuAST::Name.from-identifier("grep"),
+            arglist => RakuAST::ArgList.new(
               RakuAST::Block.new(
                 body => RakuAST::Blockoid.new(
                   RakuAST::StatementList.new(
@@ -431,8 +431,8 @@ for
           operands => (
             RakuAST::Var::Lexical.new($left),
             RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier("map"),
-              args => RakuAST::ArgList.new(
+              name    => RakuAST::Name.from-identifier("map"),
+              arglist => RakuAST::ArgList.new(
                 RakuAST::Var::Lexical.new("\&flip")
               )
             ),

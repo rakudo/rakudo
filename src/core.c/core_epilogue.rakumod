@@ -203,7 +203,7 @@ augment class Code {
                 my @args is List = @roles.head.^role_arguments.map(&TypeAST);
                 RakuAST::Type::Parameterized.new(
                   base-type => TypeAST($type.^mro[1]),
-                  args      => RakuAST::ArgList.new(|@args)
+                  arglist   => RakuAST::ArgList.new(|@args)
                 )
             }
         }

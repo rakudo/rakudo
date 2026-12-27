@@ -608,11 +608,14 @@ class RakuAST::VarDeclaration::Simple
 
         if self.is-attribute {
             if ($!sigil eq '@' && $!shape) || self.IMPL-HAS-EXPLICIT-CONTAINER-BASE-TYPE || $subset {
-                my $args := $!shape
-                    ?? RakuAST::ArgList.new(
-                        RakuAST::ColonPair::Value.new(:key<shape>, :value(RakuAST::Circumfix::Parentheses.new($!shape)))
-                    )
-                    !! RakuAST::ArgList.new;
+                my $arglist := $!shape
+                  ?? RakuAST::ArgList.new(
+                       RakuAST::ColonPair::Value.new(
+                         key   => 'shape',
+                         value => RakuAST::Circumfix::Parentheses.new($!shape)
+                       )
+                     )
+                   !! RakuAST::ArgList.new;
                 my $of := $subset ?? $subset.meta-object !! self.IMPL-OF-TYPE;
 
                 my $base-ast := self.IMPL-EXPLICIT-CONTAINER-BASE-TYPE-AST;
@@ -640,11 +643,11 @@ class RakuAST::VarDeclaration::Simple
                     );
                 }
                 my $container-initializer-ast := RakuAST::ApplyPostfix.new(
-                    :$operand,
-                    postfix => RakuAST::Call::Method.new(
-                        name => RakuAST::Name.from-identifier('new'),
-                        :$args
-                    )
+                  operand => $operand,
+                  postfix => RakuAST::Call::Method.new(
+                    name => RakuAST::Name.from-identifier('new'),
+                    arglist => $arglist
+                  )
                 ).to-begin-time($resolver, $context);
 
                 my $thunk := RakuAST::BlockThunk.new(:expression($container-initializer-ast));
@@ -684,22 +687,21 @@ class RakuAST::VarDeclaration::Simple
                     my $method := $!initializer-method;
                     $method.body.statement-list.add-statement(
                       RakuAST::Statement::Expression.new(
-                        :expression(
-                          nqp::istype(
-                            $initializer,
-                            RakuAST::Initializer::CallAssign
-                          ) ?? RakuAST::ApplyPostfix.new(
-                                 operand => $!type.IMPL-VALUE-TYPE,
-                                 postfix => $initializer.postfixish
+                        expression => nqp::istype(
+                          $initializer,
+                          RakuAST::Initializer::CallAssign
+                        ) ?? RakuAST::ApplyPostfix.new(
+                               operand => $!type.IMPL-VALUE-TYPE,
+                               postfix => $initializer.postfixish
+                             )
+                          !! RakuAST::Call::Name.new(
+                               name    => RakuAST::Name.from-identifier(
+                                 'return'
+                               ),
+                               arglist => RakuAST::ArgList.new(
+                                 $initializer.expression
                                )
-                            !! RakuAST::Call::Name.new(
-                                 :name(RakuAST::Name.from-identifier('return')),
-                                 :args(RakuAST::ArgList.new(
-                                        $initializer.expression
-                                      )
-                                 )
-                               )
-                            )
+                             )
                         )
                     );
                     $method.to-begin-time($resolver, $context);
@@ -1910,7 +1912,7 @@ class RakuAST::VarDeclaration::Simple
                                     :value($method-call.name.canonicalize)
                                   )
                                 );
-                                $method-call.args.IMPL-ADD-QAST-ARGS(
+                                $method-call.arglist.IMPL-ADD-QAST-ARGS(
                                   $context, $perform-init-qast
                                 );
                             }

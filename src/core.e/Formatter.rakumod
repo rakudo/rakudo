@@ -753,8 +753,8 @@ our class Formatter {
             RakuAST::ApplyPostfix.new(
               operand => $ast,
               postfix => RakuAST::Call::Method.new(
-                name => RakuAST::Name.from-identifier($name),
-                args => RakuAST::ArgList.new($one)
+                name    => RakuAST::Name.from-identifier($name),
+                arglist => RakuAST::ArgList.new($one)
               )
             )
         }
@@ -764,8 +764,8 @@ our class Formatter {
             RakuAST::ApplyPostfix.new(
               operand => $ast,
               postfix => RakuAST::Call::Method.new(
-                name => RakuAST::Name.from-identifier($name),
-                args => RakuAST::ArgList.new($one, $two)
+                name    => RakuAST::Name.from-identifier($name),
+                arglist => RakuAST::ArgList.new($one, $two)
               )
             )
         }
@@ -774,30 +774,38 @@ our class Formatter {
         proto sub ast-call-sub(|) {*}
         multi sub ast-call-sub($name, $one --> RakuAST::Call::Name:D) {
             RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier-parts('Formatter', $name),
-              args => RakuAST::ArgList.new($one)
+              name    => RakuAST::Name.from-identifier-parts(
+                'Formatter', $name
+              ),
+              arglist => RakuAST::ArgList.new($one)
             )
         }
         multi sub ast-call-sub($name, $one, $two --> RakuAST::Call::Name:D) {
             RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier-parts('Formatter', $name),
-              args => RakuAST::ArgList.new($one, $two)
+              name    => RakuAST::Name.from-identifier-parts(
+                'Formatter', $name
+              ),
+              arglist => RakuAST::ArgList.new($one, $two)
             )
         }
         multi sub ast-call-sub(
           $name, $one, $two, $three
         --> RakuAST::Call::Name:D) {
             RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier-parts('Formatter', $name),
-              args => RakuAST::ArgList.new($one, $two, $three)
+              name    => RakuAST::Name.from-identifier-parts(
+                'Formatter', $name
+              ),
+              arglist => RakuAST::ArgList.new($one, $two, $three)
             )
         }
         multi sub ast-call-sub(
           $name, $one, $two, $three, $four,
         --> RakuAST::Call::Name:D) {
             RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier-parts('Formatter', $name),
-              args => RakuAST::ArgList.new($one, $two, $three, $four)
+              name    => RakuAST::Name.from-identifier-parts(
+                'Formatter', $name
+              ),
+              arglist => RakuAST::ArgList.new($one, $two, $three, $four)
             )
         }
 

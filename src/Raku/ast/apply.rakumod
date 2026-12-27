@@ -268,7 +268,7 @@ class RakuAST::ApplyInfix
   does RakuAST::BeginTime
 {
     has RakuAST::Infixish $.infix;
-    has RakuAST::ArgList  $.args;
+    has RakuAST::ArgList  $.arglist;
     has Mu                $!native-return-type;
 
     method new(
@@ -284,35 +284,35 @@ class RakuAST::ApplyInfix
         }
 
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ApplyInfix, '$!infix', $infix);
-        nqp::bindattr($obj, RakuAST::ApplyInfix, '$!args',
-          RakuAST::ArgList.new($left, $right, |$colonpairs)
+        nqp::bindattr($obj,RakuAST::ApplyInfix,'$!infix',$infix);
+        nqp::bindattr($obj,RakuAST::ApplyInfix,
+          '$!arglist',RakuAST::ArgList.new($left, $right, |$colonpairs)
         );
         $obj
     }
 
-    method left()  { $!args.arg-at-pos(0) }
-    method right() { $!args.arg-at-pos(1) }
+    method left()  { $!arglist.arg-at-pos(0) }
+    method right() { $!arglist.arg-at-pos(1) }
     method set-operands(@operands) {
-        $!args.set-arg-at-pos(0, nqp::atpos(@operands,0));
-        $!args.set-arg-at-pos(1, nqp::atpos(@operands,1));
+        $!arglist.set-arg-at-pos(0, nqp::atpos(@operands,0));
+        $!arglist.set-arg-at-pos(1, nqp::atpos(@operands,1));
     }
 
     method add-colonpair(RakuAST::ColonPair $pair) {
-        $!args.push($pair);
+        $!arglist.push($pair);
         Nil
     }
     method colonpairs() {
-        my $args := $!args;
+        my $arglist := $!arglist;
         my @colonpairs;
         my int $i := 2;
-        while nqp::isconcrete($args.arg-at-pos($i)) {
-            @colonpairs.push($args.arg-at-pos($i++));
+        while nqp::isconcrete($arglist.arg-at-pos($i)) {
+            @colonpairs.push($arglist.arg-at-pos($i++));
         }
         @colonpairs
     }
 
-    method operands() { self.IMPL-UNWRAP-LIST($!args.args) }
+    method operands() { self.IMPL-UNWRAP-LIST($!arglist.args) }
     method operator() { $!infix }
     method IMPL-OPERAND-PRIMES(int $index) {
         $!infix.IMPL-OPERAND-PRIMES($index)
@@ -326,11 +326,11 @@ class RakuAST::ApplyInfix
 
     method visit-children(Code $visitor) {
         $visitor($!infix);
-        $visitor($!args)
+        $visitor($!arglist)
     }
 
     method propagate-sink(Bool $is-sunk) {
-        my $operands := $!args.IMPL-UNWRAP-LIST($!args.args);
+        my $operands := self.IMPL-UNWRAP-LIST($!arglist.args);
         $!infix.IMPL-APPLY-SINK-TO-OPERANDS($operands, $is-sunk);
     }
 
@@ -595,7 +595,7 @@ class RakuAST::ApplyInfix
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $adverb := $!args.arg-at-pos(2) // RakuAST::ColonPairish;
+        my $adverb := $!arglist.arg-at-pos(2) // RakuAST::ColonPairish;
         my $qast := $!infix.IMPL-INFIX-COMPILE(
           $context, self.left, self.right, :$adverb
         );
@@ -617,7 +617,9 @@ class RakuAST::ApplyInfix
         self.IMPL-PRIMED-CAN-INTERPRET
           ?? self.IMPL-PRIMED-INTERPRET($ctx)
           !! self.IMPL-INTERPRET-OR-COMPILE($ctx, -> {
-               $!infix.IMPL-INTERPRET($ctx, self.IMPL-UNWRAP-LIST($!args.args))
+               $!infix.IMPL-INTERPRET(
+                 $ctx, self.IMPL-UNWRAP-LIST($!arglist.args)
+               )
              })
     }
 

@@ -2380,13 +2380,14 @@ class RakuAST::Node {
             return Nil unless $expr.name.is-identifier
               && $expr.is-resolved
               && !$expr.feed-stage;
-            return Nil if nqp::isconcrete($expr.args.invocant);
+            return Nil if nqp::isconcrete($expr.arglist.invocant);
 
-            my $arg-list := $expr.args;
-            for self.IMPL-UNWRAP-LIST($arg-list.args) {
-                return Nil if nqp::istype($_,RakuAST::NamedArg)
-                  || $arg-list.IMPL-IS-FLATTENING($_);
-                nqp::push(@args, $_);
+            my $arglist := $expr.arglist;
+            for self.IMPL-UNWRAP-LIST($arglist.args) {
+                nqp::istype($_,RakuAST::NamedArg)
+                  || $arglist.IMPL-IS-FLATTENING($_)
+                  ?? (return Nil)
+                  !!  nqp::push(@args, $_);
             }
             $target := $expr;
             $lexname := '&' ~ $expr.name.canonicalize;
@@ -4517,11 +4518,16 @@ class RakuAST::Node {
 
         my @calls;
         for @indexes {
-            nqp::push(@calls, RakuAST::ApplyPostfix.new(
-                :operand($operand),
-                :postfix(RakuAST::Call::Method.new(
-                    :name(RakuAST::Name.from-identifier('AT-POS')),
-                    :args(RakuAST::ArgList.new($_))))));
+            nqp::push(
+              @calls,
+              RakuAST::ApplyPostfix.new(
+                operand => $operand,
+                postfix => RakuAST::Call::Method.new(
+                  name    => RakuAST::Name.from-identifier('AT-POS'),
+                  arglist => RakuAST::ArgList.new($_)
+                )
+              )
+            );
         }
         my $comma-op := RakuAST::Infix.new(',');
         $comma-op.set-resolution($comma);
@@ -5024,7 +5030,7 @@ class RakuAST::Node {
             $foldable := nqp::istype($infix,RakuAST::Infix)
               && $infix.is-resolved
               && self.IMPL-PURE-ROUTINE($infix)
-              && !nqp::isconcrete($expr.args.arg-at-pos(2))
+              && !nqp::isconcrete($expr.arglist.arg-at-pos(2))
               && self.IMPL-FOLDABLE-OPERAND($expr.left)
               && self.IMPL-FOLDABLE-OPERAND($expr.right)
               && self.IMPL-OPERATOR-RESOLUTION-CURRENT($resolver, $infix)
@@ -5654,10 +5660,10 @@ class RakuAST::Node {
     # Called when a BEGIN-time construct wants to evaluate a resolved code
     # with a set of arguments.
     method IMPL-BEGIN-TIME-CALL(
-                   RakuAST::Node $callee,
-                RakuAST::ArgList $args,
-               RakuAST::Resolver $resolver,
-      RakuAST::IMPL::QASTContext $context,
+                   RakuAST::Node  $callee,
+                RakuAST::ArgList  $arglist,
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
                    RakuAST::Node :$locus
     ) {
         my $*IMPL-COMPILE-DYNAMICALLY := 1;
@@ -5674,11 +5680,11 @@ class RakuAST::Node {
         # Ready to call
         if $callee.is-resolved
           && nqp::istype($callee.resolution,RakuAST::CompileTimeValue)
-          && $args.IMPL-CAN-INTERPRET {
+          && $arglist.IMPL-CAN-INTERPRET {
             my $resolved := $callee.resolved-value;
             return Nil if nqp::isnull(
               my $interpreted := self.IMPL-BEGIN-TIME-INTERPRET-ARGS(
-                $args, $resolver, $context
+                $arglist, $resolver, $context
               )
             );
 
@@ -5692,8 +5698,8 @@ class RakuAST::Node {
         # Not ready, wrap in a call and evaluate that
         else {
             my $call := RakuAST::ApplyPostfix.new(
-              :postfix(RakuAST::Call::Term.new(:$args)),
-              :operand($callee)
+              postfix => RakuAST::Call::Term.new(arglist => $arglist),
+              operand => $callee
             );
             # The call has no origin of its own, so an error in it reports at
             # the locus.
@@ -5709,7 +5715,7 @@ class RakuAST::Node {
     # IMPL-BEGIN-TIME-EVALUATE does. Null when an error was reported. An error
     # for code with no source position yet, such as a package, is rethrown.
     method IMPL-BEGIN-TIME-INTERPRET-ARGS(
-                RakuAST::ArgList $args,
+                RakuAST::ArgList $arglist,
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
@@ -5718,7 +5724,7 @@ class RakuAST::Node {
             self.IMPL-BEGIN-TIME-FAILURE($_, $resolver);
             return nqp::null;
         }
-        $args.IMPL-INTERPRET(
+        $arglist.IMPL-INTERPRET(
           RakuAST::IMPL::InterpContext.new(:$resolver, :$context)
         )
     }

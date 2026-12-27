@@ -233,17 +233,20 @@ class RakuAST::Trait
             self.to-begin-time($resolver, $context);
             my $decl-target := RakuAST::Declaration::ResolvedConstant.new:
                 compile-time-value => $target.compile-time-value;
-            my $args := self.IMPL-TRAIT-ARGS($resolver, $decl-target);
+            my $arglist := self.IMPL-TRAIT-ARGLIST($resolver, $decl-target);
             for %named {
                 nqp::push(
-                    self.IMPL-UNWRAP-LIST($args.args),
-                    RakuAST::ColonPair::Value.new(:key(nqp::iterkey_s($_)), :value(nqp::iterval($_)))
+                  self.IMPL-UNWRAP-LIST($arglist.args),
+                  RakuAST::ColonPair::Value.new(
+                    key   => nqp::iterkey_s($_),
+                    value => nqp::iterval($_)
+                  )
                 );
             }
-            $args.IMPL-BEGIN($resolver, $context);
+            $arglist.IMPL-BEGIN($resolver, $context);
             $target.IMPL-BEGIN-TIME-CALL(
               self.get-implicit-lookups[0],
-              $args,
+              $arglist,
               $resolver,
               $context,
               :locus(self)
@@ -296,7 +299,10 @@ class RakuAST::Trait::Is
 
     method IMPL-TRAIT-NAME() { 'is' }
 
-    method IMPL-TRAIT-ARGS(RakuAST::Resolver $resolver, RakuAST::Node $target) {
+    method IMPL-TRAIT-ARGLIST(
+      RakuAST::Resolver $resolver,
+          RakuAST::Node $target
+    ) {
         my @args := [$target];
         if $!type {
             @args.push($!type);
@@ -305,8 +311,11 @@ class RakuAST::Trait::Is
         else {
             my $key := $!name.canonicalize;
             @args.push(
-                $!argument
-                ?? RakuAST::ColonPair::Value.new(:$key, :value($!argument))
+              $!argument
+                ?? RakuAST::ColonPair::Value.new(
+                     key   => $key,
+                     value => $!argument
+                   )
                 !! RakuAST::ColonPair::True.new($key)
             );
         }
@@ -331,7 +340,10 @@ class RakuAST::Trait::Type
         $obj
     }
 
-    method IMPL-TRAIT-ARGS(RakuAST::Resolver $resolver, RakuAST::Node $target) {
+    method IMPL-TRAIT-ARGLIST(
+      RakuAST::Resolver $resolver,
+          RakuAST::Node $target
+    ) {
         RakuAST::ArgList.new($target, $!type)
     }
 
@@ -382,8 +394,17 @@ class RakuAST::Trait::WillBuild
 
     method IMPL-TRAIT-NAME() { 'will' }
 
-    method IMPL-TRAIT-ARGS(RakuAST::Resolver $resolver, RakuAST::Node $target) {
-        RakuAST::ArgList.new($target, RakuAST::ColonPair::Value.new(:key('build'), :value($!expr)))
+    method IMPL-TRAIT-ARGLIST(
+      RakuAST::Resolver $resolver,
+          RakuAST::Node $target
+    ) {
+        RakuAST::ArgList.new(
+          $target,
+          RakuAST::ColonPair::Value.new(
+            key   => 'build',
+            value => $!expr
+          )
+        )
     }
 
     method visit-children(Code $visitor) {
@@ -408,8 +429,13 @@ class RakuAST::Trait::Will
 
     method IMPL-TRAIT-NAME() { 'will' }
 
-    method IMPL-TRAIT-ARGS(RakuAST::Resolver $resolver, RakuAST::Node $target) {
-        RakuAST::ArgList.new($target, $!block, RakuAST::ColonPair::True.new($!phase))
+    method IMPL-TRAIT-ARGLIST(
+      RakuAST::Resolver $resolver,
+          RakuAST::Node $target
+    ) {
+        RakuAST::ArgList.new(
+          $target, $!block, RakuAST::ColonPair::True.new($!phase)
+        )
     }
 
     method visit-children(Code $visitor) {
@@ -430,13 +456,22 @@ class RakuAST::Trait::Handles
 
     method IMPL-TRAIT-NAME() { 'handles' }
 
-    method IMPL-TRAIT-ARGS(RakuAST::Resolver $resolver, RakuAST::Node $target) {
-        my $block := RakuAST::Block.new:
-                        body => RakuAST::Blockoid.new:
-                            RakuAST::StatementList.new:
-                                RakuAST::Statement::Expression.new:
-                                    expression => $!term;
-        RakuAST::ArgList.new($target, $block);
+    method IMPL-TRAIT-ARGLIST(
+      RakuAST::Resolver $resolver,
+          RakuAST::Node $target
+    ) {
+        RakuAST::ArgList.new(
+          $target,
+          RakuAST::Block.new(
+            body => RakuAST::Blockoid.new(
+              RakuAST::StatementList.new(
+                RakuAST::Statement::Expression.new(
+                  expression => $!term
+                )
+              )
+            )
+          )
+        )
     }
 
     method visit-children(Code $visitor) {
@@ -457,7 +492,10 @@ class RakuAST::Trait::Trusts
 
     method IMPL-TRAIT-NAME() { 'trusts' }
 
-    method IMPL-TRAIT-ARGS(RakuAST::Resolver $resolver, RakuAST::Node $target) {
+    method IMPL-TRAIT-ARGLIST(
+      RakuAST::Resolver $resolver,
+          RakuAST::Node $target
+    ) {
         RakuAST::ArgList.new($target, $!type)
     }
 

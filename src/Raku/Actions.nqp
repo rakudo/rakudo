@@ -523,8 +523,8 @@ sub nodify-lookup(str $class) {
 sub print-topic() {
     Nodify('Statement::Expression').new(expression =>
       Nodify('Call::Name').new(
-        name => Nodify('Name').from-identifier('say'),
-        args => Nodify('ArgList').new(Nodify('Var::Lexical').new('$_'))
+        name    => Nodify('Name').from-identifier('say'),
+        arglist => Nodify('ArgList').new(Nodify('Var::Lexical').new('$_'))
       )
     )
 }
@@ -2035,8 +2035,8 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             self.attach: $/, $ast;
         }
         else {
-            my $args := $<arglist><EXPR>.ast;
-            $args.IMPL-CHECK($*R, $*CU.context);
+            my $arglist := $<arglist><EXPR>.ast;
+            $arglist.IMPL-CHECK($*R, $*CU.context);
             self.report-problems();
             nqp::die("Don't know how to 'no " ~ $name ~ "'")
         }
@@ -2451,7 +2451,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         }
         my $cu := $*CU; # Might be too early to even have a CompUnit
         self.SET-EXPR-ORIGIN($/, $node);
-        self.SET-ORIGIN-OVER-CHILDREN($node.args)
+        self.SET-ORIGIN-OVER-CHILDREN($node.arglist)
           if nqp::istype($node, Nodify('ApplyInfix'));
         $node.to-begin-time($*R, $cu ?? $cu.context !! Nodify('IMPL::QASTContext'));
         make $node;
@@ -2517,7 +2517,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         elsif nqp::istype($ast, Nodify('Call::Name')) {
             # A custom postcircumfix's subscript args are already in place, so
             # the operand must go first to become the sub's invocant argument.
-            $ast.args.unshift: $operand;
+            $ast.arglist.unshift: $operand;
             self.SET-EXPR-ORIGIN($/, $ast);
             self.attach: $/, $ast;
         }
@@ -2683,7 +2683,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     }
 
     method postcircumfix:sym<( )>($/) {
-        self.attach: $/, Nodify('Call::Term').new(args => $<arglist>.ast);
+        self.attach: $/, Nodify('Call::Term').new(arglist => $<arglist>.ast);
     }
 
     method dotty:sym<.>($/) {
@@ -2759,7 +2759,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     }
 
     method methodop($/) {
-        my $args := $<args> ?? $<args>.ast !! Nodify('ArgList').new();
+        my $arglist := $<args> ?? $<args>.ast !! Nodify('ArgList').new;
         my $ast;
         my $DOTTY := $*DOTTY;
         my $dispatch := $DOTTY eq '.?' || $DOTTY eq '.+' || $DOTTY eq '.*' || $DOTTY eq '.='
@@ -2773,30 +2773,30 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
 
             if $DOTTY && !$dispatch {
                 $ast := $DOTTY eq '!'
-                  ?? Nodify('Call::PrivateMethod').new(:name($ast), :$args)
+                  ?? Nodify('Call::PrivateMethod').new(:name($ast), :$arglist)
                   !! $DOTTY eq '.^'
-                    ?? Nodify('Call::MetaMethod').new(:$name, :$args)
+                    ?? Nodify('Call::MetaMethod').new(:$name, :$arglist)
                     !! $DOTTY eq '.&'
-                      ?? Nodify('Call::NameAsMethod').new(:name($ast), :$args)
+                      ?? Nodify('Call::NameAsMethod').new(:name($ast), :$arglist)
                       !! nqp::die("Missing compilation of $DOTTY");
             }
             else {
                 my $method-name := $longname.core2ast.without-colonpairs;
                 self.SET-NODE-ORIGIN($longname<name>, $method-name);
                 $ast := Nodify('Call::Method').new(
-                  :name($method-name), :$args, :$dispatch
+                  :name($method-name), :$arglist, :$dispatch
                 );
             }
         }
         elsif $<quote> -> $quote {
             $dispatch := '!' if $DOTTY eq '!';
             $ast := Nodify('Call::QuotedMethod').new(
-              :name($quote.ast), :$args, :$dispatch
+              :name($quote.ast), :$arglist, :$dispatch
             );
         }
         elsif $<variable> -> $variable {
             $ast := Nodify('Call::TermAsMethod').new(
-              :callee($variable.ast), :$args, :$dispatch
+              :callee($variable.ast), :$arglist, :$dispatch
             );
         }
         else {
@@ -2807,7 +2807,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         # A method call without arguments has an empty list after its name
         unless $<args> {
             my int $end := $ast.origin.to;
-            $args.set-origin(
+            $arglist.set-origin(
               Nodify('Origin').new($end, $end, $*ORIGIN-SOURCE)
             );
         }
@@ -3276,19 +3276,19 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
 
     method term:sym<...>($/) {
         self.attach: $/, Nodify('Stub::Fail').new(
-          args => $<args>.ast
+          arglist => $<args>.ast
         );
     }
 
     method term:sym<???>($/) {
         self.attach: $/, Nodify('Stub::Warn').new(
-          args => $<args>.ast
+          arglist => $<args>.ast
         );
     }
 
     method term:sym<!!!>($/) {
         self.attach: $/, Nodify('Stub::Die').new(
-          args => $<args>.ast
+          arglist => $<args>.ast
         );
     }
 
@@ -3405,20 +3405,25 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     }
 
     method term:sym<identifier>($/) {
-        my $args := $<args>.ast;
-        my $name := $<identifier>.core2ast;
+        my $arglist := $<args>.ast;
+        my $name    := $<identifier>.core2ast;
         self.SET-NODE-ORIGIN($<identifier>, $name);
-        if (my $invocant := $args.invocant) {
+
+        if (my $invocant := $arglist.invocant) {
             # Indirect method call syntax, e.g. key($pair:)
-            self.attach: $/, Nodify('ApplyPostfix').new(
+            self.attach($/,
+              Nodify('ApplyPostfix').new(
                 operand => $invocant,
-                postfix => Nodify('Call::Method').new(:$name, :$args)
+                postfix => Nodify('Call::Method').new(:$name, :$arglist)
+              )
             )
         }
         else {
-            self.attach: $/, Nodify('Call::Name').new(
-                name => $name,
-                args => $args
+            self.attach($/,
+              Nodify('Call::Name').new(
+                name    => $name,
+                arglist => $arglist
+              )
             )
         }
     }
@@ -3426,7 +3431,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     method term:sym<nqp::op>($/) {
         my $op := ~$<op>;
         $*LANG.pragma('MONKEY-GUTS') || $*COMPILING_CORE_SETTING
-          ?? self.attach: $/, Nodify('Nqp').new: $op, $<args>.ast
+          ?? self.attach($/, Nodify('Nqp').new($op, $<args>.ast))
           !! $/.typed-panic('X::NQP::NotFound', :$op);
     }
 
@@ -3454,25 +3459,35 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             my $meta-op := $META.IMPL-HOP-INFIX;
             my $op := Nodify('Constant').new($meta-op);
             self.attach: $/, Nodify('ApplyPostfix').new(
-                operand => $op,
-                postfix => Nodify('Call::Term').new(args => $<args>.ast),
+              operand => $op,
+              postfix => Nodify('Call::Term').new(arglist => $<args>.ast),
             )
         }
         else {
-            if $<args> -> $args {
-                $args := $args.ast;
-                if $args.invocant -> $invocant {
-                    # Indirect method call syntax, e.g. new Int: 1
-                    self.attach: $/, Nodify('ApplyPostfix').new(
+            if $<args> -> $arglist {
+                $arglist := $arglist.ast;
+
+                # Indirect method call syntax, e.g. new Int: 1
+                if $arglist.invocant -> $invocant {
+                    self.attach($/,
+                      Nodify('ApplyPostfix').new(
                         operand => $invocant,
-                        postfix => Nodify('Call::Method').new(:$name, :$args)
-                    )
+                        postfix => Nodify('Call::Method').new(
+                          :$name, :$arglist
+                        )
+                      )
+                    );
                 }
+
+                # Normal named call
                 else {
-                    # Normal named call
-                    self.attach: $/, $name.is-identifier && !$name.has-colonpairs
-                        ?? Nodify('Call::Name::WithoutParentheses').new(:$name, :$args)
-                        !! Nodify('Call::Name').new(:$name, :$args)
+                    self.attach($/,
+                      $name.is-identifier && !$name.has-colonpairs
+                        ?? Nodify('Call::Name::WithoutParentheses').new(
+                             :$name, :$arglist
+                           )
+                        !! Nodify('Call::Name').new(:$name, :$arglist)
+                    );
                 }
             }
             else {
@@ -3706,8 +3721,8 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             $ast := Nodify('Var::Attribute').new($name);
         }
         elsif $twigil eq '.' {
-            my $args := $<arglist> ?? $<arglist>.ast !! Nodify('ArgList');
-            $ast := Nodify('Var::Attribute::Public').new(:$name, :$args);
+            my $arglist := $<arglist> ?? $<arglist>.ast !! Nodify('ArgList');
+            $ast := Nodify('Var::Attribute::Public').new(:$name, :$arglist);
         }
         elsif $twigil eq '?' {
             my $origin-source := $*ORIGIN-SOURCE;
@@ -3819,9 +3834,18 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     }
 
     method term:sym<reduce>($/) {
-        my $infix := $<op>.ast // Nodify('Infix').new(~$<op><OPER><sym>).to-begin-time($*R, $*CU.context);
-        self.attach: $/, Nodify('Term::Reduce').new(:$infix, :args($<args>.ast),
-            :triangle(?$<triangle>));
+        my $infix := $<op>.ast
+          // Nodify('Infix').new(
+               ~$<op><OPER><sym>
+             ).to-begin-time($*R, $*CU.context);
+
+        self.attach($/,
+          Nodify('Term::Reduce').new(
+            infix    => $infix,
+            arglist  => $<args>.ast,
+            triangle => ?$<triangle>
+          )
+        );
     }
 
 #-------------------------------------------------------------------------------
@@ -5035,25 +5059,41 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         # Resolving the name can report it, so the node needs its origin
         # before it is begun.
         self.SET-NODE-ORIGIN($/, $type);
-        $type.to-begin-time($*R, $*CU.context);
+
+        my $R  := $*R;
+        my $CU := $*CU;
+        $type.to-begin-time($R, $CU.context);
 
         $type := Nodify('Type::Parameterized').new(
-          :base-type($type), :args($<arglist>.ast)
-        ).to-begin-time($*R, $*CU.context) if $<arglist>;
+          base-type => $type,
+          arglist   => $<arglist>.ast
+        ).to-begin-time($R, $CU.context) if $<arglist>;
 
         $type := $smiley eq 'D'
-          ?? Nodify('Type::Definedness').new(:base-type($type), :definite).to-begin-time($*R, $*CU.context)
+          ?? Nodify('Type::Definedness').new(
+               base-type => $type,
+               definite  => True
+             ).to-begin-time($R, $CU.context)
           !! $smiley eq 'U'
-            ?? Nodify('Type::Definedness').new(:base-type($type), :!definite).to-begin-time($*R, $*CU.context)
+            ?? Nodify('Type::Definedness').new(
+                 base-type => $type,
+                 definite  => False
+               ).to-begin-time($R, $CU.context)
             !! $smiley eq '_'
-              ?? Nodify('Type::AnyDefinedness').new(:base-type($type)).to-begin-time($*R, $*CU.context)
+              ?? Nodify('Type::AnyDefinedness').new(
+                   base-type => $type
+                 ).to-begin-time($R, $CU.context)
               !! $type;
 
         $<accept>
           ?? Nodify('Type::Coercion').new(
-               :base-type($type), :constraint($<accept>.ast)).to-begin-time($*R, $*CU.context)
+               base-type  => $type,
+               constraint => $<accept>.ast
+             ).to-begin-time($R, $CU.context)
           !! $<accept_any>
-            ?? Nodify('Type::Coercion').new(:base-type($type)).to-begin-time($*R, $*CU.context)
+            ?? Nodify('Type::Coercion').new(
+                 base-type => $type
+               ).to-begin-time($R, $CU.context)
             !! $type
     }
 

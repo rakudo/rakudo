@@ -206,7 +206,7 @@ class RakuAST::Postcircumfix::ArrayIndex
             if nqp::istype($expression,RakuAST::ApplyInfix)
               && nqp::istype((my $infix := $expression.infix),RakuAST::Infix)
               && $infix.operator eq '..'
-              && (my $args := $expression.args.args).elems == 2
+              && (my $args := $expression.arglist.args).elems == 2
               && nqp::istype((my $end := $args.AT-POS(1)),RakuAST::ApplyPrefix)
               && nqp::istype((my $prefix := $end.prefix),RakuAST::Prefix)
               && $prefix.operator eq '-'

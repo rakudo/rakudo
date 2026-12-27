@@ -5805,11 +5805,14 @@ Rakudo significantly on *every* run."
         if $category eq 'postcircumfix' {
             my role PostcircumfixAction[$meth, $subname] {
                 method ::($meth)($/) {
-                    my $ast := self.r('Call::Name').new(
-                        :name(self.r('Name').from-identifier($subname)),
-                        :args(self.r('ArgList').new(|$<semilist>.ast.FLATTENABLE_LIST))
+                    self.attach($/,
+                      self.r('Call::Name').new(
+                        name    => self.r('Name').from-identifier($subname),
+                        arglist => self.r('ArgList').new(
+                          |$<semilist>.ast.FLATTENABLE_LIST
+                        )
+                      )
                     );
-                    self.attach: $/, $ast;
                 }
             };
             $actions-mixin := PostcircumfixAction.HOW.curry(
@@ -5819,11 +5822,14 @@ Rakudo significantly on *every* run."
         elsif $category eq 'circumfix' {
             my role CircumfixAction[$meth, $subname] {
                 method ::($meth)($/) {
-                    my $ast := self.r('Call::Name').new(
-                        :name(self.r('Name').from-identifier($subname)),
-                        :args(self.r('ArgList').new(|$<semilist>.ast.FLATTENABLE_LIST))
+                    self.attach($/,
+                      self.r('Call::Name').new(
+                        name    => self.r('Name').from-identifier($subname),
+                        arglist => self.r('ArgList').new(
+                          |$<semilist>.ast.FLATTENABLE_LIST
+                        )
+                      )
                     );
-                    self.attach: $/, $ast;
                 }
             };
             $actions-mixin := CircumfixAction.HOW.curry(

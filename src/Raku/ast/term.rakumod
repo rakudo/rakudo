@@ -322,22 +322,24 @@ class RakuAST::Term::Named
   does RakuAST::ParseTime
 {
     has str $.name;
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
 
     method new(str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Term::Named, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::Term::Named, '$!args', RakuAST::ArgList.new);
+        nqp::bindattr_s($obj,RakuAST::Term::Named,'$!name', $name);
+        nqp::bindattr($obj,RakuAST::Term::Named,
+          '$!arglist', RakuAST::ArgList.new
+        );
         $obj
     }
 
     method add-colonpair(RakuAST::ColonPair $pair) {
-        $!args.push($pair);
+        $!arglist.push($pair);
         Nil
     }
 
     method visit-children(Code $visitor) {
-        $visitor($!args);
+        $visitor($!arglist);
     }
 
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
@@ -368,7 +370,7 @@ class RakuAST::Term::Named
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $call := QAST::Op.new( :op(self.IMPL-CALL-OP), :name(self.resolution.lexical-name) );
-        $!args.IMPL-ADD-QAST-ARGS($context, $call);
+        $!arglist.IMPL-ADD-QAST-ARGS($context, $call);
         $call
     }
 }
@@ -546,17 +548,13 @@ class RakuAST::Term::Capture
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $op := QAST::Op.new(
-            :op('callmethod'),
-            :name('from-args'),
-            QAST::WVal.new( :value(Capture) ),
+        my $op := QAST::Op.new(:op<callmethod>, :name<from-args>,
+            QAST::WVal.new(:value(Capture)),
         );
-        if nqp::istype($!source, RakuAST::ArgList) {
-            $!source.IMPL-ADD-QAST-ARGS($context, $op);
-        }
-        else {
-            $op.push($!source.IMPL-TO-QAST($context));
-        }
+        nqp::istype($!source,RakuAST::ArgList)
+          ?? $!source.IMPL-ADD-QAST-ARGS($context, $op)
+          !! $op.push($!source.IMPL-TO-QAST($context));
+
         $op
     }
 
@@ -572,14 +570,20 @@ class RakuAST::Term::Reduce
   does RakuAST::BeginTime
 {
     has RakuAST::Infixish $.infix;
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
     has Bool $.triangle;
 
-    method new(RakuAST::Infixish :$infix!, RakuAST::ArgList :$args!, Bool :$triangle) {
+    method new(
+      RakuAST::Infixish :$infix!,
+       RakuAST::ArgList :$arglist!,
+                   Bool :$triangle
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Term::Reduce, '$!infix', $infix);
-        nqp::bindattr($obj, RakuAST::Term::Reduce, '$!args', $args);
-        nqp::bindattr($obj, RakuAST::Term::Reduce, '$!triangle', $triangle ?? True !! False);
+        nqp::bindattr($obj,RakuAST::Term::Reduce,'$!infix',$infix);
+        nqp::bindattr($obj,RakuAST::Term::Reduce,'$!arglist',$arglist);
+        nqp::bindattr($obj,RakuAST::Term::Reduce,
+          '$!triangle',$triangle ?? True !! False
+        );
         $obj
     }
 
@@ -609,7 +613,7 @@ class RakuAST::Term::Reduce
     }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $args := $!args.IMPL-UNWRAP-LIST($!args.args);
+        my $args := self.IMPL-UNWRAP-LIST($!arglist.args);
         if nqp::elems($args) == 1
             && nqp::istype((my $arg := $args[0]), RakuAST::Circumfix::Parentheses)
         {
@@ -665,9 +669,9 @@ class RakuAST::Term::Reduce
         }
 
         # Invoke it with the arguments.
-        if $!args.IMPL-IS-ONE-POS-ARG {
+        if $!arglist.IMPL-IS-ONE-POS-ARG {
             # One-arg rule case, so just extract the argument
-            my $arg := self.IMPL-UNWRAP-LIST($!args.args)[0];
+            my $arg := self.IMPL-UNWRAP-LIST($!arglist.args)[0];
             QAST::Op.new( :op<call>, $form-meta, $arg.IMPL-TO-QAST($context) )
         }
         else {
@@ -676,14 +680,14 @@ class RakuAST::Term::Reduce
             # by the IMPL-THUNK-ARGUMENTS call at begin time.
             my $name := self.get-implicit-lookups[0].resolution.lexical-name;
             my $form-list := QAST::Op.new(:op('call'), :$name);
-            $!args.IMPL-ADD-QAST-ARGS($context, $form-list);
+            $!arglist.IMPL-ADD-QAST-ARGS($context, $form-list);
             QAST::Op.new( :op<call>, $form-meta, $form-list )
         }
     }
 
     method visit-children(Code $visitor) {
         $visitor($!infix);
-        $visitor($!args);
+        $visitor($!arglist);
     }
 }
 

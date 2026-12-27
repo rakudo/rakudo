@@ -3,7 +3,7 @@ class RakuAST::Nqp
   is RakuAST::Expression
 {
     has              Str $.op;
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
 
     method new(Str $op, *@args) {
         nqp::die(
@@ -17,7 +17,7 @@ class RakuAST::Nqp
         if nqp::elems(@args) == 1 {
             my $it := nqp::atpos(@args,0);
             if nqp::istype($it,RakuAST::ArgList) {
-                nqp::bindattr($obj,RakuAST::Nqp,'$!args',$it);
+                nqp::bindattr($obj,RakuAST::Nqp,'$!arglist',$it);
                 $args := nqp::getattr($it,RakuAST::ArgList,'$!args');
             }
             elsif nqp::istype($it,List) {
@@ -73,11 +73,11 @@ class RakuAST::Nqp
     method set-args($args) {
         my $arglist := nqp::create(RakuAST::ArgList);
         nqp::bindattr($arglist,RakuAST::ArgList,'$!args',$args);
-        nqp::bindattr(self,RakuAST::Nqp,'$!args',$arglist);
+        nqp::bindattr(self,RakuAST::Nqp,'$!arglist',$arglist);
     }
 
     method visit-children(Code $visitor) {
-        my @args := nqp::getattr(self.args, RakuAST::ArgList, '$!args');
+        my @args := nqp::getattr($!arglist,RakuAST::ArgList,'$!args');
         for @args {
             $visitor($_);
         }
@@ -92,7 +92,7 @@ class RakuAST::Nqp
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $call := QAST::Op.new(:op($!op));
-        $!args.IMPL-ADD-QAST-ARGS($context, $call);
+        $!arglist.IMPL-ADD-QAST-ARGS($context, $call);
 
         # We generally want to send unboxed string/int values in for dispatch
         # arguments (although leave normal ones alone); we can't really
@@ -132,11 +132,11 @@ class RakuAST::Nqp
         my constant INTERPRETABLE := nqp::hash(
           'hash', 0, 'list_s', 0, 'atpos_s', 0, 'p6box_i', 0
         );
-        nqp::existskey(INTERPRETABLE,$!op) && self.args.IMPL-CAN-INTERPRET
+        nqp::existskey(INTERPRETABLE,$!op) && $!arglist.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $context) {
-        my $arglist := self.args;
+        my $arglist := self.arglist;
         my @args    := nqp::getattr($arglist,RakuAST::ArgList,'$!args');
         my str $op  := $!op;
 

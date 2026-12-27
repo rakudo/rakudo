@@ -355,7 +355,7 @@ augment class Code {
         my @new;
 
         # Arguments to be passed to original code
-        my $args := RakuAST::ArgList.new;
+        my $arglist := RakuAST::ArgList.new;
 
         # Current index into positionals
         my int $index;
@@ -372,7 +372,7 @@ augment class Code {
         # by value.
         my $positionals-literal := RakuAST::Literal.from-value(@positionals);
         my sub curry-positional($i --> Nil) {
-            $args.push(
+            $arglist.push(
               nqp::iscont(my $value := @positionals[$i])
                 || nqp::istype($value,Positional)
                 || nqp::istype($value,Associative)
@@ -398,7 +398,7 @@ augment class Code {
 
         # Add a flattened capture to the args with the given name
         my sub add-capture-to-args(str $name --> Nil) {
-            $args.push(
+            $arglist.push(
               RakuAST::ApplyPrefix.new(
                 prefix  => RakuAST::Prefix.new("|"),
                 operand => RakuAST::Term::Name.new(
@@ -410,7 +410,7 @@ augment class Code {
 
         # Add all named values as arguments
         my sub curry-all-nameds(--> Nil) {
-            $args.push(
+            $arglist.push(
               RakuAST::ColonPair::Value.new(
                 key   => .key,
                 value => literalize(.value)
@@ -458,7 +458,7 @@ augment class Code {
             # Add current parameter to args (when passing through somehow)
             my sub add-parameter-to-args(:$slip --> Nil) {
                 my $head := $parameter.constraint_list.head;
-                $args.push(
+                $arglist.push(
                   nqp::isconcrete($head)
                     && nqp::not_i(nqp::istype($head,Code))
                     ?? RakuAST::Literal.from-value($head)
@@ -557,7 +557,7 @@ augment class Code {
                     }
 
                     # Set up as :$foo in the call
-                    $args.push(
+                    $arglist.push(
                       RakuAST::ColonPair::Variable.new(
                         key   => $key,
                         value => RakuAST::Var::Lexical.new($name)
@@ -609,7 +609,7 @@ augment class Code {
             # A slurpy (positional) will eat all positional values
             elsif $parameter.slurpy {
                 curry-all-positionals;
-                $args.push(RakuAST::ApplyPrefix.new(
+                $arglist.push(RakuAST::ApplyPrefix.new(
                   prefix  => RakuAST::Prefix.new("|"),
                   operand => RakuAST::Var::Lexical.new($name)
                 ));
@@ -684,7 +684,7 @@ augment class Code {
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::ApplyPostfix.new(
                   operand => RakuAST::Literal.from-value(self),
-                  postfix => RakuAST::Call::Term.new(:$args),
+                  postfix => RakuAST::Call::Term.new(:$arglist),
                 )
               )
             )

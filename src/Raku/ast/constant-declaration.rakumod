@@ -28,7 +28,7 @@ class RakuAST::VarDeclaration::Constant
         nqp::bindattr($obj,RakuAST::VarDeclaration::Constant,'$!initializer',
           $initializer // RakuAST::Initializer  # XXX why default if required?
         );
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::VarDeclaration::Constant,'$!type',
           $type // RakuAST::Type
         );

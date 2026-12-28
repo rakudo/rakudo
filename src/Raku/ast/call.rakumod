@@ -55,7 +55,7 @@ class RakuAST::ArgList
         Nil
     }
 
-    method replace-args(List @args) {
+    method set-args(List @args) {
         nqp::bindattr(self,RakuAST::ArgList,
           '$!args',self.IMPL-UNWRAP-LIST(@args)
         );
@@ -382,7 +382,7 @@ role RakuAST::Call {
         Nil
     }
 
-    method replace-arglist(RakuAST::ArgList $arglist) {
+    method set-arglist(RakuAST::ArgList $arglist) {
         nqp::bindattr(self,RakuAST::Call,'$!arglist',$arglist);
     }
 }
@@ -420,7 +420,7 @@ class RakuAST::Call::Name
     ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Call::Name,'$!name',$name);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -950,7 +950,7 @@ class RakuAST::Call::Term
       RakuAST::ArgList :$args
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -1051,7 +1051,7 @@ class RakuAST::Call::Method
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj, RakuAST::Call::Method, '$!name', $name);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1379,8 +1379,7 @@ class RakuAST::Call::QuotedMethod
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj, RakuAST::Call::QuotedMethod, '$!name', $name);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
-
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1482,7 +1481,7 @@ class RakuAST::Call::PrivateMethod
     ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Call::PrivateMethod,'$!name',$name);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -1682,7 +1681,7 @@ class RakuAST::Call::MetaMethod
     ) {
         my $obj := nqp::create(self);
         nqp::bindattr_s($obj,RakuAST::Call::MetaMethod,'$!name',$name);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -1731,7 +1730,7 @@ class RakuAST::Call::NameAsMethod
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj,RakuAST::Call::NameAsMethod,'$!name',$name);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1874,7 +1873,7 @@ class RakuAST::Call::TermAsMethod
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj,RakuAST::Call::TermAsMethod,'$!callee',$callee);
-        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
+        $obj.set-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }

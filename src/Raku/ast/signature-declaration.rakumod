@@ -28,7 +28,7 @@ class RakuAST::VarDeclaration::Signature
         nqp::bindattr($obj,RakuAST::VarDeclaration::Signature,'$!signature',
           $signature
         );
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::VarDeclaration::Signature,'$!type',
           $type // RakuAST::Type
         );
@@ -156,7 +156,7 @@ class RakuAST::VarDeclaration::Signature
         for @parameters -> $param {
             my $target := $param.target;
             if $target {
-                $target.replace-scope($scope);
+                $target.set-scope($scope);
                 for $traits {
                     $target.add-trait(nqp::clone($_));
                 }
@@ -176,7 +176,7 @@ class RakuAST::VarDeclaration::Signature
                 # find their own attribute package at parse time.
                 for self.IMPL-UNWRAP-LIST(self.signature.parameters) {
                     my $target := $_.target;
-                    $target.replace-scope($scope)
+                    $target.set-scope($scope)
                       if $target
                       && nqp::istype($target,RakuAST::ParameterTarget::Var);
                 }

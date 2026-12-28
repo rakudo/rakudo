@@ -967,7 +967,7 @@ class RakuAST::Type::Enum
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr($obj, RakuAST::Type::Enum, '$!name',
           $name // RakuAST::Name.from-identifier(''));
         nqp::bindattr($obj, RakuAST::Type::Enum, '$!of', $of);
@@ -1315,7 +1315,7 @@ class RakuAST::Type::Subset
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr($obj, RakuAST::Type::Subset, '$!name', $name);
         nqp::bindattr($obj, RakuAST::Type::Subset, '$!of', $of) if $of;
         if $where {

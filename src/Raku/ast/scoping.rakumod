@@ -1059,9 +1059,9 @@ role RakuAST::Declaration {
 
     # Change the scope of this declaration. Passing the empty string will set
     # it back to the default scope for this element type.
-    method replace-scope(str $scope) {
-        nqp::bindattr_s(self,RakuAST::Declaration,'$!scope',
-          $scope eq '' ?? nqp::null_s !! $scope
+    method set-scope(str $scope) {
+        nqp::bindattr_s(self,RakuAST::Declaration,
+          '$!scope',$scope eq '' ?? nqp::null_s !! $scope
         );
         Nil
     }

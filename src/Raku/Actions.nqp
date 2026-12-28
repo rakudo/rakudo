@@ -1255,7 +1255,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         }
 
         # Put the body in place.
-        $COMPUNIT.replace-statement-list($statement-list);
+        $COMPUNIT.set-statement-list($statement-list);
 
         $COMPUNIT.to-begin-time($RESOLVER, $COMPUNIT.context);
 
@@ -1530,9 +1530,9 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                   :operands($ast.colonpairs);
             }
             $statement := Nodify('Statement::Expression').new(:expression($ast.to-begin-time($*R, $context)));
-            $statement.replace-condition-modifier($<statement-mod-cond>.ast)
+            $statement.set-condition-modifier($<statement-mod-cond>.ast)
               if $<statement-mod-cond>;
-            $statement.replace-loop-modifier($<statement-mod-loop>.ast)
+            $statement.set-loop-modifier($<statement-mod-loop>.ast)
               if $<statement-mod-loop>;
         }
 
@@ -1570,7 +1570,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     # Helper method for attaching (pointy) blocks
     method attach-block($/) {
         my $block := $*BLOCK;
-        $block.replace-body($<blockoid>.ast);
+        $block.set-body($<blockoid>.ast);
         if $*IN-LOOP {
             $block.set-is-loop-body;
         }
@@ -1612,7 +1612,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         # Wrap the statements into a (non-existing) blockoid
         my $statements := $<statementlist>.ast;
         my $blockoid   := Nodify('Blockoid').new($statements);
-        $block.replace-body($blockoid);
+        $block.set-body($blockoid);
         # Doc blocks after the last statement are in the statement list
         my $origin := $statements.origin;
         self.WIDEN-NODE-ORIGIN($blockoid, $origin.from, $origin.to);
@@ -2317,7 +2317,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     method statement-prefix:sym<quietly>($/) { self.SP-prefix($/, 'Quietly') }
     method statement-prefix:sym<react>($/)   {
         my $sp := $*WHENEVERABLE;
-        $sp.replace-blorst($<blorst>.ast);
+        $sp.set-blorst($<blorst>.ast);
         $*R.pop-attach-target($sp);
         self.attach: $/, $sp;
     }
@@ -2329,7 +2329,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     }
     method statement-prefix:sym<supply>($/)   {
         my $sp := $*WHENEVERABLE;
-        $sp.replace-blorst($<blorst>.ast);
+        $sp.set-blorst($<blorst>.ast);
         $*R.pop-attach-target($sp);
         self.attach: $/, $sp;
     }
@@ -2339,7 +2339,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
     method SP-looper($/, $mode) {
         my $ast := $<blorst>.ast;
         if nqp::istype($ast, Nodify('Statement::For')) {
-            $ast.replace-mode(nqp::lc($mode));
+            $ast.set-mode(nqp::lc($mode));
             self.attach: $/, $ast;
         }
         else {
@@ -3916,7 +3916,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
               while ++$i < $*PACKAGE-HEADER-GENERATED-END;
         }
         else {
-            $ast.replace-body(
+            $ast.set-body(
               $body.ast,
               $<signature> ?? $<signature>.ast !! Nodify('Signature')
             );
@@ -4313,11 +4313,11 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                   unless $signature.returns;
             }
             else {
-                $routine.replace-signature(Nodify('Signature').new(:$returns))
+                $routine.set-signature(Nodify('Signature').new(:$returns))
             }
         }
 
-        $routine.replace-body($<onlystar>
+        $routine.set-body($<onlystar>
           ?? self.onlystar-body($<onlystar>)
           !! $<blockoid>
             ?? $<blockoid>.ast
@@ -4333,7 +4333,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         # Handle localizations for BUILD, TWEAK, ACCEPTS, etc
         if $method.name.simple-identifier -> $name {
             my $sys-name := $/.system2str($name);
-            $method.replace-name(Nodify('Name').from-identifier($sys-name))
+            $method.set-name(Nodify('Name').from-identifier($sys-name))
               unless $sys-name eq $name;
         }
 
@@ -4346,7 +4346,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                 $method.set-private(True);
             }
         }
-        $method.replace-body($<onlystar>
+        $method.set-body($<onlystar>
           ?? self.onlystar-body($<onlystar>)
           !! $<blockoid>.ast
         );
@@ -4372,9 +4372,9 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         my $regex := $*BLOCK;
         $regex.set-source(~$/);
         if $<signature> {
-            $regex.replace-signature($<signature>.ast);
+            $regex.set-signature($<signature>.ast);
         }
-        $regex.replace-body($<onlystar>
+        $regex.set-body($<onlystar>
           ?? self.onlystar-body($<onlystar>)
           !! $<nibble>.ast
         );
@@ -5533,11 +5533,11 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         my $name := $<name>.ast;
         self.add-name-extensions($/, $name);
         self.WIDEN-NODE-ORIGIN($name, $/.from, $/.to) if $<colonpair>;
-        $*BLOCK.replace-name($name);
+        $*BLOCK.set-name($name);
 
         # Register it with the resolver.
         my $scope := $*SCOPE || $*DEFAULT-SCOPE;
-        $*BLOCK.replace-scope($scope);
+        $*BLOCK.set-scope($scope);
         if $*MULTINESS ne 'multi' {
             if $scope eq 'my' || $scope eq 'our' || $scope eq 'unit' {
                 my $existing := $*R.declare-lexical-in-outer($*BLOCK);
@@ -5781,7 +5781,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             directive-no-level($/, $level, 'finish');
         }
 
-        $*CU.replace-finish-content(~$<finish>) if $*CU;
+        $*CU.set-finish-content(~$<finish>) if $*CU;
     }
 
     method doc-origin($/, $node) {

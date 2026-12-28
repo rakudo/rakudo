@@ -310,15 +310,18 @@ class RakuAST::CompUnit
     }
 
     # Replace the statement list of the compilation unit.
-    method replace-statement-list(RakuAST::StatementList $statement-list) {
-        nqp::bindattr(self, RakuAST::CompUnit, '$!statement-list', $statement-list);
+    method set-statement-list(RakuAST::StatementList $statement-list) {
+        nqp::bindattr(self,RakuAST::CompUnit,
+          '$!statement-list',$statement-list
+        );
         Nil
     }
 
     # Replace the finish content (text after =finish) of the compilation unit.
-    method replace-finish-content(Mu $finish-content) {
-        nqp::bindattr(self, RakuAST::CompUnit, '$!finish-content',
-          nqp::hllizefor($finish-content, 'Raku'));
+    method set-finish-content(Mu $finish-content) {
+        nqp::bindattr(self,RakuAST::CompUnit,
+          '$!finish-content',nqp::hllizefor($finish-content, 'Raku')
+        );
         Nil
     }
 

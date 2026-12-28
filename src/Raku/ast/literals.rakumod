@@ -641,12 +641,9 @@ class RakuAST::Heredoc
         $obj
     }
 
-    method replace-segments-from(RakuAST::QuotedString $source) {
-        nqp::bindattr(
-            self,
-            RakuAST::QuotedString,
-            '$!segments',
-            nqp::getattr($source, RakuAST::QuotedString, '$!segments')
+    method set-segments-from(RakuAST::QuotedString $source) {
+        nqp::bindattr(self,RakuAST::QuotedString,
+          '$!segments',nqp::getattr($source,RakuAST::QuotedString,'$!segments')
         );
         Nil
     }

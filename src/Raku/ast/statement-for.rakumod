@@ -42,13 +42,13 @@ class RakuAST::Statement::For
         $obj
     }
 
-    method replace-mode(str $mode) {
-        nqp::bindattr_s(self, RakuAST::Statement::For, '$!mode', $mode);
+    method set-mode(str $mode) {
+        nqp::bindattr_s(self,RakuAST::Statement::For,'$!mode',$mode);
         Nil
     }
 
-    method replace-otherwise(RakuAST::Block $otherwise) {
-        nqp::bindattr(self, RakuAST::Statement::For, '$!otherwise', $otherwise);
+    method set-otherwise(RakuAST::Block $otherwise) {
+        nqp::bindattr(self,RakuAST::Statement::For,'$!otherwise',$otherwise);
         Nil
     }
 

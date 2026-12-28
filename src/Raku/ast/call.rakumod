@@ -48,6 +48,7 @@ class RakuAST::ArgList
         $obj
     }
 
+    method first-arg() { nqp::atpos($!args,0) }
     method arg-at-pos(int $pos) { nqp::atpos($!args,$pos) }
     method set-arg-at-pos(int $pos, RakuAST::Expression $arg) {
         nqp::bindpos($!args,$pos,$arg);
@@ -110,6 +111,8 @@ class RakuAST::ArgList
           nqp::atpos(@args,$i).apply-sink($is-sunk)
         );
     }
+
+    method ARGS() { $!args }
 
     # The literal of a native-paired pair of positional arguments, which the
     # emission passes in its native form and the candidate analysis counts
@@ -595,7 +598,7 @@ class RakuAST::Call::Name
                 my @types;
                 my @flags;
                 my $ok := 1;
-                my @args := self.IMPL-UNWRAP-LIST(self.arglist.args);
+                my @args := self.arglist.ARGS;
 
                 for @args {
                     my $type := $_.IMPL-STATIC-ARG-TYPE;
@@ -763,7 +766,7 @@ class RakuAST::Call::Name
 
             if nqp::isconcrete($info) && nqp::istype($info,QAST::Node) {
                 my @args-qast;
-                for self.IMPL-UNWRAP-LIST(self.arglist.args) {
+                for self.arglist.ARGS {
                     nqp::push(@args-qast,$_.IMPL-TO-QAST($context));
                 }
                 my $inlined := self.IMPL-CT-INLINE-QAST(
@@ -1945,7 +1948,7 @@ class RakuAST::Stub
         );
 
         if $!arglist {
-            my @args := self.IMPL-UNWRAP-LIST($!arglist.args);
+            my @args := $!arglist.ARGS;
             if nqp::elems(@args) {
                 my $value := nqp::atpos(@args,0).IMPL-TO-QAST($context);
                 $value.named("message");

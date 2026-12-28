@@ -653,7 +653,7 @@ class RakuAST::Type::Parameterized
             $resolver.build-exception('X::NotParametric', type => $ptype).throw;
         }
 
-        my $args := self.IMPL-UNWRAP-LIST($!arglist.args);
+        my $args := $!arglist.ARGS;
         my int $fail;
         for $args -> $arg {
             if nqp::istype($arg, RakuAST::Lookup) && !$arg.is-resolved && $arg.needs-resolution {
@@ -682,16 +682,16 @@ class RakuAST::Type::Parameterized
             self.base-type.compile-time-value
         }
         elsif $!arglist.IMPL-HAS-ONLY-COMPILE-TIME-VALUES(:allow-generic, :allow-variable) {
-            my $args := $!arglist.IMPL-COMPILE-TIME-VALUES;
-            my @pos := $args[0];
-            my %named := $args[1];
+            my $args  := $!arglist.IMPL-COMPILE-TIME-VALUES;
+            my @pos   := nqp::atpos($args,0);
+            my %named := nqp::atpos($args,1);
             my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
             $ptype.HOW.parameterize($ptype, |@pos, |%named)
         }
         elsif nqp::isconcrete(self.IMPL-ARG-VALUES-NOW) {
             my $values := self.IMPL-ARG-VALUES-NOW;
-            my @pos    := $values[0];
-            my %named  := $values[1];
+            my @pos    := nqp::atpos($values,0);
+            my %named  := nqp::atpos($values,1);
             my $ptype  := self.IMPL-BASE-TYPE.compile-time-value;
             $ptype.HOW.parameterize($ptype, |@pos, |%named)
         }
@@ -705,8 +705,10 @@ class RakuAST::Type::Parameterized
             my %named;
             my int $usable := 1;
             my int $sorries-before := nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries));
-            for self.IMPL-UNWRAP-LIST($!arglist.args) -> $arg {
-                my $expr := nqp::istype($arg, RakuAST::NamedArg) ?? $arg.named-arg-value !! $arg;
+            for $!arglist.ARGS -> $arg {
+                my $expr := nqp::istype($arg,RakuAST::NamedArg)
+                  ?? $arg.named-arg-value
+                  !! $arg;
                 my $value;
                 if $expr.has-compile-time-value {
                     $value := $expr.maybe-compile-time-value;
@@ -754,18 +756,18 @@ class RakuAST::Type::Parameterized
             }
         }
         else {
-            my $args := self.IMPL-UNWRAP-LIST($!arglist.args);
-            if nqp::istype($args[0], RakuAST::QuotedString) {
+            my $args := $!arglist.ARGS;
+            if nqp::istype(nqp::atpos($args,0),RakuAST::QuotedString) {
                 my int $is-only-quoted-string;
                 my int $arg-count;
-                for self.IMPL-UNWRAP-LIST($args) {
+                for $args {
                     $is-only-quoted-string := nqp::istype($_, RakuAST::QuotedString);
                     ++$arg-count;
                     last unless $is-only-quoted-string;
                 }
                 if $is-only-quoted-string {
                     my @literals;
-                    for self.IMPL-UNWRAP-LIST($args) {
+                    for $args {
                         my $literal := $_.literal-value;
                         if nqp::isconcrete($literal) {
                             @literals.push: $literal;
@@ -788,15 +790,18 @@ class RakuAST::Type::Parameterized
     # An argument naming a lexical from the outer context of an EVAL or REPL
     # line takes the value it holds, as other type syntax does.
     method IMPL-ARG-VALUES-NOW() {
+        my $arglist := $!arglist;
         my @pos;
         my %named;
-        for self.IMPL-UNWRAP-LIST($!arglist.args) -> $arg {
-            my $value := self.IMPL-ARG-VALUE-NOW(
-              $!arglist.IMPL-ARG-COMPILE-TIME-SOURCE($arg));
-            return nqp::null() if nqp::isnull($value);
-            nqp::istype($arg, RakuAST::NamedArg)
-              ?? (%named{$arg.named-arg-name} := $value)
-              !! nqp::push(@pos, $value);
+        for $arglist.ARGS -> $arg {
+            nqp::isnull(
+              my $value := self.IMPL-ARG-VALUE-NOW(
+                $arglist.IMPL-ARG-COMPILE-TIME-SOURCE($arg)
+              )
+            ) ?? (return nqp::null)
+              !! nqp::istype($arg,RakuAST::NamedArg)
+                ?? nqp::bindkey(%named,$arg.named-arg-name,$value)
+                !! nqp::push(@pos,$value);
         }
         [@pos, %named]
     }
@@ -861,20 +866,24 @@ class RakuAST::Type::Parameterized
         if !$!arglist.args {
             my $value := self.base-type.compile-time-value;
             $context.ensure-sc($value);
-            QAST::WVal.new( :$value )
+            QAST::WVal.new(:$value)
         }
         elsif self.IMPL-EVALUATES-TO-COMPILE-TIME-VALUE {
             my $value := self.meta-object;
             $context.ensure-sc($value);
-            QAST::WVal.new( :$value )
+            QAST::WVal.new(:$value)
         }
         else {
             my $ptype := self.base-type.compile-time-value;
             $context.ensure-sc($ptype);
-            my $ptref := QAST::WVal.new( :value($ptype) );
-            my $qast := QAST::Op.new(:op<callmethod>, :name<parameterize>, QAST::Op.new(:op<how>, $ptref), $ptref);
-            $!arglist.IMPL-ADD-QAST-ARGS($context, $qast);
-            $qast
+            my $ptref := QAST::WVal.new(:value($ptype));
+            $!arglist.IMPL-ADD-QAST-ARGS(
+              $context,
+              QAST::Op.new(:op<callmethod>, :name<parameterize>,
+                QAST::Op.new(:op<how>, $ptref),
+                $ptref
+              )
+            )
         }
     }
 
@@ -892,11 +901,13 @@ class RakuAST::Type::Parameterized
     # branch, so the whole parameterization falls back to the thunk path
     # unchanged. Kept next to the PRODUCE-META-OBJECT loop it must agree with.
     method IMPL-ARGS-COMPILE-TIME-OR-PRIMED() {
-        for self.IMPL-UNWRAP-LIST($!arglist.args) -> $arg {
-            my $expr := nqp::istype($arg, RakuAST::NamedArg) ?? $arg.named-arg-value !! $arg;
+        for $!arglist.ARGS -> $arg {
+            my $expr := nqp::istype($arg, RakuAST::NamedArg)
+              ?? $arg.named-arg-value
+              !! $arg;
             return False
               unless $expr.has-compile-time-value
-                  || (nqp::istype($expr, RakuAST::Expression) && $expr.IMPL-PRIMED);
+              || (nqp::istype($expr,RakuAST::Expression) && $expr.IMPL-PRIMED);
         }
         True
     }

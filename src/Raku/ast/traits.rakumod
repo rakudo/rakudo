@@ -228,15 +228,23 @@ class RakuAST::Trait
 
     # Apply the trait to the specified target. Checks if it has been applied,
     # and then applies it.
-    method apply(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context, RakuAST::TraitTarget $target, *%named) {
+    method apply(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+            RakuAST::TraitTarget  $target,
+                                 *%named
+    ) {
         unless self.applied {
             self.to-begin-time($resolver, $context);
-            my $decl-target := RakuAST::Declaration::ResolvedConstant.new:
-                compile-time-value => $target.compile-time-value;
+            my $decl-target := RakuAST::Declaration::ResolvedConstant.new(
+              compile-time-value => $target.compile-time-value
+            );
+
             my $arglist := self.IMPL-TRAIT-ARGLIST($resolver, $decl-target);
+            my $args    := $arglist.ARGS;
             for %named {
                 nqp::push(
-                  self.IMPL-UNWRAP-LIST($arglist.args),
+                  $args,
                   RakuAST::ColonPair::Value.new(
                     key   => nqp::iterkey_s($_),
                     value => nqp::iterval($_)

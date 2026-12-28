@@ -312,7 +312,7 @@ class RakuAST::ApplyInfix
         @colonpairs
     }
 
-    method operands() { self.IMPL-UNWRAP-LIST($!arglist.args) }
+    method operands() { $!arglist.ARGS }
     method operator() { $!infix }
     method IMPL-OPERAND-PRIMES(int $index) {
         $!infix.IMPL-OPERAND-PRIMES($index)
@@ -330,8 +330,7 @@ class RakuAST::ApplyInfix
     }
 
     method propagate-sink(Bool $is-sunk) {
-        my $operands := self.IMPL-UNWRAP-LIST($!arglist.args);
-        $!infix.IMPL-APPLY-SINK-TO-OPERANDS($operands, $is-sunk);
+        $!infix.IMPL-APPLY-SINK-TO-OPERANDS(self.operands, $is-sunk);
     }
 
     method needs-sink-call(--> Bool) {
@@ -617,9 +616,7 @@ class RakuAST::ApplyInfix
         self.IMPL-PRIMED-CAN-INTERPRET
           ?? self.IMPL-PRIMED-INTERPRET($ctx)
           !! self.IMPL-INTERPRET-OR-COMPILE($ctx, -> {
-               $!infix.IMPL-INTERPRET(
-                 $ctx, self.IMPL-UNWRAP-LIST($!arglist.args)
-               )
+               $!infix.IMPL-INTERPRET($ctx, $!arglist.ARGS)
              })
     }
 

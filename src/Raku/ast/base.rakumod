@@ -2383,7 +2383,7 @@ class RakuAST::Node {
             return Nil if nqp::isconcrete($expr.arglist.invocant);
 
             my $arglist := $expr.arglist;
-            for self.IMPL-UNWRAP-LIST($arglist.args) {
+            for $arglist.ARGS {
                 nqp::istype($_,RakuAST::NamedArg)
                   || $arglist.IMPL-IS-FLATTENING($_)
                   ?? (return Nil)

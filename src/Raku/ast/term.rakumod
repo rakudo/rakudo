@@ -612,8 +612,11 @@ class RakuAST::Term::Reduce
         ]
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $args := self.IMPL-UNWRAP-LIST($!arglist.args);
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $args := $!arglist.ARGS;
         if nqp::elems($args) == 1
             && nqp::istype((my $arg := $args[0]), RakuAST::Circumfix::Parentheses)
         {
@@ -671,17 +674,22 @@ class RakuAST::Term::Reduce
         # Invoke it with the arguments.
         if $!arglist.IMPL-IS-ONE-POS-ARG {
             # One-arg rule case, so just extract the argument
-            my $arg := self.IMPL-UNWRAP-LIST($!arglist.args)[0];
-            QAST::Op.new( :op<call>, $form-meta, $arg.IMPL-TO-QAST($context) )
+            my $arg := nqp::atpos($!arglist.ARGS,0);
+            QAST::Op.new(:op<call>,
+              $form-meta,
+              $!arglist.first-arg.IMPL-TO-QAST($context)
+            )
         }
         else {
             # Form a List of the arguments and pass it to the reducer. A
             # thunky operator's arguments were already rewritten into thunks
             # by the IMPL-THUNK-ARGUMENTS call at begin time.
-            my $name := self.get-implicit-lookups[0].resolution.lexical-name;
-            my $form-list := QAST::Op.new(:op('call'), :$name);
+            my $name := nqp::atpos(
+              self.get-implicit-lookups,0
+            ).resolution.lexical-name;
+            my $form-list := QAST::Op.new(:op<call>, :$name);
             $!arglist.IMPL-ADD-QAST-ARGS($context, $form-list);
-            QAST::Op.new( :op<call>, $form-meta, $form-list )
+            QAST::Op.new(:op<call>, $form-meta, $form-list)
         }
     }
 

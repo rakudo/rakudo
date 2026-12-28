@@ -15,7 +15,7 @@ class RakuAST::VarDeclaration::Implicit
     method from-name(str $name, $scope?) {
         my $obj := nqp::create(self);
         nqp::bindattr_s($obj,RakuAST::VarDeclaration::Implicit,'$!name',$name);
-        $obj.replace-scope($scope // 'my');
+        $obj.set-scope($scope // 'my');
         $obj
     }
 
@@ -461,7 +461,7 @@ class RakuAST::VarDeclaration::Implicit::Block
         my $obj := nqp::create(self);
         nqp::bindattr($obj, RakuAST::VarDeclaration::Implicit::Block,
           '$!block', $block);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         $obj
     }
 

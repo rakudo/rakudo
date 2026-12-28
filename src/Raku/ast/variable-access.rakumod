@@ -645,7 +645,7 @@ class RakuAST::Var::Attribute::Public
           )
         );
         if (my $value := $arglist // $args) {
-            $obj.replace-arglist($value);
+            $obj.set-arglist($value);
         }
         $obj
     }
@@ -661,9 +661,9 @@ class RakuAST::Var::Attribute::Public
         $!expression.operand.operand.to-begin-time($resolver, $context);
     }
 
-    method replace-arglist(RakuAST::ArgList $arglist) {
+    method set-arglist(RakuAST::ArgList $arglist) {
         nqp::bindattr(self,RakuAST::Var::Attribute::Public,'$!has-args',True);
-        $!expression.operand.postfix.replace-arglist($arglist);
+        $!expression.operand.postfix.set-arglist($arglist);
     }
 
     method arglist() {

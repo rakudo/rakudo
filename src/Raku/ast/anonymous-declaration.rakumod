@@ -14,7 +14,7 @@ class RakuAST::VarDeclaration::Anonymous
                       Bool :$is-parameter
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::VarDeclaration::Simple,'$!type',
           $type // RakuAST::Type
         );

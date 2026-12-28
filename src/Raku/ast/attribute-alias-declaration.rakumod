@@ -22,7 +22,7 @@ class RakuAST::VarDeclaration::AttributeAlias
         nqp::bindattr($obj,RakuAST::VarDeclaration::AttributeAlias,
           '$!attribute', $attribute
         );
-        $obj.replace-scope('my');
+        $obj.set-scope('my');
         $obj
     }
 

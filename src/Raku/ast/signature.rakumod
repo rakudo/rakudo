@@ -525,24 +525,18 @@ class RakuAST::FakeSignature
 
     method new($signature, RakuAST::Block :$block) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::FakeSignature, '$!signature', $signature);
-        if nqp::isconcrete($block) {
-            $block.replace-signature($signature);
-        }
-        else {
-            $block := RakuAST::PointyBlock.new: :$signature;
-        }
-        nqp::bindattr($obj, RakuAST::FakeSignature, '$!block', $block);
+        nqp::bindattr($obj,RakuAST::FakeSignature,'$!signature',$signature);
+
+        nqp::isconcrete($block)
+          ?? $block.set-signature($signature)
+          !! ($block := RakuAST::PointyBlock.new(signature => $signature));
+
+        nqp::bindattr($obj,RakuAST::FakeSignature,'$!block',$block);
         $obj
     }
 
-    method is-array() {
-        False
-    }
-
-    method can-be-bound-to() {
-        True
-    }
+    method is-array() { False }
+    method can-be-bound-to() { True }
 
     # The scope is the block the signature is bound to. The signature
     # literal itself is checked as the expression it is.
@@ -2341,11 +2335,9 @@ class RakuAST::ParameterTarget::Var
         $!scope || self.default-scope
     }
 
-    method replace-scope($scope) {
-        nqp::bindattr_s(self, RakuAST::ParameterTarget::Var, '$!scope', $scope);
-        if $!declaration {
-            $!declaration.replace-scope($scope);
-        }
+    method set-scope($scope) {
+        nqp::bindattr_s(self,RakuAST::ParameterTarget::Var,'$!scope',$scope);
+        $!declaration.set-scope($scope) if $!declaration;
     }
 
     # Generate a lookup of this parameter, already resolved to this declaration.

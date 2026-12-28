@@ -606,7 +606,7 @@ class RakuAST::StatementPrefix::Wheneverable
         $obj
     }
 
-    method replace-blorst(RakuAST::Blorst $blorst) {
+    method set-blorst(RakuAST::Blorst $blorst) {
         nqp::bindattr(self,RakuAST::StatementPrefix,'$!blorst',$blorst);
     }
 

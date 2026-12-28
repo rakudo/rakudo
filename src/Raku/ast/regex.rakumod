@@ -2677,7 +2677,7 @@ class RakuAST::Regex::QuantifiedAtom
         $obj
     }
 
-    method replace-atom(RakuAST::Regex::Atom $atom) {
+    method set-atom(RakuAST::Regex::Atom $atom) {
         nqp::bindattr(self,RakuAST::Regex::QuantifiedAtom,'$!atom',$atom);
         Nil
     }

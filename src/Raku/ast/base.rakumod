@@ -4149,8 +4149,9 @@ class RakuAST::Node {
             $truth := nqp::not_i($truth) if $negated;
             if $truth {
                 # The statement runs unconditionally; only the test goes.
-                $expr.replace-condition-modifier(
-                    RakuAST::StatementModifier::Condition);
+                $expr.set-condition-modifier(
+                  RakuAST::StatementModifier::Condition
+                );
                 return $expr;
             }
             return $expr unless self.IMPL-DROPPABLE($expr.expression);

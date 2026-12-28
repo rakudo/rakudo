@@ -1378,7 +1378,7 @@ class RakuAST::Statement::Expression
         Nil
     }
 
-    method replace-condition-modifier(
+    method set-condition-modifier(
       RakuAST::StatementModifier::Condition $condition-modifier
     ) {
         nqp::bindattr(self,RakuAST::Statement::Expression,
@@ -1387,7 +1387,7 @@ class RakuAST::Statement::Expression
         Nil
     }
 
-    method replace-loop-modifier(
+    method set-loop-modifier(
       RakuAST::StatementModifier::Loop $loop-modifier
     ) {
         nqp::bindattr(self,RakuAST::Statement::Expression,

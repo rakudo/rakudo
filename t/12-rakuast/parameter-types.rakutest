@@ -146,7 +146,7 @@ subtest 'A regex declaration takes a regex or an only star as body' => {
       'a parameter node is refused as body',
       symbol => '$body';
     my $regex := RakuAST::RegexDeclaration.new(:$name, body => RakuAST::OnlyStar.new);
-    throws-like { $regex.replace-body(RakuAST::Parameter.new) },
+    throws-like { $regex.set-body(RakuAST::Parameter.new) },
       X::TypeCheck::Binding::Parameter,
       'replacing the body with a parameter node throws',
       symbol => '$body';

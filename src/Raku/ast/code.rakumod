@@ -1375,7 +1375,7 @@ class RakuAST::LexicalFixup
         nqp::bindattr($obj,RakuAST::LexicalFixup,'$!block',RakuAST::Block);
         nqp::bindattr($obj,RakuAST::LexicalFixup,'$!fixup-list',LexicalFixup);
         nqp::bindattr($obj,RakuAST::LexicalFixup,'$!role',$role);
-        $obj.replace-scope('my');
+        $obj.set-scope('my');
         $obj
     }
 
@@ -2616,7 +2616,7 @@ class RakuAST::Block
         );
     }
 
-    method replace-body(RakuAST::Blockoid $body) {
+    method set-body(RakuAST::Blockoid $body) {
         nqp::bindattr(self,RakuAST::Block,'$!body',$body);
         Nil
     }
@@ -3349,7 +3349,7 @@ class RakuAST::PointyBlock
         $obj
     }
 
-    method replace-signature(RakuAST::Signature $new-signature) {
+    method set-signature(RakuAST::Signature $new-signature) {
         nqp::bindattr(self,RakuAST::PointyBlock,'$!signature',$new-signature);
         Nil
     }
@@ -3565,18 +3565,20 @@ class RakuAST::Routine
         nqp::isnull_s($multiness) ?? '' !! $multiness
     }
 
-    method replace-name(RakuAST::Name $new-name) {
-        nqp::bindattr(self, RakuAST::Routine, '$!name', $new-name);
+    method set-name(RakuAST::Name $name) {
+        nqp::bindattr(self,RakuAST::Routine,'$!name',$name);
         Nil
     }
 
-    method replace-signature(RakuAST::Signature $new-signature) {
+    method set-signature(RakuAST::Signature $new-signature) {
         nqp::bindattr(self, RakuAST::Routine, '$!signature', $new-signature);
         Nil
     }
 
     method set-replace-stub(Bool $replace-stub) {
-        nqp::bindattr(self, RakuAST::Routine, '$!replace-stub', $replace-stub ?? True !! False);
+        nqp::bindattr(self,RakuAST::Routine,
+          '$!replace-stub',$replace-stub ?? True !! False
+        );
     }
 
     method set-may-use-return(Bool $may-use-return) {
@@ -4799,7 +4801,7 @@ class RakuAST::Sub
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr_s($obj, RakuAST::Routine, '$!multiness', $multiness //'');
         nqp::bindattr($obj, RakuAST::Routine, '$!name', $name // RakuAST::Name);
         nqp::bindattr($obj, RakuAST::Routine, '$!signature', $signature);
@@ -4812,7 +4814,7 @@ class RakuAST::Sub
 
     method declarator() { 'sub' }
 
-    method replace-body(RakuAST::Blockoid $new-body) {
+    method set-body(RakuAST::Blockoid $new-body) {
         nqp::bindattr(self, RakuAST::Sub, '$!body', $new-body);
         # The implicit declarations were produced and cached when this
         # routine's scope was entered during parsing, before the body was
@@ -5007,7 +5009,7 @@ class RakuAST::RoleBody
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness',$multiness // '');
         nqp::bindattr($obj,RakuAST::Routine,'$!name',$name // RakuAST::Name);
         $signature := RakuAST::Signature.new
@@ -5032,7 +5034,7 @@ class RakuAST::RoleBody
         nqp::bindattr(self,RakuAST::RoleBody,'$!fixup',$fixup);
     }
 
-    method replace-signature(RakuAST::Signature $signature) {
+    method set-signature(RakuAST::Signature $signature) {
         $signature.set-is-on-role-body(True);
         nqp::bindattr(self,RakuAST::Routine,'$!signature',$signature);
         Nil
@@ -5361,7 +5363,7 @@ class RakuAST::Method
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr_s($obj, RakuAST::Routine, '$!multiness', $multiness //'');
         nqp::bindattr($obj, RakuAST::Method, '$!private',
           $private ?? True !! False);
@@ -5383,9 +5385,9 @@ class RakuAST::Method
     method declaration-kind() { 'method' }
     method get-boundary-sink-propagator() { $!body.statement-list }
 
-    method replace-body(RakuAST::Blockoid $new-body) {
+    method set-body(RakuAST::Blockoid $new-body) {
         nqp::bindattr(self, RakuAST::Method, '$!body', $new-body);
-        # See RakuAST::Sub::replace-body for why the cache is dropped.
+        # See RakuAST::Sub::set-body for why the cache is dropped.
         self.IMPL-CLEAR-IMPLICIT-DECLARATIONS
           if nqp::istype($new-body, RakuAST::OnlyStar);
         Nil
@@ -5492,7 +5494,7 @@ class RakuAST::Method::AttributeAccessor
                Bool :$rw
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope('has');
+        $obj.set-scope('has');
         nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness','');
         nqp::bindattr($obj,RakuAST::Routine,'$!need-routine-variable',False);
         nqp::bindattr($obj,RakuAST::Routine,'$!signature',
@@ -5613,7 +5615,7 @@ class RakuAST::Submethod::BuildPlanExecutor
       Mu :$X-Attribute-Required,
       Mu :$return-routine) {
         my $obj := nqp::create(self);
-        $obj.replace-scope('has');
+        $obj.set-scope('has');
         nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness','');
         nqp::bindattr($obj,RakuAST::Routine,'$!name',
           RakuAST::Name.from-identifier('POPULATE')
@@ -6118,7 +6120,7 @@ class RakuAST::RegexDeclaration
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr_s($obj,RakuAST::Routine,'$!multiness',$multiness // '');
         nqp::bindattr($obj,RakuAST::Routine,'$!name',$name // RakuAST::Name);
         nqp::bindattr($obj,RakuAST::Routine,'$!signature',
@@ -6135,7 +6137,7 @@ class RakuAST::RegexDeclaration
 
     method declarator() { 'regex' }
 
-    method replace-body(RakuAST::RegexBody $body) {
+    method set-body(RakuAST::RegexBody $body) {
         nqp::bindattr(self,RakuAST::RegexDeclaration,'$!body',$body);
         Nil
     }
@@ -6356,7 +6358,7 @@ class RakuAST::QuotedMatchConstruct
 {
     has List $.adverbs;
 
-    method replace-adverbs(List $adverbs) {
+    method set-adverbs(List $adverbs) {
         my @checked-adverbs;
         if $adverbs {
             for self.IMPL-UNWRAP-LIST($adverbs) {
@@ -6462,12 +6464,12 @@ class RakuAST::QuotedRegex
         nqp::bindattr($obj,RakuAST::QuotedRegex,'$!match-immediately',
           $match-immediately ?? True !! False
         );
-        $obj.replace-adverbs($adverbs // List);
+        $obj.set-adverbs($adverbs // List);
         $obj
     }
 
-    method replace-body(RakuAST::Regex $new-body) {
-        nqp::bindattr(self, RakuAST::QuotedRegex, '$!body', $new-body);
+    method set-body(RakuAST::Regex $new-body) {
+        nqp::bindattr(self,RakuAST::QuotedRegex,'$!body',$new-body);
         Nil
     }
 
@@ -6634,7 +6636,7 @@ class RakuAST::Substitution
         nqp::bindattr($obj,RakuAST::Substitution,'$!samespace',
           $samespace ?? True !! False
         );
-        $obj.replace-adverbs($adverbs // List);
+        $obj.set-adverbs($adverbs // List);
         nqp::bindattr($obj,RakuAST::Substitution,'$!pattern',$pattern);
         nqp::bindattr($obj,RakuAST::Substitution,'$!infix',$infix);
         nqp::bindattr($obj,RakuAST::Substitution,'$!replacement',$replacement);
@@ -6942,7 +6944,7 @@ class RakuAST::Transliteration
         );
         nqp::bindattr($obj,RakuAST::Transliteration,'$!left',$left);
         nqp::bindattr($obj,RakuAST::Transliteration,'$!right',$right);
-        $obj.replace-adverbs($adverbs // List);
+        $obj.set-adverbs($adverbs // List);
         $obj
     }
 

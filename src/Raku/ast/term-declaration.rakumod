@@ -19,7 +19,7 @@ class RakuAST::VarDeclaration::Term
         nqp::bindattr($obj,RakuAST::VarDeclaration::Term,'$!name',
           $name
         );
-        $obj.replace-scope($scope);
+        $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::VarDeclaration::Term,'$!type',
           $type // RakuAST::Type
         );

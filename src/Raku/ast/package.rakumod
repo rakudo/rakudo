@@ -1025,7 +1025,7 @@ class RakuAST::Role
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $type-object := self.meta-object;
         $context.ensure-sc($type-object);
-        QAST::WVal.new( :value($type-object) )
+        QAST::WVal.new(:value($type-object))
     }
 
     # Called twice: once from Package.new with no real body, then again
@@ -1035,14 +1035,19 @@ class RakuAST::Role
         # of the role as the signature.  This allows a role to be selected
         # using ordinary dispatch semantics.  The statement list gets a return
         # value added, so that the role's meta-object and lexpad are returned.
-        nqp::bindattr(self, RakuAST::Role, '$!fixup', RakuAST::LexicalFixup.new(self)) unless $!fixup;
-        unless nqp::defined($!instantiation-lexicals) {
-            nqp::bindattr(self, RakuAST::Role, '$!instantiation-lexicals', []);
-        }
+        nqp::bindattr(self,RakuAST::Role,
+          '$!fixup',RakuAST::LexicalFixup.new(self)
+        ) unless $!fixup;
+
+        nqp::bindattr(self,RakuAST::Role,'$!instantiation-lexicals',[])
+          unless nqp::isconcrete($!instantiation-lexicals);
 
         unless $signature {
-            $signature := $role-body ?? $role-body.signature !! RakuAST::Signature.new;
+            $signature := $role-body
+              ?? $role-body.signature
+              !! RakuAST::Signature.new;
         }
+
         my $body-node := $role-body // RakuAST::RoleBody.new(:$signature);
         $body-node.set-fixup($!fixup);
         $body-node.set-name(self.name);
@@ -1059,10 +1064,11 @@ class RakuAST::Role
             }
 
             my $body := $role-body.body;
-            my $resolve-instantiations;
+            my $instantiations;
             $body.statement-list.unshift-statement(
-                $resolve-instantiations := RakuAST::Role::ResolveInstantiations.new(
-                    $!instantiation-lexicals)
+              $instantiations := RakuAST::Role::ResolveInstantiations.new(
+                $!instantiation-lexicals
+              )
             );
 
             $body.statement-list.add-statement(
@@ -1070,62 +1076,83 @@ class RakuAST::Role
                 expression => RakuAST::Nqp.new('list',
                   RakuAST::Role::MetaObject.new(self),
                   nqp::elems($!instantiation-lexicals)
-                      ?? RakuAST::Role::TypeEnvVar.new($resolve-instantiations.type-env-var)
-                      !! RakuAST::Nqp.new('curlexpad')
+                    ?? RakuAST::Role::TypeEnvVar.new(
+                         $instantiations.type-env-var
+                       )
+                    !! RakuAST::Nqp.new('curlexpad')
                 )
               )
             );
         }
 
-        nqp::bindattr(self, RakuAST::Package, '$!body', $body-node);
+        nqp::bindattr(self,RakuAST::Package,'$!body',$body-node);
         $body-node.IMPL-SET-HEADER(self);
         Nil
     }
 
     method parameterization() { self.body.signature }
 
-    method declare-lexicals(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method declare-lexicals(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.meta-object-as-lexicals($resolver, 'PACKAGE', :$context);
         self.meta-object-as-lexicals($resolver, 'ROLE', :$context);
 
         for '$?CLASS', '::?CLASS' {
             $resolver.declare-lexical(
-              RakuAST::Type::Capture.from-identifier($_).to-begin-time($resolver, $context)
+              RakuAST::Type::Capture.from-identifier($_).to-begin-time(
+                $resolver, $context
+              )
             );
         }
     }
 
-    method install-in-scope(RakuAST::Resolver $resolver, str $scope, RakuAST::Name $name, RakuAST::Name $full-name) {
+    method install-in-scope(
+      RakuAST::Resolver $resolver,
+                    str $scope,
+          RakuAST::Name $name,
+          RakuAST::Name $full-name
+    ) {
+
         # Look up the group under the name this role installs with: a `my` role
         # is lexical under its simple name, else it is in the package under its
         # qualified name.
         my $lexical  := $scope eq 'my';
         my $found    := $resolver.resolve-name-constant(
-          $lexical ?? $name !! $full-name, :current-scope-only($lexical));
+          $lexical ?? $name !! $full-name,
+          :current-scope-only($lexical)
+        );
         my $existing := $found ?? $found.compile-time-value !! Mu;
+
         # A name resolving only to the setting's symbol is shadowed; one
         # declared in this compilation unit is joined (when it is a role group)
         # or, failing that, a redeclaration.
-        my $from-setting := $found && self.IMPL-SYMBOL-FROM-SETTING($resolver, $full-name, $existing);
+        my $from-setting := $found
+          && self.IMPL-SYMBOL-FROM-SETTING($resolver, $full-name, $existing);
 
+
+        # An existing role group: add ourselves to it. A group created in
+        # this compilation unit is joined even when it lives in a setting
+        # package's WHO and so resolves as a setting symbol. A genuine
+        # setting group is instead shadowed below.
         my $group;
-        if nqp::can($existing.HOW, 'add_possibility')
+        if nqp::can($existing.HOW,'add_possibility')
           && (!$from-setting || $resolver.is-compunit-role-group($existing)) {
-            # An existing role group: add ourselves to it. A group created in
-            # this compilation unit is joined even when it lives in a setting
-            # package's WHO and so resolves as a setting symbol. A genuine
-            # setting group is instead shadowed below.
             $group := $existing;
         }
+
+        # A non-package symbol declared in this compilation unit is a
+        # redeclaration. A plain package or a setting symbol is instead
+        # shadowed by the fresh role group.
         else {
-            # A non-package symbol declared in this compilation unit is a
-            # redeclaration. A plain package or a setting symbol is instead
-            # shadowed by the fresh role group.
             $resolver.panic(
-                $resolver.build-exception('X::Redeclaration', :symbol(self.name.canonicalize))
+              $resolver.build-exception('X::Redeclaration',
+                :symbol(self.name.canonicalize)
+              )
             ) if $found
               && !$from-setting
-              && !nqp::istype($existing.HOW, Metamodel::PackageHOW);
+              && !nqp::istype($existing.HOW,Metamodel::PackageHOW);
 
             my $group-name := $full-name.canonicalize(:colonpairs(0));
             $group := Metamodel::ParametricRoleGroupHOW.new_type(
@@ -1137,6 +1164,7 @@ class RakuAST::Role
               :meta-object($group),
             );
         }
+
         # Add ourselves to the role group
         my $type-object := self.stubbed-meta-object;
         $type-object.HOW.set_group($type-object, $group);
@@ -1147,11 +1175,17 @@ class RakuAST::Role
     # nothing in this compilation unit shadows it. While the setting itself is
     # being compiled there is no outer setting, so its own declarations are not
     # shadowable.
-    method IMPL-SYMBOL-FROM-SETTING(RakuAST::Resolver $resolver, RakuAST::Name $full-name, Mu $symbol) {
+    method IMPL-SYMBOL-FROM-SETTING(
+      RakuAST::Resolver $resolver,
+          RakuAST::Name $full-name,
+                     Mu $symbol
+    ) {
         $*COMPILING_CORE_SETTING
           ?? False
-          !! (my $setting := $resolver.resolve-name-constant-in-setting($full-name))
-               && nqp::eqaddr($setting.compile-time-value, $symbol)
+          !! (my $setting := $resolver.resolve-name-constant-in-setting(
+               $full-name
+             ))
+               && nqp::eqaddr($setting.compile-time-value,$symbol)
     }
 
     method install-extra-declarations(RakuAST::Resolver $resolver) {
@@ -1161,23 +1195,31 @@ class RakuAST::Role
         for self.generated-lexical-declarations {
             $resolver.current-scope.add-generated-lexical-declaration($_);
         }
-        $resolver.current-scope.add-generated-lexical-declaration(self.body.fixup) if self.body.fixup;
+        my $fixup := self.body.fixup;
+        $resolver.current-scope.add-generated-lexical-declaration($fixup)
+          if $fixup;
     }
 
     # The lexical fixup of the role declares its body, which holds its header,
     # so the block evaluating the role declares nothing for it.
-    method IMPL-QAST-DECLS-WHERE-EVALUATED(RakuAST::IMPL::QASTContext $context) {
+    method IMPL-QAST-DECLS-WHERE-EVALUATED(
+      RakuAST::IMPL::QASTContext $context
+    ) {
         QAST::Stmts.new
     }
 
     method additional-body-lexicals(:$resolver, :$context) {
         self.meta-object-as-body-lexicals('ROLE', :$resolver, :$context);
 
+        # $?CONCRETIZATION is actually a run-time symbol because it's being
+        #v initialized when role is getting specialized. But we make it
+        # ?-twigilled to stay in line with $?ROLE, $?CLASS, etc.,
+        # and to reduce pollution of lexcial namespace.
         self.body.add-generated-lexical-declaration(
-            # $?CONCRETIZATION is actually a run-time symbol because it's being initialized when role is
-            # getting specialized. But we make it ?-twigilled to stay in line with $?ROLE, $?CLASS, etc.,
-            # and to reduce pollution of lexcial namespace.
-            RakuAST::VarDeclaration::Implicit::RoleConcretization.new(:name('$?CONCRETIZATION'), :scope('my'))
+          RakuAST::VarDeclaration::Implicit::RoleConcretization.new(
+            scope => 'my',
+            name  => '$?CONCRETIZATION'
+          )
         );
 
         # Flush any instantiation-lexicals that nested generic packages
@@ -1191,7 +1233,7 @@ class RakuAST::Role
                 self.body.add-generated-lexical-declaration($_);
                 self.IMPL-ADD-GENERIC-LEXICAL($_);
             }
-            nqp::bindattr(self, RakuAST::Role, '$!pending-ins-lexicals', Array);
+            nqp::bindattr(self,RakuAST::Role,'$!pending-ins-lexicals',Array);
         }
     }
 
@@ -1205,19 +1247,33 @@ class RakuAST::Role
     # $!instantiation-lexicals and duplicate lexical decls into the
     # role body.
     method IMPL-QUEUE-INSTANTIATION-LEXICAL(Mu $decl) {
-        unless nqp::defined($!pending-ins-lexicals) {
-            nqp::bindattr(self, RakuAST::Role, '$!pending-ins-lexicals', []);
-        }
+        nqp::bindattr(self,RakuAST::Role,'$!pending-ins-lexicals',[])
+          unless nqp::isconcrete($!pending-ins-lexicals);
+
         my str $name := $decl.name;
-        for $!pending-ins-lexicals {
-            return Nil if $_.name eq $name;
+        my $pending  := $!pending-ins-lexicals;
+        my int $n := nqp::elems($pending);
+        my int $i := -1;
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || nqp::iseq_s(nqp::atpos($pending,$i),$name),
+          nqp::null
+        );
+
+        # Not found
+        if nqp::iseq_i($i,$n) {
+            my $lexicals := $!instantiation-lexicals;
+            $n := nqp::elems($lexicals);
+            $i := -1;
+            nqp::until(
+              nqp::iseq_i(++$i,$n)
+                || nqp::iseq_s(nqp::atpos($lexicals,$i),$name),
+              nqp::null
+            );
+
+            # Still not found, so add
+            nqp::push($pending,$decl) if nqp::iseq_i($i,$n);
         }
-        if $!instantiation-lexicals {
-            for $!instantiation-lexicals {
-                return Nil if $_.name eq $name;
-            }
-        }
-        nqp::push($!pending-ins-lexicals, $decl);
         Nil
     }
 
@@ -1241,16 +1297,19 @@ class RakuAST::Role
     }
 
     method IMPL-ADD-GENERIC-LEXICAL(Mu $lexical) {
-        unless nqp::defined($!instantiation-lexicals) {
-            nqp::bindattr(self, RakuAST::Role, '$!instantiation-lexicals', []);
-        }
+        nqp::bindattr(self,RakuAST::Role, '$!instantiation-lexicals', [])
+          unless nqp::isconcrete($!instantiation-lexicals);
         nqp::push($!instantiation-lexicals, $lexical);
     }
 
-    method IMPL-COMPOSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-COMPOSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # See Package.IMPL-COMPOSE; $resolver/$context are mandatory and
         # the first meta-object access fills the cache.
         self.meta-object(:$resolver, :$context);
+
         # The body compiles here ahead of the unit, so a heredoc in it that
         # awaits its text holds that back until the line ends.
         my $body := self.body;

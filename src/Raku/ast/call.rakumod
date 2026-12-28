@@ -112,6 +112,9 @@ class RakuAST::ArgList
         );
     }
 
+    method set-ARGS(@args) {
+        nqp::bindattr(self,RakuAST::ArgList,'$!args',@args);
+    }
     method ARGS() { $!args }
 
     # The literal of a native-paired pair of positional arguments, which the

@@ -2653,7 +2653,7 @@ class RakuAST::Block
         Nil
     }
 
-    method attach-target-names() { self.IMPL-WRAP-LIST(['block']) }
+    method attach-target-names() { ['block'] }
 
     method propagate-sink(Bool $is-sunk) {
         my $body-sunk := $is-sunk && !self.needs-result;
@@ -3589,9 +3589,7 @@ class RakuAST::Routine
     method needs-sink-call() { False }
     method is-stub() { False }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['routine', 'block', 'also'])
-    }
+    method attach-target-names() { <routine block also> }
 
     method set-need-routine-variable() {
         nqp::bindattr(self, RakuAST::Routine, '$!need-routine-variable', True);
@@ -5026,7 +5024,7 @@ class RakuAST::RoleBody
 
     # The body of a role is a routine, an also statement in it targets
     # the role
-    method attach-target-names() { self.IMPL-WRAP-LIST(<routine block>) }
+    method attach-target-names() { <routine block> }
 
     method set-fixup(RakuAST::LexicalFixup $fixup) {
         nqp::bindattr(self,RakuAST::RoleBody,'$!fixup',$fixup);
@@ -5138,9 +5136,7 @@ class RakuAST::Methodish
 {
     # A %_ in the body is the implicit slurpy parameter rather than a
     # placeholder that builds a signature. The 'method' target says so.
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(<method routine block also>)
-    }
+    method attach-target-names() { <method routine block also> }
 
     method default-scope() { self.name ?? 'has' !! 'anon' }
 

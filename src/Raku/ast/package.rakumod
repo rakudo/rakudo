@@ -865,8 +865,10 @@ class RakuAST::Package
     # A stub stays uncomposed for the stubbed package check. A pending BEGIN
     # time error leaves the package uncomposed, as the parser does after an
     # error in a package body, so that its compose adds no further error.
-    method IMPL-COMPOSE-AT-CHECK(RakuAST::Resolver $resolver,
-                        RakuAST::IMPL::QASTContext $context) {
+    method IMPL-COMPOSE-AT-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.meta-object(:$resolver, :$context)
           unless $!is-stub || $resolver.deferred-begin-sorries;
         Nil
@@ -875,18 +877,19 @@ class RakuAST::Package
     # Only a type that compose produced gets a $=pod entry. A class stub
     # gets one once its definition composed the type. A role stub gets one
     # as it is, since the role's type stays uncomposed.
-    method IMPL-DOC-META-OBJECT(RakuAST::Resolver $resolver,
-                       RakuAST::IMPL::QASTContext $context) {
+    method IMPL-DOC-META-OBJECT(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-COMPOSE-AT-CHECK($resolver, $context);
         my $type := self.stubbed-meta-object;
-        if $!is-stub {
-            nqp::istype(self, RakuAST::Role) || $type.HOW.is_composed($type)
-              ?? $type
-              !! Mu
-        }
-        else {
-            self.has-meta-object && !$!compose-exception ?? $type !! Mu
-        }
+        $!is-stub
+          ?? nqp::istype(self,RakuAST::Role) || $type.HOW.is_composed($type)
+            ?? $type
+            !! Mu
+          !! self.has-meta-object && !$!compose-exception
+            ?? $type
+            !! Mu
     }
 
     # The body visits the traits, as it holds what they declare.
@@ -931,7 +934,7 @@ class RakuAST::Package::Attachable
         $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::Package,'$!name',$name // RakuAST::Name);
         nqp::bindattr($obj,RakuAST::Package,'$!attribute-type',$attribute-type);
-        nqp::bindattr($obj,RakuAST::Package,'$!how', $how);
+        nqp::bindattr($obj,RakuAST::Package,'$!how',$how);
         nqp::bindattr($obj,RakuAST::Package,'$!declarator-how',$declarator-how);
         nqp::bindattr($obj,RakuAST::Package,'$!repr',$repr // Str);
         nqp::bindattr($obj,RakuAST::Package,'$!augmented',$augmented // False);
@@ -961,23 +964,20 @@ class RakuAST::Package::Attachable
     # Added right away so that BEGIN time code later in the package body
     # can call the method on the type before it is composed.
     method ATTACH-METHOD(RakuAST::Methodish $method) {
-        my $type        := self.stubbed-meta-object;
-        my $how         := $type.HOW;
-        my $name        := $method.name.canonicalize;
-        my $meta-object := $method.meta-object;
+        my str $adder := nqp::istype($method,RakuAST::Method)
+          && $method.private
+          ?? "add_private_method"
+          !! nqp::istype($method,RakuAST::Method)
+            && $method.meta
+            ?? "add_meta_method"
+            !! $method.multiness eq 'multi'
+              ?? "add_multi_method"
+              !! "add_method";
 
-        if nqp::istype($method, RakuAST::Method) && $method.private {
-            $how.add_private_method($type, $name, $meta-object);
-        }
-        elsif nqp::istype($method, RakuAST::Method) && $method.meta {
-            $how.add_meta_method($type, $name, $meta-object);
-        }
-        elsif $method.multiness eq 'multi' {
-            $how.add_multi_method($type, $name, $meta-object);
-        }
-        else {
-            $how.add_method($type, $name, $meta-object);
-        }
+        my $type := self.stubbed-meta-object;
+        $type.HOW."$adder"(
+          $type, $method.name.canonicalize, $method.meta-object
+        );
         Nil
     }
 
@@ -995,10 +995,10 @@ class RakuAST::Package::Attachable
 
     # Stop checking the usages of attributes that were declared
     method PRODUCE-META-ATTACHABLES($type, $how) {
+        my $usages := $!attached-attribute-usages;
         for $!attached-attributes {
-
             # attribute defined means we don't need to check it anymore
-            nqp::deletekey($!attached-attribute-usages, $_.name);
+            nqp::deletekey($usages,$_.name);
 
             # TODO: create method POPULATE here
         }
@@ -1013,11 +1013,12 @@ class RakuAST::Role
 {
     has List $.instantiation-lexicals;
     has List $!pending-ins-lexicals;
+
     has RakuAST::LexicalFixup $!fixup;
 
     method declarator()  { "role"                       }
     method default-how() { Metamodel::ParametricRoleHOW }
-    method attach-target-names() { self.IMPL-WRAP-LIST(['package', 'also', 'generics-pad']) }
+    method attach-target-names() { <package also generics-pad> }
 
     # The lexical fixup declares the body in the scope the role is declared
     # in, so evaluating the role gives just its type object.

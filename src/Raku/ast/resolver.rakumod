@@ -190,7 +190,7 @@ class RakuAST::Resolver {
     method push-attach-target(RakuAST::AttachTarget $target) {
         my %attach-targets := $!attach-targets;
 
-        for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
+        for $target.attach-target-names -> str $name {
             my @stack := nqp::atkey(%attach-targets,$name);
             nqp::bindkey(%attach-targets,$name,@stack := [])
               unless nqp::isconcrete(@stack);
@@ -201,7 +201,7 @@ class RakuAST::Resolver {
 
     # Pop an attachment target, so it will no longer be found.
     method pop-attach-target(RakuAST::AttachTarget $target) {
-        for $target.IMPL-UNWRAP-LIST($target.attach-target-names()) -> str $name {
+        for $target.attach-target-names -> str $name {
             my @stack := nqp::atkey($!attach-targets,$name);
             nqp::die(
               'Inconsistent attachment target stack for '

@@ -345,8 +345,8 @@ subtest 'A heredoc in an inline block puts its body after the enclosing statemen
     ast RakuAST::StatementList.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('map'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('map'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::Block.new(
               body => RakuAST::Blockoid.new(
                 RakuAST::StatementList.new(

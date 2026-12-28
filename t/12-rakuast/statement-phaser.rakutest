@@ -61,8 +61,8 @@ subtest 'Block with CATCH/default handles exception and evaluates to Nil' => {
           ),
           RakuAST::Statement::Expression.new(
             expression => RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier('die'),
-              args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('oops'))
+              name    => RakuAST::Name.from-identifier('die'),
+              arglist => RakuAST::ArgList.new(RakuAST::StrLiteral.new('oops'))
             )
           )
         )
@@ -103,8 +103,8 @@ subtest 'Exception is rethrown if unhandled' => {
           ),
           RakuAST::Statement::Expression.new(
             expression => RakuAST::Call::Name.new(
-              name => RakuAST::Name.from-identifier('die'),
-              args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('gosh'))
+              name    => RakuAST::Name.from-identifier('die'),
+              arglist => RakuAST::ArgList.new(RakuAST::StrLiteral.new('gosh'))
             )
           )
         )
@@ -139,8 +139,8 @@ subtest 'CONTROL phaser catching a warning' => {
             RakuAST::StatementList.new(
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::Call::Name.new(
-                  name => RakuAST::Name.from-identifier("isa-ok"),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier("isa-ok"),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::Var::Lexical.new('$_'),
                     RakuAST::Type::Simple.from-identifier-parts('CX', 'Warn')
                   )
@@ -190,16 +190,16 @@ subtest 'CATCH phaser catching an exception' => {
             RakuAST::StatementList.new(
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::Call::Name.new(
-                  name => RakuAST::Name.from-identifier("todo"),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier("todo"),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::StrLiteral.new("Getting a warning instead of an exception???")
                   )
                 )
               ),
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::Call::Name.new(
-                  name => RakuAST::Name.from-identifier("isa-ok"),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier("isa-ok"),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::Var::Lexical.new('$_'),
                     RakuAST::Type::Simple.from-identifier-parts('X', 'AdHoc')
                   )
@@ -449,8 +449,8 @@ subtest 'LEAVE phaser thunk being run' => {
             expression => RakuAST::StatementPrefix::Phaser::Leave.new(
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::Call::Name.new(
-                  name => RakuAST::Name.from-identifier("pass"),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier("pass"),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::StrLiteral.new("leaving")
                   )
                 )
@@ -504,8 +504,8 @@ subtest 'LEAVE phaser block being run' => {
                   RakuAST::StatementList.new(
                     RakuAST::Statement::Expression.new(
                       expression => RakuAST::Call::Name.new(
-                        name => RakuAST::Name.from-identifier("pass"),
-                        args => RakuAST::ArgList.new(
+                        name    => RakuAST::Name.from-identifier("pass"),
+                        arglist => RakuAST::ArgList.new(
                           RakuAST::StrLiteral.new("leaving")
                         )
                       )
@@ -824,8 +824,8 @@ subtest 'END phaser thunk being run' => {
     ast RakuAST::StatementPrefix::Phaser::End.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-         name => RakuAST::Name.from-identifier("pass"),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier("pass"),
+          arglist => RakuAST::ArgList.new(
             RakuAST::StrLiteral.new("leaving END thunk")
           )
         )
@@ -846,8 +846,8 @@ subtest 'END phaser block being run' => {
           RakuAST::StatementList.new(
             RakuAST::Statement::Expression.new(
               expression => RakuAST::Call::Name.new(
-                name => RakuAST::Name.from-identifier("pass"),
-                args => RakuAST::ArgList.new(
+                name    => RakuAST::Name.from-identifier("pass"),
+                arglist => RakuAST::ArgList.new(
                   RakuAST::StrLiteral.new("leaving END block")
                 )
               )
@@ -883,8 +883,8 @@ subtest 'For loop with FIRST phaser thunk' => {
               expression => RakuAST::StatementPrefix::Phaser::First.new(
                 RakuAST::Statement::Expression.new(
                   expression => RakuAST::Call::Name.new(
-                    name => RakuAST::Name.from-identifier("is-deeply"),
-                    args => RakuAST::ArgList.new(
+                    name    => RakuAST::Name.from-identifier("is-deeply"),
+                    arglist => RakuAST::ArgList.new(
                       RakuAST::Var::Lexical.new('$run'),
                       RakuAST::IntLiteral.new(0),
                       RakuAST::StrLiteral.new('inside FIRST'),
@@ -943,8 +943,8 @@ subtest 'For loop with FIRST phaser block' => {
                     RakuAST::StatementList.new(
                       RakuAST::Statement::Expression.new(
                         expression => RakuAST::Call::Name.new(
-                          name => RakuAST::Name.from-identifier("is-deeply"),
-                          args => RakuAST::ArgList.new(
+                          name    => RakuAST::Name.from-identifier("is-deeply"),
+                          arglist => RakuAST::ArgList.new(
                             RakuAST::Var::Lexical.new('$run'),
                                   RakuAST::IntLiteral.new(0),
                             RakuAST::StrLiteral.new('inside FIRST'),
@@ -1006,8 +1006,10 @@ subtest 'While loop with FIRST phaser block and return value' => {
                             RakuAST::StatementList.new(
                               RakuAST::Statement::Expression.new(
                                 expression => RakuAST::Call::Name.new(
-                                  name => RakuAST::Name.from-identifier("is-deeply"),
-                                  args => RakuAST::ArgList.new(
+                                  name    => RakuAST::Name.from-identifier(
+                                    "is-deeply"
+                                  ),
+                                  arglist => RakuAST::ArgList.new(
                                     RakuAST::Var::Lexical.new('$run'),
                                     RakuAST::IntLiteral.new(0),
                                     RakuAST::StrLiteral.new('inside FIRST'),
@@ -1085,8 +1087,10 @@ subtest 'Subroutine with FIRST phaser block and return value' => {
                         RakuAST::StatementList.new(
                           RakuAST::Statement::Expression.new(
                             expression => RakuAST::Call::Name.new(
-                              name => RakuAST::Name.from-identifier("is-deeply"),
-                              args => RakuAST::ArgList.new(
+                              name    => RakuAST::Name.from-identifier(
+                                "is-deeply"
+                              ),
+                              arglist => RakuAST::ArgList.new(
                                 RakuAST::Var::Lexical.new("\$run"),
                                 RakuAST::IntLiteral.new(0),
                                 RakuAST::QuotedString.new(

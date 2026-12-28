@@ -239,8 +239,8 @@ subtest 'Assignment meta-op with short-circuit || evaluates to true LHS' => {
 subtest 'Literal reduce meta-op on left associative operator' => {
     # [+] 1, 2, 3
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::Infix.new('+'),
-      args => RakuAST::ArgList.new(
+      infix   => RakuAST::Infix.new('+'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(1),
         RakuAST::IntLiteral.new(2),
         RakuAST::IntLiteral.new(3)
@@ -257,8 +257,8 @@ subtest 'Literal reduce meta-op on left associative operator' => {
     subtest 'Array reduce meta-op on left associative operator' => {
         # [+] @a
         ast RakuAST::Term::Reduce.new(
-          infix => RakuAST::Infix.new('+'),
-          args => RakuAST::ArgList.new(
+          infix   => RakuAST::Infix.new('+'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::Var::Lexical.new('@a')
           )
         );
@@ -272,8 +272,8 @@ subtest 'Literal reduce meta-op on left associative operator' => {
 subtest 'Triangle reduce meta-op on left associative operator' => {
     # [\+] 1, 2, 3
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::Infix.new('+'),
-      args => RakuAST::ArgList.new(
+      infix   => RakuAST::Infix.new('+'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(1),
         RakuAST::IntLiteral.new(2),
         RakuAST::IntLiteral.new(3)
@@ -289,10 +289,10 @@ subtest 'Triangle reduce meta-op on left associative operator' => {
 subtest 'Reduce meta-op on reversed left associative operator' => {
     # [R-] 1, 2, 3
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::MetaInfix::Reverse.new(
+      infix   => RakuAST::MetaInfix::Reverse.new(
         RakuAST::Infix.new('-')
       ),
-      args => RakuAST::ArgList.new(
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(1),
         RakuAST::IntLiteral.new(2),
         RakuAST::IntLiteral.new(3)
@@ -307,10 +307,10 @@ subtest 'Reduce meta-op on reversed left associative operator' => {
 subtest 'Reduce meta-op on reversed right associative operator' => {
     # [R**] 2, 3, 4
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::MetaInfix::Reverse.new(
+      infix   => RakuAST::MetaInfix::Reverse.new(
         RakuAST::Infix.new('**')
       ),
-      args => RakuAST::ArgList.new(
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(2),
         RakuAST::IntLiteral.new(3),
         RakuAST::IntLiteral.new(4)
@@ -325,10 +325,10 @@ subtest 'Reduce meta-op on reversed right associative operator' => {
 subtest 'Reduce meta-op on reversed list associative operator' => {
     # [R,] 1, 2, 3
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::MetaInfix::Reverse.new(
+      infix   => RakuAST::MetaInfix::Reverse.new(
         RakuAST::Infix.new(',')
       ),
-      args => RakuAST::ArgList.new(
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(1),
         RakuAST::IntLiteral.new(2),
         RakuAST::IntLiteral.new(3)
@@ -343,10 +343,10 @@ subtest 'Reduce meta-op on reversed list associative operator' => {
 subtest 'Triangle reduce meta-op on reversed left associative operator' => {
     # [\R-] 1, 2, 3
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::MetaInfix::Reverse.new(
+      infix   => RakuAST::MetaInfix::Reverse.new(
         RakuAST::Infix.new('-')
       ),
-      args => RakuAST::ArgList.new(
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(1),
         RakuAST::IntLiteral.new(2),
         RakuAST::IntLiteral.new(3)
@@ -565,8 +565,8 @@ CODE
 subtest 'The .raku of a reduce without arguments keeps its argument list' => {
     # [+]
     ast RakuAST::Term::Reduce.new(
-      infix => RakuAST::Infix.new('+'),
-      args  => RakuAST::ArgList.new
+      infix   => RakuAST::Infix.new('+'),
+      arglist => RakuAST::ArgList.new
     );
     is-deeply $deparsed, '[+]', 'deparse';
 

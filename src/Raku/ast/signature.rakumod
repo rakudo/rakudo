@@ -1257,7 +1257,10 @@ class RakuAST::Parameter
         }
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # the meta-object made below holds the meta-objects of the
         # sub-signature's parameters, which their BEGIN time completes
         $!sub-signature.to-begin-time($resolver, $context) if $!sub-signature;
@@ -1269,31 +1272,36 @@ class RakuAST::Parameter
             # it does not curry a bare * into a WhateverCode.
             my $shape := RakuAST::StatementPrefix::Do.new($!array-shape);
             my $block := RakuAST::Block.new(
-                body => RakuAST::Blockoid.new(
-                    RakuAST::StatementList.new(
-                        RakuAST::Statement::Expression.new(
-                            expression => RakuAST::ApplyPostfix.new(
-                                operand => RakuAST::ApplyPostfix.new(
-                                    operand => RakuAST::ApplyPostfix.new(operand => $shape, postfix => RakuAST::Call::Method.new(name => RakuAST::Name.from-identifier('list'))),
-                                    postfix => RakuAST::Call::Method.new(
-                                        name => RakuAST::Name.from-identifier('ACCEPTS'),
-                                        args => RakuAST::ArgList.new(
-                                            RakuAST::ApplyPostfix.new(
-                                                operand => RakuAST::Var::Lexical.new('$_'),
-                                                postfix => RakuAST::Call::Method.new(
-                                                    name => RakuAST::Name.from-identifier('shape'),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                                postfix => RakuAST::Call::Method.new(
-                                    name => RakuAST::Name.from-identifier('Bool'),
-                                ),
-                            ),
+              body => RakuAST::Blockoid.new(
+                RakuAST::StatementList.new(
+                  RakuAST::Statement::Expression.new(
+                    expression => RakuAST::ApplyPostfix.new(
+                      operand => RakuAST::ApplyPostfix.new(
+                        operand => RakuAST::ApplyPostfix.new(
+                          operand => $shape,
+                          postfix => RakuAST::Call::Method.new(
+                            name => RakuAST::Name.from-identifier('list')
+                          )
                         ),
-                    ),
-                ),
+                        postfix => RakuAST::Call::Method.new(
+                          name    => RakuAST::Name.from-identifier('ACCEPTS'),
+                          arglist => RakuAST::ArgList.new(
+                            RakuAST::ApplyPostfix.new(
+                              operand => RakuAST::Var::Lexical.new('$_'),
+                              postfix => RakuAST::Call::Method.new(
+                                name => RakuAST::Name.from-identifier('shape'),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      postfix => RakuAST::Call::Method.new(
+                        name => RakuAST::Name.from-identifier('Bool'),
+                      )
+                    )
+                  )
+                )
+              )
             );
             $block.IMPL-BEGIN($resolver, $context);
             $block.IMPL-CHECK($resolver, $context);

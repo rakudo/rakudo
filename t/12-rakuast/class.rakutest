@@ -472,8 +472,8 @@ subtest 'class with method as accessor' => {
                   RakuAST::StatementList.new(
                     RakuAST::Statement::Expression.new(
                       expression => RakuAST::Var::Attribute::Public.new(
-                        name => "\$.looks-like-accessor",
-                        args => RakuAST::ArgList.new(
+                        name    => "\$.looks-like-accessor",
+                        arglist => RakuAST::ArgList.new(
                           RakuAST::IntLiteral.new(42),
                           RakuAST::IntLiteral.new(666)
                         )
@@ -991,16 +991,16 @@ subtest 'class with a multi submethod' => {
           left  => RakuAST::ApplyPostfix.new(
             operand => RakuAST::Type::Simple.from-identifier('C'),
             postfix => RakuAST::Call::Method.new(
-              name => RakuAST::Name.from-identifier('m'),
-              args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+              name    => RakuAST::Name.from-identifier('m'),
+              arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
             )
           ),
           infix => RakuAST::Infix.new('+'),
           right => RakuAST::ApplyPostfix.new(
             operand => RakuAST::Type::Simple.from-identifier('C'),
             postfix => RakuAST::Call::Method.new(
-              name => RakuAST::Name.from-identifier('m'),
-              args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('abc'))
+              name    => RakuAST::Name.from-identifier('m'),
+              arglist => RakuAST::ArgList.new(RakuAST::StrLiteral.new('abc'))
             )
           )
         )
@@ -1240,8 +1240,8 @@ subtest 'An attribute declared without a twigil keeps its bare name' => {
         expression => RakuAST::ApplyPostfix.new(
           operand => RakuAST::Var::Lexical.new('$o'),
           postfix => RakuAST::Call::Method.new(
-            name => RakuAST::Name.from-identifier('set'),
-            args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
+            name    => RakuAST::Name.from-identifier('set'),
+            arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(42))
           )
         )
       ),
@@ -2494,8 +2494,10 @@ subtest 'A class whose version dies when it is evaluated' => {
               RakuAST::SemiList.new(
                 RakuAST::Statement::Expression.new(
                   expression => RakuAST::Call::Name.new(
-                    name => RakuAST::Name.from-identifier('die'),
-                    args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('boom'))
+                    name    => RakuAST::Name.from-identifier('die'),
+                    arglist => RakuAST::ArgList.new(
+                      RakuAST::StrLiteral.new('boom')
+                    )
                   )
                 )
               )

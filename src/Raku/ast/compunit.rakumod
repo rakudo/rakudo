@@ -281,13 +281,13 @@ class RakuAST::CompUnit
                   RakuAST::Statement::Use.new(module-name => $name),
                   RakuAST::Statement::Expression.new(
                     expression => RakuAST::Call::Name.new(
-                      name => RakuAST::Name.from-identifier("say"),
-                      args => RakuAST::ArgList.new(
+                      name    => RakuAST::Name.from-identifier("say"),
+                      arglist => RakuAST::ArgList.new(
                         RakuAST::ApplyPostfix.new(
                           operand => RakuAST::Type::Simple.new($name),
                           postfix => RakuAST::Call::Method.new(
-                            name => RakuAST::Name.from-identifier("render"),
-                            args => RakuAST::ArgList.new(
+                            name    => RakuAST::Name.from-identifier("render"),
+                            arglist => RakuAST::ArgList.new(
                               RakuAST::Var::Doc.new(
                                 $base eq 'Pod' ?? "pod" !! "rakudoc"
                               )

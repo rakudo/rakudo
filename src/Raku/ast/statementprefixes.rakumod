@@ -696,8 +696,8 @@ class RakuAST::StatementPrefix::Supply
                 if nqp::istype($call,RakuAST::Call::Name)
                   && $call.name.is-identifier
                   && $call.name.canonicalize eq 'emit'
-                  && $call.args.IMPL-IS-ONE-POS-ARG {
-                    $stmt.set-expression($call.args.arg-at-pos(0));
+                  && $call.arglist.IMPL-IS-ONE-POS-ARG {
+                    $stmt.set-expression($call.arglist.arg-at-pos(0));
                     nqp::bindattr_i(self,RakuAST::StatementPrefix::Supply,
                       '$!one-emit',1
                     );
@@ -1208,14 +1208,14 @@ class RakuAST::StatementPrefix::Phaser::First
 
         $blorst := $as-block(
           RakuAST::Statement::Expression.new(
-            :expression(RakuAST::ApplyInfix.new(
-              :infix(RakuAST::Assignment.new(:item)),
-              :left($value-lookup),
-              :right(RakuAST::ApplyPostfix.new(
-                :postfix(RakuAST::Call::Term.new),
-                :operand($blorst) # 🛸 ... the actual FIRST code
-              ))
-            ))
+            expression => RakuAST::ApplyInfix.new(
+              infix => RakuAST::Assignment.new(:item),
+              left  => $value-lookup,
+              right => RakuAST::ApplyPostfix.new(
+                postfix => RakuAST::Call::Term.new,
+                operand => $blorst # 🛸 ... the actual FIRST code
+              )
+            )
           )
         );
 
@@ -1299,8 +1299,8 @@ class RakuAST::StatementPrefix::Phaser::Pre
                   'X','Phaser','PrePost'
                 ),
                 postfix => RakuAST::Call::Method.new(
-                  name => RakuAST::Name.from-identifier('new'),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier('new'),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::ColonPair::Value.new(
                       key   => 'condition',
                       value => RakuAST::StrLiteral.new(
@@ -1377,8 +1377,8 @@ class RakuAST::StatementPrefix::Phaser::Post
                         'X','Phaser','PrePost'
                       ),
                       postfix => RakuAST::Call::Method.new(
-                        name => RakuAST::Name.from-identifier('new'),
-                        args => RakuAST::ArgList.new(
+                        name    => RakuAST::Name.from-identifier('new'),
+                        arglist => RakuAST::ArgList.new(
                           RakuAST::ColonPair::Value.new(
                             key   => 'phaser',
                             value => RakuAST::StrLiteral.new(

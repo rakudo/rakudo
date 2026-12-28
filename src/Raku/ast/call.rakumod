@@ -48,6 +48,7 @@ class RakuAST::ArgList
         $obj
     }
 
+    method first-arg() { nqp::atpos($!args,0) }
     method arg-at-pos(int $pos) { nqp::atpos($!args,$pos) }
     method set-arg-at-pos(int $pos, RakuAST::Expression $arg) {
         nqp::bindpos($!args,$pos,$arg);
@@ -110,6 +111,8 @@ class RakuAST::ArgList
           nqp::atpos(@args,$i).apply-sink($is-sunk)
         );
     }
+
+    method ARGS() { $!args }
 
     # The literal of a native-paired pair of positional arguments, which the
     # emission passes in its native form and the candidate analysis counts
@@ -363,7 +366,7 @@ class RakuAST::ArgList
 # Base role for all kinds of calls (named sub calls, calling some term, and
 # method calls).
 role RakuAST::Call {
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
 
     # Set when this call is a stage of a feed operator. The fed value is
     # appended as an extra argument at QAST time, so the argument count
@@ -375,12 +378,12 @@ role RakuAST::Call {
     }
 
     method add-colonpair(RakuAST::ColonPair $pair) {
-        $!args.push($pair);
+        $!arglist.push($pair);
         Nil
     }
 
-    method replace-args(RakuAST::ArgList $args) {
-        nqp::bindattr(self,RakuAST::Call,'$!args',$args);
+    method replace-arglist(RakuAST::ArgList $arglist) {
+        nqp::bindattr(self,RakuAST::Call,'$!arglist',$arglist);
     }
 }
 
@@ -410,16 +413,20 @@ class RakuAST::Call::Name
     # inline info, when it has any, is spliced in place of the call.
     has Mu $!ct-inline-candidate;
 
-    method new(RakuAST::Name :$name!, RakuAST::ArgList :$args) {
+    method new(
+         RakuAST::Name :$name!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Call::Name, '$!name', $name);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        nqp::bindattr($obj,RakuAST::Call::Name,'$!name',$name);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
     method visit-children(Code $visitor) {
         $visitor($!name);
-        $visitor(self.args);
+        $visitor(self.arglist);
     }
 
     # In some weird cases, this node can occur as an operator.  Give it
@@ -516,7 +523,7 @@ class RakuAST::Call::Name
         }
 
         my str $name := $Name.canonicalize;
-        self.args.set-on-return(nqp::iseq_s($name,'return'));
+        self.arglist.set-on-return(nqp::iseq_s($name,'return'));
 
         my constant RETURNISH := nqp::hash(
           'return', 0, 'return-rw', 0, 'fail', 0, 'nextsame', 0, 'nextwith', 0,
@@ -551,8 +558,8 @@ class RakuAST::Call::Name
           && (nqp::isconcrete($returns.maybe-compile-time-value)
                || nqp::istype($returns.maybe-compile-time-value,Nil)
              )
-          && self.args
-          && self.args.has-args;
+          && self.arglist
+          && self.arglist.has-args;
 
         self.PERFORM-BEGIN($resolver, $context) unless self.is-resolved;
 
@@ -595,7 +602,7 @@ class RakuAST::Call::Name
                 my @types;
                 my @flags;
                 my $ok := 1;
-                my @args := self.IMPL-UNWRAP-LIST(self.args.args);
+                my @args := self.arglist.ARGS;
 
                 for @args {
                     my $type := $_.IMPL-STATIC-ARG-TYPE;
@@ -637,7 +644,7 @@ class RakuAST::Call::Name
                         # form, so it is diagnosed with the native reading,
                         # which also rules out a candidate that takes a
                         # native `is rw` parameter.
-                        my $paired := self.args.IMPL-NATIVE-PAIRED-LITERAL;
+                        my $paired := self.arglist.IMPL-NATIVE-PAIRED-LITERAL;
                         nqp::bindpos(
                           @flags,
                           nqp::not_i(nqp::eqaddr(nqp::atpos(@args,0),$paired)),
@@ -763,7 +770,7 @@ class RakuAST::Call::Name
 
             if nqp::isconcrete($info) && nqp::istype($info,QAST::Node) {
                 my @args-qast;
-                for self.IMPL-UNWRAP-LIST(self.args.args) {
+                for self.arglist.ARGS {
                     nqp::push(@args-qast,$_.IMPL-TO-QAST($context));
                 }
                 my $inlined := self.IMPL-CT-INLINE-QAST(
@@ -796,7 +803,9 @@ class RakuAST::Call::Name
 
         else {
             if (my $op := $Name.IMPL-IS-NQP-OP) {
-                return RakuAST::Nqp.new($op, self.args).IMPL-TO-QAST($context);
+                return RakuAST::Nqp.new(
+                  $op, self.arglist
+                ).IMPL-TO-QAST($context);
             }
             elsif $Name.is-package-lookup {
                 return self.is-resolved
@@ -823,7 +832,7 @@ class RakuAST::Call::Name
                 );
             }
         }
-        self.args.IMPL-ADD-QAST-ARGS($context, $call, :native-pairing);
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $call, :native-pairing);
 
         # Add return value from signature if this is a return without args
         my $block := $!block;
@@ -916,11 +925,11 @@ class RakuAST::Call::Name
           && self.is-resolved
           && nqp::istype(self.resolution,RakuAST::CompileTimeValue)
           && !self.IMPL-RESOLVES-TO-SETTING('&callframe')
-          && self.args.IMPL-CAN-INTERPRET
+          && self.arglist.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        my @args  := self.args.IMPL-INTERPRET($ctx);
+        my @args  := self.arglist.IMPL-INTERPRET($ctx);
         my @pos   := nqp::atpos(@args,0);
         my %named := nqp::atpos(@args,1);
         self.resolved-value()(|@pos, |%named)
@@ -936,13 +945,16 @@ class RakuAST::Call::Term
   is RakuAST::Postfixish
   does RakuAST::Call
 {
-    method new(RakuAST::ArgList :$args) {
+    method new(
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
-    method visit-children(Code $visitor) { $visitor(self.args) }
+    method visit-children(Code $visitor) { $visitor(self.arglist) }
     method default-operator-properties() { OperatorProperties.postfix('()') }
     method can-be-used-with-hyper() { True }
 
@@ -950,7 +962,7 @@ class RakuAST::Call::Term
       RakuAST::IMPL::QASTContext $context,
                               Mu $qast
     ) {
-        self.args.IMPL-ADD-QAST-ARGS(
+        self.arglist.IMPL-ADD-QAST-ARGS(
           $context,
           QAST::Op.new(:op<call>, $qast),
           :native-pairing
@@ -961,7 +973,7 @@ class RakuAST::Call::Term
       RakuAST::IMPL::QASTContext $context,
                               Mu $qast
     ) {
-        self.args.IMPL-ADD-QAST-ARGS(
+        self.arglist.IMPL-ADD-QAST-ARGS(
           $context,
           QAST::Op.new(:op<call>, :name<&METAOP_HYPER_CALL>,
             $qast
@@ -969,10 +981,10 @@ class RakuAST::Call::Term
         )
     }
 
-    method IMPL-CAN-INTERPRET() { self.args.IMPL-CAN-INTERPRET }
+    method IMPL-CAN-INTERPRET() { self.arglist.IMPL-CAN-INTERPRET }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx, Code $operand) {
-        my @args  := self.args.IMPL-INTERPRET($ctx);
+        my @args  := self.arglist.IMPL-INTERPRET($ctx);
         my @pos   := nqp::atpos(@args,0);
         my %named := nqp::atpos(@args,1);
         $operand()(|@pos, |%named)
@@ -1032,20 +1044,21 @@ class RakuAST::Call::Method
 
     method new(
          RakuAST::Name :$name!,
+      RakuAST::ArgList :$arglist,
       RakuAST::ArgList :$args,
                    str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj, RakuAST::Call::Method, '$!name', $name);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
 
     method visit-children(Code $visitor) {
         $visitor($!name);
-        $visitor(self.args);
+        $visitor(self.arglist);
     }
 
     method default-operator-properties() { self.default-properties(".") }
@@ -1123,7 +1136,7 @@ class RakuAST::Call::Method
             $call.push($additional) if nqp::isconcrete($additional);
             $call.push(QAST::Var.new(:name($temp), :scope<local>));
 
-            self.args.IMPL-ADD-QAST-ARGS($context, $call);
+            self.arglist.IMPL-ADD-QAST-ARGS($context, $call);
 
             $stmts
         }
@@ -1193,7 +1206,7 @@ class RakuAST::Call::Method
             nqp::die('Qualified method calls NYI');
         }
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $call);
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $call);
         $inline-dot
           ?? self.IMPL-INLINE-DOT-ASSIGN($call)
           !! $call
@@ -1244,13 +1257,13 @@ class RakuAST::Call::Method
             nqp::die('Qualified method calls NYI');
         }
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $call)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $call)
     }
 
     method IMPL-CAN-INTERPRET() {
         $!name.is-identifier
           && $!name.canonicalize ne 'EVAL'
-          && self.args.IMPL-CAN-INTERPRET
+          && self.arglist.IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(
@@ -1261,7 +1274,7 @@ class RakuAST::Call::Method
         my str $name := $!name.canonicalize;
         my str $dispatcher := self.dispatcher;
         if $dispatcher {
-            my @args  := self.args.IMPL-INTERPRET($ctx);
+            my @args  := self.arglist.IMPL-INTERPRET($ctx);
             my @pos   := nqp::atpos(@args,0);
             my %named := nqp::atpos(@args,1);
 
@@ -1305,7 +1318,7 @@ class RakuAST::Call::Method
             nqp::box_i(nqp::where($invocant),Int)
         }
         else {
-            my @args  := self.args.IMPL-INTERPRET($ctx);
+            my @args  := self.arglist.IMPL-INTERPRET($ctx);
             my @pos   := nqp::atpos(@args,0);
             my %named := nqp::atpos(@args,1);
             $invocant."$name"(|@pos, |%named)
@@ -1335,7 +1348,7 @@ class RakuAST::Call::Method
               $resolver.build-exception('X::Syntax::Argument::MOPMacro',
                 :macro($!name.canonicalize)
               )
-            ) if self.args.has-args;
+            ) if self.arglist.has-args;
 
             self.add-sorry(
               $resolver.build-exception('X::AdHoc',
@@ -1359,13 +1372,14 @@ class RakuAST::Call::QuotedMethod
 
     method new(
       RakuAST::QuotedString :$name!,
+           RakuAST::ArgList :$arglist,
            RakuAST::ArgList :$args,
                         str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj, RakuAST::Call::QuotedMethod, '$!name', $name);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
 
         $obj.set-dispatcher($dispatch);
         $obj
@@ -1373,7 +1387,7 @@ class RakuAST::Call::QuotedMethod
 
     method visit-children(Code $visitor) {
         $visitor($!name);
-        $visitor(self.args);
+        $visitor(self.arglist);
     }
 
     method default-operator-properties() { self.default-properties(".") }
@@ -1400,7 +1414,7 @@ class RakuAST::Call::QuotedMethod
         );
         my str $dispatcher := self.dispatcher;
 
-        self.args.IMPL-ADD-QAST-ARGS(
+        self.arglist.IMPL-ADD-QAST-ARGS(
           $context,
           $dispatcher
             ?? $dispatcher eq 'dispatch:<!>'
@@ -1446,7 +1460,7 @@ class RakuAST::Call::QuotedMethod
             );
         }
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1461,16 +1475,20 @@ class RakuAST::Call::PrivateMethod
     has RakuAST::Name $.name;
     has Mu            $!package;
 
-    method new(RakuAST::Name :$name!, RakuAST::ArgList :$args) {
+    method new(
+         RakuAST::Name :$name!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Call::PrivateMethod,'$!name',$name);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
     method visit-children(Code $visitor) {
         $visitor($!name);
-        $visitor(self.args);
+        $visitor(self.arglist);
     }
 
     method default-operator-properties() { OperatorProperties.postfix('!') }
@@ -1586,7 +1604,7 @@ class RakuAST::Call::PrivateMethod
                       QAST::WVal.new(:value($meth)),
                       $invocant-qast
                     );
-                    return self.args.IMPL-ADD-QAST-ARGS($context, $qast);
+                    return self.arglist.IMPL-ADD-QAST-ARGS($context, $qast);
                 }
                 else {
                     nqp::die( "Private method $name not found on "
@@ -1615,7 +1633,7 @@ class RakuAST::Call::PrivateMethod
             );
         }
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1644,7 +1662,7 @@ class RakuAST::Call::PrivateMethod
               !! QAST::WVal.new(:value($context.ensure-sc($package)))
         );
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1657,14 +1675,18 @@ class RakuAST::Call::MetaMethod
     # and no colonpairs.
     has str $.name;
 
-    method new(str :$name!, RakuAST::ArgList :$args) {
+    method new(
+                   str :$name!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr_s($obj,RakuAST::Call::MetaMethod,'$!name',$name);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
-    method visit-children(Code $visitor) { $visitor(self.args); }
+    method visit-children(Code $visitor) { $visitor(self.arglist); }
     method default-operator-properties() { OperatorProperties.postfix('.^') }
     method can-be-used-with-hyper() { True }
 
@@ -1672,7 +1694,7 @@ class RakuAST::Call::MetaMethod
       RakuAST::IMPL::QASTContext $context,
                               Mu $invocant-qast
     ) {
-        self.args.IMPL-ADD-QAST-ARGS(
+        self.arglist.IMPL-ADD-QAST-ARGS(
           $context,
           QAST::Op.new(:op<p6callmethodhow>, :name($!name),
             $invocant-qast
@@ -1702,13 +1724,14 @@ class RakuAST::Call::NameAsMethod
 
     method new(
          RakuAST::Name :$name!,
+      RakuAST::ArgList :$arglist,
       RakuAST::ArgList :$args,
                    str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj,RakuAST::Call::NameAsMethod,'$!name',$name);
-        $obj.replace-args($args // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1718,7 +1741,7 @@ class RakuAST::Call::NameAsMethod
 
     method visit-children(Code $visitor) {
         $visitor($!name);
-        $visitor(self.args);
+        $visitor(self.arglist);
     }
 
     method needs-resolution(--> Bool) {
@@ -1733,8 +1756,8 @@ class RakuAST::Call::NameAsMethod
         # An indirect lookup is a runtime symbolic lookup, so it keeps no
         # compile-time resolution, as with Term::Name.
         my $resolved := $!name.is-indirect-lookup
-            ?? Nil
-            !! $resolver.resolve-name($!name, :sigil<&>);
+          ?? Nil
+          !! $resolver.resolve-name($!name, :sigil<&>);
         self.set-resolution($resolved) if $resolved;
 
         my constant RETURNISH := nqp::hash(
@@ -1786,7 +1809,7 @@ class RakuAST::Call::NameAsMethod
           !! self.IMPL-CALLEE-QAST($context);
         my str $dispatcher := self.dispatcher;
 
-        self.args.IMPL-ADD-QAST-ARGS(
+        self.arglist.IMPL-ADD-QAST-ARGS(
           $context,
           $dispatcher
             ?? QAST::Op.new(:op<callmethod>, :name($dispatcher),
@@ -1833,7 +1856,7 @@ class RakuAST::Call::NameAsMethod
         $qast.push(QAST::SVal.new(:value('dispatch:<var>')));
         $qast.push($name-again);
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1844,14 +1867,14 @@ class RakuAST::Call::TermAsMethod
 
     method new(
          RakuAST::Term :$callee!,
+      RakuAST::ArgList :$arglist,
       RakuAST::ArgList :$args,
                    str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj,RakuAST::Call::TermAsMethod,'$!callee',$callee);
-        $obj.replace-args($args // RakuAST::ArgList.new);
-
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1861,7 +1884,7 @@ class RakuAST::Call::TermAsMethod
 
     method visit-children(Code $visitor) {
         $visitor($!callee);
-        $visitor(self.args);
+        $visitor(self.arglist);
     }
 
     method IMPL-POSTFIX-QAST(
@@ -1881,7 +1904,7 @@ class RakuAST::Call::TermAsMethod
 
         $qast.push($!callee.IMPL-EXPR-QAST($context));
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 
     method IMPL-POSTFIX-HYPER-QAST(
@@ -1899,7 +1922,7 @@ class RakuAST::Call::TermAsMethod
         $qast.push(QAST::SVal.new(:value('dispatch:<var>')));
         $qast.push($!callee.IMPL-EXPR-QAST($context));
 
-        self.args.IMPL-ADD-QAST-ARGS($context, $qast)
+        self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)
     }
 }
 
@@ -1908,16 +1931,19 @@ class RakuAST::Stub
   is RakuAST::Term
   does RakuAST::ImplicitLookups
 {
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
 
-    method new(RakuAST::ArgList :$args) {
+    method new(
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj,RakuAST::Stub,'$!args',$args);
+        nqp::bindattr($obj,RakuAST::Stub,'$!arglist',$arglist // $args);
         $obj
     }
 
     method visit-children(Code $visitor) {
-        $visitor($!args) if nqp::isconcrete($!args);
+        $visitor($!arglist) if nqp::isconcrete($!arglist);
     }
 
     method PERFORM-CHECK(
@@ -1943,8 +1969,8 @@ class RakuAST::Stub
           nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context)
         );
 
-        if $!args {
-            my @args := self.IMPL-UNWRAP-LIST($!args.args);
+        if $!arglist {
+            my @args := $!arglist.ARGS;
             if nqp::elems(@args) {
                 my $value := nqp::atpos(@args,0).IMPL-TO-QAST($context);
                 $value.named("message");

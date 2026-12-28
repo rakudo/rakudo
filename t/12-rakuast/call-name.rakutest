@@ -33,8 +33,8 @@ sub one-arg($x) {
 subtest 'Can make a named call with one positional argument' => {
     # one-arg(5)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('one-arg'),
-      args => RakuAST::ArgList.new(RakuAST::IntLiteral.new(5))
+      name    => RakuAST::Name.from-identifier('one-arg'),
+      arglist => RakuAST::ArgList.new(RakuAST::IntLiteral.new(5))
     );
     is-deeply $deparsed, 'one-arg(5)', 'deparsed';
     is-deeply $_, 45, @type[$++]
@@ -47,8 +47,8 @@ sub two-args($x, $y) {
 subtest 'Can make a named call with two positional arguments' => {
     # two-args(5, 3)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('two-args'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('two-args'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::IntLiteral.new(5),
         RakuAST::IntLiteral.new(3),
       )
@@ -64,8 +64,8 @@ sub two-named(:$n1, :$n2) {
 subtest 'Can make a named call with two named arguments' => {
     # two-named(n1 => 200, n2 => 4)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('two-named'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('two-named'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::FatArrow.new(
           key => 'n1',
           value => RakuAST::IntLiteral.new(200)
@@ -84,8 +84,8 @@ subtest 'Can make a named call with two named arguments' => {
 subtest 'Duplicated named arguments are correctly handled' => {
     # two-named(n1 => 200, n2 => 4, n1 => 400)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('two-named'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('two-named'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::FatArrow.new(
           key => 'n1',
           value => RakuAST::IntLiteral.new(200)
@@ -111,7 +111,7 @@ subtest 'Can make a call on a term with two positional arguments' => {
     ast RakuAST::ApplyPostfix.new(
       operand => RakuAST::Var::Lexical.new('$target'),
       postfix => RakuAST::Call::Term.new(
-        args => RakuAST::ArgList.new(
+        arglist => RakuAST::ArgList.new(
           RakuAST::IntLiteral.new(9),
           RakuAST::IntLiteral.new(4),
         )
@@ -128,7 +128,7 @@ subtest 'Can make a call on a term without arguments' => {
     ast RakuAST::ApplyPostfix.new(
       operand => RakuAST::Var::Lexical.new('$nullary'),
       postfix => RakuAST::Call::Term.new(
-        args => RakuAST::ArgList.new
+        arglist => RakuAST::ArgList.new
       )
     );
     is-deeply $deparsed, '$nullary()', 'deparsed';
@@ -140,10 +140,10 @@ subtest 'Can make a call that flattens into array' => {
     my @args;
     # no-args(|@args)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('no-args'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('no-args'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::ApplyPrefix.new(
-          prefix => RakuAST::Prefix.new('|'),
+          prefix  => RakuAST::Prefix.new('|'),
           operand => RakuAST::Var::Lexical.new('@args')
         )
       )
@@ -155,8 +155,8 @@ subtest 'Can make a call that flattens into array' => {
     @args = 95, 40;
     # two-args(|@args)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('two-args'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('two-args'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::ApplyPrefix.new(
           prefix => RakuAST::Prefix.new('|'),
           operand => RakuAST::Var::Lexical.new('@args')
@@ -172,8 +172,8 @@ subtest 'Can make a call that flattens into hash' => {
     my %args;
     # no-args(|%args)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('no-args'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('no-args'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::ApplyPrefix.new(
           prefix => RakuAST::Prefix.new('|'),
           operand => RakuAST::Var::Lexical.new('%args')
@@ -187,8 +187,8 @@ subtest 'Can make a call that flattens into hash' => {
     %args<n1 n2> = 60, 12;
     # two-named(|%args)
     ast RakuAST::Call::Name.new(
-      name => RakuAST::Name.from-identifier('two-named'),
-      args => RakuAST::ArgList.new(
+      name    => RakuAST::Name.from-identifier('two-named'),
+      arglist => RakuAST::ArgList.new(
         RakuAST::ApplyPrefix.new(
           prefix => RakuAST::Prefix.new('|'),
           operand => RakuAST::Var::Lexical.new('%args')
@@ -206,8 +206,8 @@ subtest 'Declaration as the first argument of a call without parentheses' => {
     ast RakuAST::StatementList.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name::WithoutParentheses.new(
-          name => RakuAST::Name.from-identifier('max'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('max'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::VarDeclaration::Simple.new(
               sigil       => '$',
               desigilname => RakuAST::Name.from-identifier('x'),

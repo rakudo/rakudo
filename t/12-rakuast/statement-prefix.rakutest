@@ -298,8 +298,8 @@ subtest 'try statement prefix with throwing expression handles the exception' =>
     ast RakuAST::StatementPrefix::Try.new(
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('die'),
-          args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('hard'))
+          name    => RakuAST::Name.from-identifier('die'),
+          arglist => RakuAST::ArgList.new(RakuAST::StrLiteral.new('hard'))
         )
       )
     );
@@ -348,8 +348,10 @@ subtest 'try statement prefix with throwing block handles the exception' => {
           RakuAST::StatementList.new(
             RakuAST::Statement::Expression.new(
               expression => RakuAST::Call::Name.new(
-                name => RakuAST::Name.from-identifier('die'),
-                args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('another day'))
+                name    => RakuAST::Name.from-identifier('die'),
+                arglist => RakuAST::ArgList.new(
+                  RakuAST::StrLiteral.new('another day')
+                )
               )
             )
           )

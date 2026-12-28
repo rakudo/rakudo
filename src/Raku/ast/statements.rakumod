@@ -230,7 +230,7 @@ role RakuAST::ForLoopImplementation {
         if nqp::istype($expr,RakuAST::ApplyPostfix)
           && nqp::istype((my $postfix := $expr.postfix),RakuAST::Call::Method)
           && $postfix.name.canonicalize eq 'reverse'
-          && !(nqp::isconcrete($postfix.args) && $postfix.args.arity) {
+          && !(nqp::isconcrete($postfix.arglist) && $postfix.arglist.arity) {
             $expr := self.IMPL-UNWRAP-RANGE-EXPRESSION($expr.operand);
         }
 
@@ -328,7 +328,7 @@ role RakuAST::ForLoopImplementation {
         if nqp::istype($expr,RakuAST::ApplyPostfix)
           && nqp::istype((my $postfix := $expr.postfix),RakuAST::Call::Method)
           && $postfix.name.canonicalize eq 'reverse'
-            && !(nqp::isconcrete($postfix.args) && $postfix.args.arity) {
+            && !(nqp::isconcrete($postfix.arglist) && $postfix.arglist.arity) {
             $reverse := 1;
             $expr := self.IMPL-UNWRAP-RANGE-EXPRESSION($expr.operand);
         }

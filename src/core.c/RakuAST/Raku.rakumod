@@ -120,9 +120,9 @@ augment class RakuAST::Node {
               my $adverbs := nqp::decont(self.adverbs);
               :$adverbs if $adverbs
           },
-          'args', -> {
-              my $args := self.args;
-              :$args if $args && $args.args
+          'arglist', -> {
+              my $arglist := self.arglist;
+              :$arglist if $arglist && $arglist.args
           },
           'atoms', -> {
               my $atoms := nqp::decont(self.atoms);
@@ -400,23 +400,23 @@ augment class RakuAST::Node {
 
     # Generic RakuAST::Call::xxx handler
     multi method raku(RakuAST::Call:D: --> Str:D) {
-        self!nameds: <name args>
+        self!nameds: <name arglist>
     }
 
     multi method raku(RakuAST::Call::TermAsMethod:D: --> Str:D) {
-        self!nameds: <callee args dispatch>
+        self!nameds: <callee arglist dispatch>
     }
 
     multi method raku(RakuAST::Call::Methodish:D: --> Str:D) {
-        self!nameds: <name args dispatch>
+        self!nameds: <name arglist dispatch>
     }
 
     multi method raku(RakuAST::Call::Name:D: --> Str:D) {
-        self!nameds: <name args>
+        self!nameds: <name arglist>
     }
 
     multi method raku(RakuAST::Call::Term:D: --> Str:D) {
-        self!nameds: <args>
+        self!nameds: <arglist>
     }
 
 #- Circumfix -------------------------------------------------------------------
@@ -627,7 +627,7 @@ augment class RakuAST::Node {
     }
 
     multi method raku(RakuAST::Nqp:D: --> Str:D) {
-        my @args := self.args.args;
+        my @args := self.arglist.args;
         @args
           ?? self!positionals( (self.op,|@args) )
           !! self!literal(self.op)
@@ -802,7 +802,7 @@ augment class RakuAST::Node {
     }
 
     multi method raku(RakuAST::Regex::Assertion::Callable:D: --> Str:D) {
-        self!nameds: <callee args>
+        self!nameds: <callee arglist>
     }
 
     multi method raku(RakuAST::Regex::Assertion::CharClass:D: --> Str:D) {
@@ -832,7 +832,7 @@ augment class RakuAST::Node {
 
     multi method raku(RakuAST::Regex::Assertion::Named::Args:D: --> Str:D) {
         # the constructor requires the args, even when there are none
-        self!nameds: 'name', Pair.new('args', self.args), 'capturing'
+        self!nameds: 'name', Pair.new('arglist', self.arglist), 'capturing'
     }
 
     multi method raku(RakuAST::Regex::Assertion::Named::RegexArg:D: --> Str:D) {
@@ -1190,7 +1190,7 @@ augment class RakuAST::Node {
 #- Stu -------------------------------------------------------------------------
 
     multi method raku(RakuAST::Stub:D: --> Str:D) {
-        self!nameds: <args>
+        self!nameds: <arglist>
     }
 
 #- Su --------------------------------------------------------------------------
@@ -1256,7 +1256,7 @@ augment class RakuAST::Node {
 
     # the argument list is required, even an empty one
     multi method raku(RakuAST::Term::Reduce:D: --> Str:D) {
-        self!nameds: 'triangle', 'infix', Pair.new('args', self.args)
+        self!nameds: 'triangle', 'infix', Pair.new('arglist', self.arglist)
     }
 
     multi method raku(RakuAST::Term::TopicCall:D: --> Str:D) {
@@ -1345,7 +1345,7 @@ augment class RakuAST::Node {
     }
 
     multi method raku(RakuAST::Type::Parameterized:D: --> Str:D) {
-        self!nameds: <base-type args>
+        self!nameds: <base-type arglist>
     }
 
     multi method raku(RakuAST::Type::Simple:D: --> Str:D) {
@@ -1376,7 +1376,7 @@ augment class RakuAST::Node {
     }
 
     multi method raku(RakuAST::Var::Attribute::Public:D: --> Str:D) {
-        self!nameds: <name args>
+        self!nameds: <name arglist>
     }
 
     multi method raku(RakuAST::Var::Compiler::Distribution:D: --> Str:D) {

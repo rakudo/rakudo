@@ -9,8 +9,8 @@ our &foo = BEGIN {
         RakuAST::StatementList.new(
           RakuAST::Statement::Expression.new(
             expression => RakuAST::Call::Name::WithoutParentheses.new(
-              name => RakuAST::Name.from-identifier("say"),
-              args => RakuAST::ArgList.new(
+              name    => RakuAST::Name.from-identifier("say"),
+              arglist => RakuAST::ArgList.new(
                 RakuAST::StrLiteral.new("from-precomped-6137")
               )
             )

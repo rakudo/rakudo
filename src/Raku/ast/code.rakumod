@@ -3162,7 +3162,7 @@ class RakuAST::Block
             && nqp::istype((my $postfix := $expr.postfix),RakuAST::Call::Method)
             && (my $name := $postfix.name).is-identifier
             && nqp::existskey(BOOLIFIERS,$name.canonicalize)
-            && !$postfix.args.has-args;
+            && !$postfix.arglist.has-args;
 
         # Ternary tests any of the 3 parts
         return self.IMPL-WHATEVERCODE-IN($expr.condition, 1)

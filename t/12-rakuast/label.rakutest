@@ -512,8 +512,8 @@ CODE
       ),
       RakuAST::Statement::Expression.new(
         expression => RakuAST::Call::Name.new(
-          name => RakuAST::Name.from-identifier('ok'),
-          args => RakuAST::ArgList.new(
+          name    => RakuAST::Name.from-identifier('ok'),
+          arglist => RakuAST::ArgList.new(
             RakuAST::IntLiteral.new(1),
             RakuAST::StrLiteral.new('use statements work')
           )
@@ -581,8 +581,8 @@ subtest 'The .raku of a label passes its name positionally' => {
             RakuAST::StatementList.new(
               RakuAST::Statement::Expression.new(
                 expression => RakuAST::Call::Name::WithoutParentheses.new(
-                  name => RakuAST::Name.from-identifier('last'),
-                  args => RakuAST::ArgList.new(
+                  name    => RakuAST::Name.from-identifier('last'),
+                  arglist => RakuAST::ArgList.new(
                     RakuAST::Term::Name.new(RakuAST::Name.from-identifier('A'))
                   )
                 )

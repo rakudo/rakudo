@@ -1773,11 +1773,12 @@ class RakuAST::Regex::Assertion::Named
 class RakuAST::Regex::Assertion::Named::Args
   is RakuAST::Regex::Assertion::Named
 {
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
 
     method new(
          RakuAST::Name :$name!,
-      RakuAST::ArgList :$args!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args,
                   Bool :$capturing
     ) {
         my $obj := nqp::create(self);
@@ -1785,20 +1786,20 @@ class RakuAST::Regex::Assertion::Named::Args
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,
           '$!capturing',$capturing ?? True !! False);
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Named::Args,
-          '$!args',$args
+          '$!arglist',$arglist // $args
         );
         $obj
     }
 
     method IMPL-REGEX-QAST(RakuAST::IMPL::QASTContext $context, %mods) {
         my $call := self.IMPL-REGEX-QAST-CALL($context);
-        $!args.IMPL-ADD-QAST-ARGS($context, nqp::atpos($call,0));
+        $!arglist.IMPL-ADD-QAST-ARGS($context, nqp::atpos($call,0));
         $call
     }
 
     method visit-children(Code $visitor) {
         $visitor(self.name);
-        $visitor($!args);
+        $visitor($!arglist);
     }
 }
 
@@ -2093,15 +2094,19 @@ class RakuAST::Regex::Assertion::Callable
   is RakuAST::Regex::Assertion
 {
     has RakuAST::Term    $.callee;
-    has RakuAST::ArgList $.args;
+    has RakuAST::ArgList $.arglist;
 
-    method new(RakuAST::Term :$callee!, RakuAST::ArgList :$args) {
+    method new(
+         RakuAST::Term :$callee!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Callable,
           '$!callee',$callee
         );
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Callable,
-          '$!args',$args // RakuAST::ArgList
+          '$!arglist',$arglist // $args // RakuAST::ArgList
         );
         $obj
     }
@@ -2111,14 +2116,14 @@ class RakuAST::Regex::Assertion::Callable
           QAST::SVal.new(:value<CALL_SUBRULE>),
           $!callee.IMPL-TO-QAST($context)
         );
-        $!args.IMPL-ADD-QAST-ARGS($context, $node-list)
-          if $!args;
+        $!arglist.IMPL-ADD-QAST-ARGS($context, $node-list)
+          if $!arglist;
         QAST::Regex.new(:rxtype<subrule>, :subtype<method>, $node-list)
     }
 
     method visit-children(Code $visitor) {
         $visitor($!callee);
-        $visitor($!args) if nqp::isconcrete($!args);
+        $visitor($!arglist) if nqp::isconcrete($!arglist);
     }
 }
 

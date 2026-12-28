@@ -19,8 +19,8 @@ sub begin-eval-ast(Str $code) {
     RakuAST::StatementList.new: RakuAST::Statement::Expression.new:
       expression => RakuAST::StatementPrefix::Phaser::Begin.new:
         RakuAST::Statement::Expression.new: expression => RakuAST::Call::Name.new:
-          name => RakuAST::Name.from-identifier('EVAL'),
-          args => RakuAST::ArgList.new(RakuAST::StrLiteral.new($code))
+          name   => RakuAST::Name.from-identifier('EVAL'),
+          arglist => RakuAST::ArgList.new(RakuAST::StrLiteral.new($code))
 }
 sub begin-indirect-ast(Str $name) {
     RakuAST::StatementList.new: RakuAST::Statement::Expression.new:

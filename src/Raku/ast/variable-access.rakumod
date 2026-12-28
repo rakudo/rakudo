@@ -617,13 +617,18 @@ class RakuAST::Var::Attribute::Public
     # Important so we don't swallow call chains like $.foo()(1)
     has Bool $.has-args;
 
-    method new(str :$name, RakuAST::ArgList :$args) {
+    method new(
+                   str :$name,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my str $sigil := nqp::substr($name,0,1);
 
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Var::Attribute::Public, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::Var::Attribute::Public, '$!has-args', False);
-        nqp::bindattr(  $obj, RakuAST::Var::Attribute::Public, '$!expression',
+        nqp::bindattr_s($obj,RakuAST::Var::Attribute::Public,'$!name',$name);
+        nqp::bindattr($obj,RakuAST::Var::Attribute::Public,'$!has-args',False);
+        nqp::bindattr($obj,RakuAST::Var::Attribute::Public,
+          '$!expression',
           # self.foo.item
           RakuAST::ApplyPostfix.new(
             operand => RakuAST::ApplyPostfix.new(
@@ -639,7 +644,9 @@ class RakuAST::Var::Attribute::Public
             )
           )
         );
-        $obj.replace-args($args) if $args;
+        if (my $value := $arglist // $args) {
+            $obj.replace-arglist($value);
+        }
         $obj
     }
 
@@ -654,13 +661,13 @@ class RakuAST::Var::Attribute::Public
         $!expression.operand.operand.to-begin-time($resolver, $context);
     }
 
-    method replace-args(RakuAST::ArgList $args) {
-        nqp::bindattr(self, RakuAST::Var::Attribute::Public, '$!has-args', True);
-        $!expression.operand.postfix.replace-args($args);
+    method replace-arglist(RakuAST::ArgList $arglist) {
+        nqp::bindattr(self,RakuAST::Var::Attribute::Public,'$!has-args',True);
+        $!expression.operand.postfix.replace-arglist($arglist);
     }
 
-    method args() {
-        $!expression.operand.postfix.args
+    method arglist() {
+        $!expression.operand.postfix.arglist
     }
 
     method creates-block() {

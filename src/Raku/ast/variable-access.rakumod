@@ -617,7 +617,11 @@ class RakuAST::Var::Attribute::Public
     # Important so we don't swallow call chains like $.foo()(1)
     has Bool $.has-args;
 
-    method new(str :$name, RakuAST::ArgList :$arglist) {
+    method new(
+                   str :$name,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my str $sigil := nqp::substr($name,0,1);
 
         my $obj := nqp::create(self);
@@ -640,7 +644,9 @@ class RakuAST::Var::Attribute::Public
             )
           )
         );
-        $obj.replace-arglist($arglist) if $arglist;
+        if (my $value := $arglist // $args) {
+            $obj.replace-arglist($value);
+        }
         $obj
     }
 

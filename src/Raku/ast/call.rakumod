@@ -413,10 +413,14 @@ class RakuAST::Call::Name
     # inline info, when it has any, is spliced in place of the call.
     has Mu $!ct-inline-candidate;
 
-    method new(RakuAST::Name :$name!, RakuAST::ArgList :$arglist) {
+    method new(
+         RakuAST::Name :$name!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Call::Name, '$!name', $name);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        nqp::bindattr($obj,RakuAST::Call::Name,'$!name',$name);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -941,9 +945,12 @@ class RakuAST::Call::Term
   is RakuAST::Postfixish
   does RakuAST::Call
 {
-    method new(RakuAST::ArgList :$arglist) {
+    method new(
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -1038,12 +1045,13 @@ class RakuAST::Call::Method
     method new(
          RakuAST::Name :$name!,
       RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args,
                    str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj, RakuAST::Call::Method, '$!name', $name);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1365,12 +1373,13 @@ class RakuAST::Call::QuotedMethod
     method new(
       RakuAST::QuotedString :$name!,
            RakuAST::ArgList :$arglist,
+           RakuAST::ArgList :$args,
                         str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj, RakuAST::Call::QuotedMethod, '$!name', $name);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
 
         $obj.set-dispatcher($dispatch);
         $obj
@@ -1466,10 +1475,14 @@ class RakuAST::Call::PrivateMethod
     has RakuAST::Name $.name;
     has Mu            $!package;
 
-    method new(RakuAST::Name :$name!, RakuAST::ArgList :$arglist) {
+    method new(
+         RakuAST::Name :$name!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Call::PrivateMethod,'$!name',$name);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -1662,10 +1675,14 @@ class RakuAST::Call::MetaMethod
     # and no colonpairs.
     has str $.name;
 
-    method new(str :$name!, RakuAST::ArgList :$arglist) {
+    method new(
+                   str :$name!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr_s($obj,RakuAST::Call::MetaMethod,'$!name',$name);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 
@@ -1708,12 +1725,13 @@ class RakuAST::Call::NameAsMethod
     method new(
          RakuAST::Name :$name!,
       RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args,
                    str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj,RakuAST::Call::NameAsMethod,'$!name',$name);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1850,12 +1868,13 @@ class RakuAST::Call::TermAsMethod
     method new(
          RakuAST::Term :$callee!,
       RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args,
                    str :$dispatch
     ) {
         my $obj := nqp::create(self);
 
         nqp::bindattr($obj,RakuAST::Call::TermAsMethod,'$!callee',$callee);
-        $obj.replace-arglist($arglist // RakuAST::ArgList.new);
+        $obj.replace-arglist($arglist // $args // RakuAST::ArgList.new);
         $obj.set-dispatcher($dispatch);
         $obj
     }
@@ -1914,9 +1933,12 @@ class RakuAST::Stub
 {
     has RakuAST::ArgList $.arglist;
 
-    method new(RakuAST::ArgList :$arglist) {
+    method new(
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj,RakuAST::Stub,'$!arglist',$arglist);
+        nqp::bindattr($obj,RakuAST::Stub,'$!arglist',$arglist // $args);
         $obj
     }
 

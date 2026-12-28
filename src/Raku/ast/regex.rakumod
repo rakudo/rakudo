@@ -1777,7 +1777,8 @@ class RakuAST::Regex::Assertion::Named::Args
 
     method new(
          RakuAST::Name :$name!,
-      RakuAST::ArgList :$arglist!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args,
                   Bool :$capturing
     ) {
         my $obj := nqp::create(self);
@@ -1785,7 +1786,7 @@ class RakuAST::Regex::Assertion::Named::Args
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Named,
           '$!capturing',$capturing ?? True !! False);
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Named::Args,
-          '$!arglist',$arglist
+          '$!arglist',$arglist // $args
         );
         $obj
     }
@@ -2095,13 +2096,17 @@ class RakuAST::Regex::Assertion::Callable
     has RakuAST::Term    $.callee;
     has RakuAST::ArgList $.arglist;
 
-    method new(RakuAST::Term :$callee!, RakuAST::ArgList :$arglist) {
+    method new(
+         RakuAST::Term :$callee!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Callable,
           '$!callee',$callee
         );
         nqp::bindattr($obj,RakuAST::Regex::Assertion::Callable,
-          '$!arglist',$arglist // RakuAST::ArgList
+          '$!arglist',$arglist // $args // RakuAST::ArgList
         );
         $obj
     }

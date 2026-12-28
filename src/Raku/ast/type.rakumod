@@ -634,11 +634,15 @@ class RakuAST::Type::Parameterized
 {
     has RakuAST::ArgList $.arglist;
 
-    method new(RakuAST::Type :$base-type!, RakuAST::ArgList :$arglist) {
+    method new(
+         RakuAST::Type :$base-type!,
+      RakuAST::ArgList :$arglist,
+      RakuAST::ArgList :$args
+    ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj, RakuAST::Type::Derived, '$!base-type', $base-type);
         nqp::bindattr($obj, RakuAST::Type::Parameterized,
-          '$!arglist',$arglist // RakuAST::ArgList.new);
+          '$!arglist',$arglist // $args // RakuAST::ArgList.new);
         $obj
     }
 

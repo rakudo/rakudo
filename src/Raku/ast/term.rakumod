@@ -575,12 +575,13 @@ class RakuAST::Term::Reduce
 
     method new(
       RakuAST::Infixish :$infix!,
-       RakuAST::ArgList :$arglist!,
+       RakuAST::ArgList :$arglist,
+       RakuAST::ArgList :$args,
                    Bool :$triangle
     ) {
         my $obj := nqp::create(self);
         nqp::bindattr($obj,RakuAST::Term::Reduce,'$!infix',$infix);
-        nqp::bindattr($obj,RakuAST::Term::Reduce,'$!arglist',$arglist);
+        nqp::bindattr($obj,RakuAST::Term::Reduce,'$!arglist',$arglist // $args);
         nqp::bindattr($obj,RakuAST::Term::Reduce,
           '$!triangle',$triangle ?? True !! False
         );

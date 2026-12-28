@@ -4028,9 +4028,7 @@ class RakuAST::Node {
         if nqp::not_i($resolver.IMPL-AHEAD-OF-UNIT-WALK)
           && nqp::istype(self,RakuAST::StatementList)
           && self.IMPL-STATEMENT-TERMINATES($resolver, $expr) {
-            self.IMPL-DROP-UNREACHABLE-IN(
-              self.IMPL-UNWRAP-LIST(self.statements), $expr
-            );
+            self.IMPL-DROP-UNREACHABLE-IN(self.STATEMENTS, $expr);
             self.IMPL-DROP-UNREACHABLE-IN(
               self.code-statements, $expr
             );
@@ -4495,7 +4493,7 @@ class RakuAST::Node {
         my $semilist := $postfix.index;
         return $expr unless nqp::istype($semilist, RakuAST::SemiList)
             && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-        my $statement := self.IMPL-UNWRAP-LIST($semilist.statements)[0];
+        my $statement := $semilist.first-statement;
         return $expr if nqp::isconcrete($statement.condition-modifier)
             || nqp::isconcrete($statement.loop-modifier);
         my $list := $statement.expression;
@@ -4983,9 +4981,7 @@ class RakuAST::Node {
               unless nqp::istype($semilist, RakuAST::SemiList)
               && $semilist.IMPL-IS-SINGLE-EXPRESSION;
 
-            my $statement := nqp::atpos(
-              self.IMPL-UNWRAP-LIST($semilist.statements),0
-            );
+            my $statement := $semilist.first-statement;
             nqp::isconcrete($statement.condition-modifier)
               || nqp::isconcrete($statement.loop-modifier)
               ?? (return $node)
@@ -5211,9 +5207,7 @@ class RakuAST::Node {
 
             if nqp::istype($semilist, RakuAST::SemiList)
               && $semilist.IMPL-IS-SINGLE-EXPRESSION {
-                my $statement := nqp::atpos(
-                  self.IMPL-UNWRAP-LIST($semilist.statements),0
-                );
+                my $statement := $semilist.first-statement;
 
                 unless nqp::isconcrete($statement.condition-modifier)
                   || nqp::isconcrete($statement.loop-modifier) {

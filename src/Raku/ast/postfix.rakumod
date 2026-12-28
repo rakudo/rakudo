@@ -74,7 +74,7 @@ class RakuAST::Postfix
 
     method new(str :$operator!, List :$colonpairs) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Postfix, '$!operator', $operator);
+        nqp::bindattr_s($obj,RakuAST::Postfix,'$!operator',$operator);
         $obj.set-colonpairs($colonpairs);
         $obj
     }
@@ -153,9 +153,9 @@ class RakuAST::Postfix::Literal
 
     method new(Mu $value) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Postfix::Literal, '$!value', $value);
+        nqp::bindattr($obj,RakuAST::Postfix::Literal,'$!value',$value);
         # NOTE: these can never have colonpairs
-        nqp::bindattr($obj, RakuAST::Postfixish, '$!colonpairs', []);
+        nqp::bindattr($obj,RakuAST::Postfixish,'$!colonpairs',[]);
         $obj
     }
 

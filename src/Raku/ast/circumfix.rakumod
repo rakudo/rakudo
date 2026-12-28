@@ -10,26 +10,33 @@ class RakuAST::Circumfix::Parentheses
 
     method new(RakuAST::SemiList $semilist) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Circumfix::Parentheses, '$!semilist', $semilist);
+        nqp::bindattr($obj,RakuAST::Circumfix::Parentheses,
+          '$!semilist',$semilist
+        );
         $obj
     }
 
     method category() { 'circumfix' }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Avoid worries about sink context since parentheses may just be used
-        # for syntactic grouping. Unless it's an empty list, then there's no one
-        # else to blame.
-        self.add-sunk-worry($resolver, self.origin ?? self.origin.Str !! self.DEPARSE)
-            if self.sunk && $!semilist.is-empty;
+        # for syntactic grouping. Unless it's an empty list, then there's no
+        # one else to blame.
+        self.add-sunk-worry(
+          $resolver,
+          self.origin ?? self.origin.Str !! self.DEPARSE
+        ) if self.sunk && $!semilist.is-empty;
     }
 
     method IMPL-SINGULAR-PRIMED-EXPRESSION() {
         my $expression := self.IMPL-FORWARDED-EXPRESSION;
-        nqp::istype($expression, RakuAST::WhateverApplicable)
-            && $expression.IMPL-PRIMED
-                ?? $expression
-                !! Nil
+        nqp::istype($expression,RakuAST::WhateverApplicable)
+          && $expression.IMPL-PRIMED
+          ?? $expression
+          !! Nil
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
@@ -37,24 +44,7 @@ class RakuAST::Circumfix::Parentheses
         QAST::Stmts.new($!semilist.IMPL-TO-QAST($context))
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!semilist);
-    }
-
-    # The expressions of the statements when each is an expression statement
-    # without a modifier, or null.
-    method IMPL-PLAIN-EXPRESSIONS() {
-        return nqp::null() unless nqp::istype($!semilist, RakuAST::SemiList);
-        my @expressions;
-        for self.IMPL-UNWRAP-LIST($!semilist.statements) {
-            return nqp::null()
-              unless nqp::istype($_, RakuAST::Statement::Expression)
-              && !nqp::isconcrete($_.condition-modifier)
-              && !nqp::isconcrete($_.loop-modifier);
-            nqp::push(@expressions, $_.expression);
-        }
-        @expressions
-    }
+    method visit-children(Code $visitor) { $visitor($!semilist) }
 
     method IMPL-IS-CONSTANT() {
         my $expressions := self.IMPL-PLAIN-EXPRESSIONS;
@@ -97,21 +87,19 @@ class RakuAST::Circumfix::Parentheses
     method IMPL-FORWARDED-EXPRESSION() {
         if nqp::istype($!semilist, RakuAST::SemiList)
           && $!semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement := self.IMPL-UNWRAP-LIST($!semilist.statements)[0];
+            my $statement := $!semilist.first-statement;
             nqp::isconcrete($statement.condition-modifier)
               || nqp::isconcrete($statement.loop-modifier)
-                ?? Nil
-                !! $statement.expression
+              ?? Nil
+              !! $statement.expression
         }
         else {
             Nil
         }
     }
 
-    method IMPL-CAN-INTERPRET() {
-        $!semilist.IMPL-CAN-INTERPRET
-    }
-
+    method IMPL-CAN-INTERPRET() { $!semilist.IMPL-CAN-INTERPRET }
+    method IMPL-PLAIN-EXPRESSIONS() { $!semilist.IMPL-PLAIN-EXPRESSIONS }
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
         $!semilist.IMPL-INTERPRET($ctx)
     }

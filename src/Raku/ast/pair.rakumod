@@ -25,7 +25,6 @@ class RakuAST::FatArrow
     }
 
     method named-arg-name() { $!key }
-
     method named-arg-value() { $!value }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -38,8 +37,8 @@ class RakuAST::FatArrow
         my $key := $!key;
         $context.ensure-sc($key);
         QAST::Op.new(:op<callmethod>, :name<new>,
-          QAST::WVal.new( :value($pair-type) ),
-          QAST::WVal.new( :value($key) ),
+          QAST::WVal.new(:value($pair-type)),
+          QAST::WVal.new(:value($key)),
           $!value.IMPL-TO-QAST($context)
         )
     }
@@ -103,11 +102,8 @@ class RakuAST::ColonPair
     }
 
     method named-arg-name() { $!key }
-
     method named-arg-value() { self.value }
-
     method properties() { OperatorProperties.postfix(':') }
-
     method simple-compile-time-quote-value() { nqp::null }
 
     # Failure results are returned, not rethrown; callers decide, see
@@ -223,7 +219,7 @@ class RakuAST::ColonPair::True
     }
 
     method canonicalize() {
-        nqp::getattr(self, RakuAST::ColonPair, '$!key')
+        nqp::getattr(self,RakuAST::ColonPair,'$!key')
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {

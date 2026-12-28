@@ -621,8 +621,8 @@ class RakuAST::Term::Reduce
         if nqp::elems($args) == 1
             && nqp::istype((my $arg := $args[0]), RakuAST::Circumfix::Parentheses)
         {
-            my $semilist := $arg.semilist;
-            my $statements := $semilist.IMPL-UNWRAP-LIST($semilist.statements);
+            my $semilist   := $arg.semilist;
+            my $statements := $semilist.STATEMENTS;
             if nqp::elems($statements) == 0 {
                 return;
             }

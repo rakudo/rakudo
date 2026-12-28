@@ -302,10 +302,7 @@ class RakuAST::ArgList
                      (my $semilist := $expr.semilist),RakuAST::SemiList
                    )
                 && $semilist.IMPL-IS-SINGLE-EXPRESSION
-#                && nqp::isconcrete(my $first := $semilist.first-statement)
-&& nqp::isconcrete(  # XXX needs ::SemiList.first-statement
-  my $first := self.IMPL-UNWRAP-LIST($expr.semilist.statements)[0]
-)
+                && nqp::isconcrete(my $first := $semilist.first-statement)
                 && nqp::not_i(
                      nqp::isconcrete($first.condition-modifier)
                        || nqp::isconcrete($first.loop-modifier)

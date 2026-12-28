@@ -1208,14 +1208,14 @@ class RakuAST::StatementPrefix::Phaser::First
 
         $blorst := $as-block(
           RakuAST::Statement::Expression.new(
-            :expression(RakuAST::ApplyInfix.new(
-              :infix(RakuAST::Assignment.new(:item)),
-              :left($value-lookup),
-              :right(RakuAST::ApplyPostfix.new(
-                :postfix(RakuAST::Call::Term.new),
-                :operand($blorst) # 🛸 ... the actual FIRST code
-              ))
-            ))
+            expression => RakuAST::ApplyInfix.new(
+              infix => RakuAST::Assignment.new(:item),
+              left  => $value-lookup,
+              right => RakuAST::ApplyPostfix.new(
+                postfix => RakuAST::Call::Term.new,
+                operand => $blorst # 🛸 ... the actual FIRST code
+              )
+            )
           )
         );
 

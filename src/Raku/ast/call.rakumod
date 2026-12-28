@@ -971,7 +971,7 @@ class RakuAST::Call::Term
         )
     }
 
-    method IMPL-CAN-INTERPRET() { self.args.IMPL-CAN-INTERPRET }
+    method IMPL-CAN-INTERPRET() { self.arglist.IMPL-CAN-INTERPRET }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx, Code $operand) {
         my @args  := self.arglist.IMPL-INTERPRET($ctx);

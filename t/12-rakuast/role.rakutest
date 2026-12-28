@@ -135,7 +135,7 @@ subtest 'creating a role that does a parameterized role' => {
         RakuAST::Trait::Does.new(
           RakuAST::Type::Parameterized.new(
             base-type => RakuAST::Type::Simple.from-identifier("Rational"),
-            args      => RakuAST::ArgList.new(
+            arglist   => RakuAST::ArgList.new(
               RakuAST::Type::Simple.from-identifier("Int"),
               RakuAST::Type::Simple.from-identifier("Int")
             )
@@ -697,8 +697,8 @@ subtest 'A role whose version dies when it is evaluated' => {
               RakuAST::SemiList.new(
                 RakuAST::Statement::Expression.new(
                   expression => RakuAST::Call::Name.new(
-                    name => RakuAST::Name.from-identifier('die'),
-                    args => RakuAST::ArgList.new(RakuAST::StrLiteral.new('boom'))
+                    name    => RakuAST::Name.from-identifier('die'),
+                    arglist => RakuAST::ArgList.new(RakuAST::StrLiteral.new('boom'))
                   )
                 )
               )

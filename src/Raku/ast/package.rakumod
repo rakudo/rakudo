@@ -699,31 +699,42 @@ class RakuAST::Package
 
     # IMPL-BEGIN asks a package for its type before it visits the name, so a
     # colonpair is brought to BEGIN time here first.
-    method IMPL-EVAL-COLONPAIR(RakuAST::ColonPair $colonpair, RakuAST::Resolver $resolver,
-                               RakuAST::IMPL::QASTContext $context, Mu $Failure) {
+    method IMPL-EVAL-COLONPAIR(
+              RakuAST::ColonPair $colonpair,
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $Failure
+    ) {
         $colonpair.IMPL-BEGIN($resolver, $context);
-        $colonpair.IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW($resolver, $context, $Failure)
+        $colonpair.IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW(
+          $resolver, $context, $Failure
+        )
     }
 
-    method IMPL-SET-PENDING-COLONPAIRS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $pending := $!pending-colonpairs;
-        return Nil unless $pending;
+    method IMPL-SET-PENDING-COLONPAIRS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        if (my $pending := $!pending-colonpairs) {
+            my $type := nqp::decont(self.stubbed-meta-object);
+            my $how := $type.HOW;
+            my $Failure := $resolver.type-from-setting('Failure');
+            for $pending {
+                my $key := $_.key;
+                my $value := self.IMPL-EVAL-COLONPAIR(
+                  $_, $resolver, $context, $Failure
+                );
 
-        my $type := nqp::decont(self.stubbed-meta-object);
-        my $how := $type.HOW;
-        my $Failure := $resolver.type-from-setting('Failure');
-        for $pending {
-            my $key := $_.key;
-            my $value := self.IMPL-EVAL-COLONPAIR($_, $resolver, $context, $Failure);
-            # Another key such as name would call set_name.
-            my str $setter := 'set_' ~ $key;
-            if ($key eq 'ver' || $key eq 'auth' || $key eq 'api')
-              && nqp::can($how, $setter)
-              && !($key eq 'auth' && nqp::eqaddr($value, Nil)) {
-                $how."$setter"($type, $key eq 'auth' ?? $value !! Version.new($value));
+                # Another key such as name would call set_name.
+                my str $setter := 'set_' ~ $key;
+                $how."$setter"(
+                  $type, $key eq 'auth' ?? $value !! Version.new($value)
+                ) if ($key eq 'ver' || $key eq 'auth' || $key eq 'api')
+                  && nqp::can($how,$setter)
+                  && nqp::not_i($key eq 'auth' && nqp::eqaddr($value, Nil));
             }
+            nqp::bindattr(self,RakuAST::Package,'$!pending-colonpairs',Mu);
         }
-        nqp::bindattr(self, RakuAST::Package, '$!pending-colonpairs', Mu);
         Nil
     }
 
@@ -733,10 +744,10 @@ class RakuAST::Package
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $type := self.stubbed-meta-object(:$resolver, :$context);
         {
-            self.IMPL-COMPOSE-TYPE($type, :$resolver, :$context);
             CATCH {
-                nqp::bindattr(self, RakuAST::Package, '$!compose-exception', $_)
+                nqp::bindattr(self,RakuAST::Package,'$!compose-exception',$_)
             }
+            self.IMPL-COMPOSE-TYPE($type, :$resolver, :$context);
         }
         $type
     }
@@ -747,10 +758,13 @@ class RakuAST::Package
     # go out of scope. Without context the MOP falls back to runtime
     # closure accessors; functionally equivalent, slower.
     method IMPL-COMPOSE-TYPE(Mu $type, :$resolver, :$context) {
+
         if nqp::isconcrete($resolver) && nqp::isconcrete($context) {
             my $cs := RakuAST::CompilerServices.new(self, $resolver, $context);
             $type.HOW.compose($type, :compiler_services($cs));
-            nqp::bindattr(self, RakuAST::Package, '$!accessor-qast', $cs.IMPL-GET-QAST);
+            nqp::bindattr(self,RakuAST::Package,'$!accessor-qast',
+              $cs.IMPL-GET-QAST
+            );
             $cs.IMPL-RELEASE;
         }
         else {
@@ -763,7 +777,8 @@ class RakuAST::Package
             # A tree applies block semantics before its parse time. The
             # lexicals made here capture the meta-object, so the declarator
             # is resolved first.
-            self.IMPL-RESOLVE-DECLARATOR($resolver) if nqp::isconcrete($resolver);
+            self.IMPL-RESOLVE-DECLARATOR($resolver)
+              if nqp::isconcrete($resolver);
             self.meta-object-as-body-lexicals('PACKAGE', :$resolver, :$context);
             self.additional-body-lexicals(:$resolver, :$context);
 
@@ -781,21 +796,28 @@ class RakuAST::Package
         my $type-object := self.meta-object;
         $context.ensure-sc($type-object);
         QAST::Stmts.new(
-            QAST::Op.new(:op<call>, self.IMPL-QAST-FRAME-VARIABLE),
-            QAST::WVal.new( :value($type-object) )
+          QAST::Op.new(:op<call>,
+            self.IMPL-QAST-FRAME-VARIABLE
+          ),
+          QAST::WVal.new(:value($type-object))
         )
     }
 
-    method IMPL-QAST-BODY(RakuAST::IMPL::QASTContext $context, str :$blocktype!) {
+    method IMPL-QAST-BODY(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype!
+    ) {
         my $body := $!body.IMPL-QAST-BLOCK($context, :$blocktype);
+
         # Splice in any accessor QAST captured by PRODUCE-META-OBJECT;
         # absent on the degraded compose path. The body's cached block
         # survives a re-formation of an enclosing routine, so this can
         # run against the same block twice and the splice goes in once.
-        if nqp::isconcrete($!accessor-qast) && $!accessor-qast.elems
-            && !$body.ann('accessor-qast-added') {
+        if nqp::isconcrete(my $qast := $!accessor-qast)
+          && $qast.elems
+          && !$body.ann('accessor-qast-added') {
             $body.annotate('accessor-qast-added', 1);
-            $body[0].push($!accessor-qast);
+            nqp::atpos($body,0).push($qast);
         }
         $body
     }
@@ -804,7 +826,10 @@ class RakuAST::Package
         self.compile-time-value
     }
 
-    method IMPL-COMPOSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-COMPOSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # $resolver/$context are mandatory here: this is the first
         # meta-object access for the package and fills the cache. A bare
         # call would cache the degraded compose and starve later callers
@@ -817,19 +842,21 @@ class RakuAST::Package
     # attached. Dropping it from its stash makes a later declaration of the
     # name create a new type, while this compunit still finds it lexically.
     method IMPL-WITHDRAW-FAILED(RakuAST::Resolver $resolver) {
-        return Nil if $!augmented;
-        my $type  := self.stubbed-meta-object;
-        my @parts := nqp::split('::', $type.HOW.name($type));
-        my $final := nqp::pop(@parts);
-        my $pkg   := $resolver.get-global;
-        for @parts {
-            my %stash := $resolver.IMPL-STASH-HASH($pkg);
-            return Nil unless nqp::existskey(%stash, $_);
-            $pkg := nqp::atkey(%stash, $_);
+        unless $!augmented {
+            my $type  := self.stubbed-meta-object;
+            my @parts := nqp::split('::',$type.HOW.name($type));
+            my $final := nqp::pop(@parts);
+            my %stash := $resolver.IMPL-STASH-HASH($resolver.get-global);
+
+            for @parts {
+                %stash := $resolver.IMPL-STASH-HASH(
+                  nqp::ifnull(nqp::atkey(%stash,$_),(return Nil))
+                );
+            }
+
+            nqp::deletekey(%stash,$final)
+              if nqp::eqaddr(nqp::atkey(%stash,$final),$type);
         }
-        my %stash := $resolver.IMPL-STASH-HASH($pkg);
-        nqp::deletekey(%stash, $final)
-          if nqp::eqaddr(nqp::atkey(%stash, $final), $type);
         Nil
     }
 

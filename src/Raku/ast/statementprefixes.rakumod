@@ -610,9 +610,7 @@ class RakuAST::StatementPrefix::Wheneverable
         nqp::bindattr(self,RakuAST::StatementPrefix,'$!blorst',$blorst);
     }
 
-    method attach-target-names() {
-        ['wheneverable']
-    }
+    method attach-target-names() { ['wheneverable'] }
 
     method IMPL-WHENEVER-COUNT() {
         nqp::isconcrete($!whenevers) && nqp::elems($!whenevers)

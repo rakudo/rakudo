@@ -232,10 +232,6 @@ class RakuAST::VarDeclaration::Simple
         'my'
     }
 
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(['my', 'state', 'our', 'has', 'HAS'])
-    }
-
     method is-lexical(--> Bool) {
         # Overridden here because our-scoped variables are really lexical aliases.
         my constant SCOPES := nqp::hash('my', 1, 'state', 1, 'our', 1);
@@ -261,6 +257,8 @@ class RakuAST::VarDeclaration::Simple
     method return-type() {
         self.IMPL-BIND-CONSTRAINT(self.IMPL-OF-TYPE)
     }
+
+    method ALLOWED-SCOPES() { <my state our has HAS> }
 
     method IMPL-IS-RW() { $!is-rw }
 

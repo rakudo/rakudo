@@ -25,8 +25,10 @@ class RakuAST::Label
     }
 
     method default-scope() { 'my' }
-    method allowed-scopes() { ['my'] }
+    method allowed-scopes() { self.IMPL-WRAP-LIST(self.ALLOWED-SCOPES) }
     method lexical-name() { $!name }
+
+    method ALLOWED-SCOPES() { ['my'] }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
         [ RakuAST::Type::Setting.from-identifier('Label') ]

@@ -74,7 +74,7 @@ class RakuAST::Package
         $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::Package,'$!name',$name // RakuAST::Name);
         nqp::bindattr($obj,RakuAST::Package,'$!attribute-type',$attribute-type);
-        nqp::bindattr($obj,RakuAST::Package,'$!how', $how);
+        nqp::bindattr($obj,RakuAST::Package,'$!how',$how);
         nqp::bindattr($obj,RakuAST::Package,'$!declarator-how',$declarator-how);
         nqp::bindattr($obj,RakuAST::Package,'$!repr',$repr // Str);
         nqp::bindattr($obj,RakuAST::Package,'$!augmented',$augmented // False);
@@ -104,8 +104,8 @@ class RakuAST::Package
     # The meta-object the package is made with: the one given as `how`,
     # else the one its declarator stands for, else the default.
     method how() {
-        nqp::eqaddr($!how, NQPMu)
-          ?? nqp::eqaddr($!declarator-how, NQPMu)
+        nqp::eqaddr($!how,NQPMu)
+          ?? nqp::eqaddr($!declarator-how,NQPMu)
             ?? self.default-how
             !! $!declarator-how
           !! $!how
@@ -116,15 +116,15 @@ class RakuAST::Package
     # neither this nor `how` resolves it from the use statements in scope
     # and stands for the default until then. Mu for a package given `how`.
     method declarator-how() {
-        nqp::eqaddr($!how, NQPMu)
-          ?? nqp::eqaddr($!declarator-how, NQPMu)
+        nqp::eqaddr($!how,NQPMu)
+          ?? nqp::eqaddr($!declarator-how,NQPMu)
             ?? self.default-how
             !! $!declarator-how
           !! Mu
     }
 
     method attribute-type() {
-        nqp::eqaddr($!attribute-type, NQPMu) ?? Attribute !! $!attribute-type
+        nqp::eqaddr($!attribute-type,NQPMu) ?? Attribute !! $!attribute-type
     }
 
     # Resolves the meta-object and the attribute type a package built as a
@@ -133,25 +133,32 @@ class RakuAST::Package
     # names is a sorry when none declared it. It must run before anything
     # asks for the meta-object, which is made once.
     method IMPL-RESOLVE-DECLARATOR(RakuAST::Resolver $resolver) {
-        return Nil unless nqp::eqaddr($!declarator-how, NQPMu);
-
-        my str $declarator := self.parsed-declarator;
-        if nqp::eqaddr($!attribute-type, NQPMu) {
-            my $found := $resolver.resolve-exporthow($declarator ~ '-attr');
-            nqp::bindattr(self, RakuAST::Package, '$!attribute-type', $found[0])
-              if $found;
-        }
-
-        if nqp::eqaddr($!how, NQPMu) {
-            my $found := $resolver.resolve-exporthow($declarator);
-            if $found {
-                nqp::bindattr(self, RakuAST::Package, '$!declarator-how', $found[0]);
+        if nqp::eqaddr($!declarator-how,NQPMu) {
+            my str $declarator := self.parsed-declarator;
+            if nqp::eqaddr($!attribute-type,NQPMu) {
+                my $found := $resolver.resolve-exporthow($declarator ~ '-attr');
+                nqp::bindattr(self,RakuAST::Package,
+                  '$!attribute-type',nqp::atpos($found,0)
+                ) if $found;
             }
-            else {
-                nqp::bindattr(self, RakuAST::Package, '$!declarator-how', self.default-how);
-                self.add-sorry: $resolver.build-exception: 'X::Comp::AdHoc',
-                  payload => "Cannot resolve meta-object for $declarator"
-                  if $declarator ne self.declarator;
+
+            if nqp::eqaddr($!how,NQPMu) {
+                my $found := $resolver.resolve-exporthow($declarator);
+                if $found {
+                    nqp::bindattr(self,RakuAST::Package,
+                      '$!declarator-how',nqp::atpos($found,0)
+                    );
+                }
+                else {
+                    nqp::bindattr(self,RakuAST::Package,
+                      '$!declarator-how',self.default-how
+                    );
+                    self.add-sorry(
+                      $resolver.build-exception('X::Comp::AdHoc',
+                        :payload("Cannot resolve meta-object for $declarator")
+                      )
+                    ) if $declarator ne self.declarator;
+                }
             }
         }
         Nil
@@ -178,11 +185,12 @@ class RakuAST::Package
     method dba()         { "package"             }
     method default-how() { Metamodel::PackageHOW }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'augment', 'my', 'our', 'unit']) }
+    method allowed-scopes() {
+        self.IMPL-WRAP-LIST(self.ALLOWED-SCOPES)
+    }
     method default-scope()       { 'our' }
     method can-have-methods()    { False }
     method can-have-attributes() { False }
-    method IMPL-CAN-INTERPRET()  { True }
 
     method parameterization() { Mu }
 
@@ -203,135 +211,178 @@ class RakuAST::Package
     }
 
     method set-repr(Str $repr) {
-        nqp::bindattr(self, RakuAST::Package, '$!repr', $repr);
+        nqp::bindattr(self,RakuAST::Package,'$!repr',$repr);
     }
 
     method set-is-stub(Bool $is-stub) {
-        nqp::bindattr(self, RakuAST::Package, '$!is-stub', $is-stub ?? True !! False);
+        nqp::bindattr(self,RakuAST::Package,
+          '$!is-stub',$is-stub ?? True !! False
+        );
     }
 
     method defuse-stub() {
-        nqp::bindattr(self, RakuAST::Package, '$!stub-defused', True);
+        nqp::bindattr(self,RakuAST::Package,'$!stub-defused',True);
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-CAN-INTERPRET()  { True }
+    method ALLOWED-SCOPES() { <anon augment my our unit> }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-RESOLVE-DECLARATOR($resolver);
         self.IMPL-SET-PENDING-COLONPAIRS($resolver, $context);
 
+        my $name := $!name;
         if $!augmented {
-            if self.name {
-                my $resolved := $resolver.resolve-name(self.name);
+            if $name {
+                my $resolved := $resolver.resolve-name($name);
                 if $resolved {
                     unless $resolved.compile-time-value.HOW.archetypes.augmentable {
-                        self.add-sorry:
-                            $resolver.build-exception: 'X::Syntax::Augment::Illegal',
-                                :package(self.name.canonicalize);
+                        self.add-sorry(
+                          $resolver.build-exception(
+                            'X::Syntax::Augment::Illegal',
+                            :package($name.canonicalize)
+                          )
+                        );
                         $resolver.add-node-with-check-time-problems(self);
                     }
                     self.set-resolution($resolved);
                 }
                 else {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Augment::NoSuchType',
-                            :package(self.name.canonicalize), :package-kind(self.parsed-declarator);
+                    self.add-sorry(
+                      $resolver.build-exception('X::Augment::NoSuchType',
+                        :package($name.canonicalize),
+                        :package-kind(self.parsed-declarator)
+                      )
+                    );
                     $resolver.add-node-with-check-time-problems(self);
                 }
             }
             else {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Anon::Augment',
-                        :package-kind(self.parsed-declarator);
+                self.add-sorry(
+                  $resolver.build-exception('X::Anon::Augment',
+                    :package-kind(self.parsed-declarator)
+                  )
+                );
                 $resolver.add-node-with-check-time-problems(self);
             }
         }
-        elsif $!name {
+        elsif $name {
             my $full-name := self.IMPL-FULL-NAME($resolver);
+
             # First try to find it using the fully qualified name. A bare
             # GLOBAL declaration reduces to an empty name here, which is not a
             # resolvable constant; the illegal-name check reports it later.
             my $resolved := $full-name.is-empty
-                ?? Nil
-                !! $resolver.resolve-name-constant($full-name, :current-scope-only(self.scope eq 'my'));
+              ?? Nil
+              !! $resolver.resolve-name-constant(
+                   $full-name, :current-scope-only(self.scope eq 'my')
+                 );
+
             # If not found try locally using just the declared name
-            $resolved := $resolver.resolve-name-constant($!name, :current-scope-only)
-                unless nqp::isconcrete($resolved);
+            $resolved := $resolver.resolve-name-constant(
+              $name, :current-scope-only
+            ) unless nqp::isconcrete($resolved);
+
             if $resolved {
                 my $meta := $resolved.compile-time-value;
                 my $how  := $meta.HOW;
                 if $how.HOW.name($how) ne 'Metamodel::PackageHOW' {
                     self.defuse-stub;
-                    $resolved.package.defuse-stub if nqp::istype($resolved, RakuAST::Declaration::LexicalPackage);
-                    # Note: this won't find role groups as they are not Composing. That's ok as
-                    # we do not need to re-use the stub's meta object for roles.
-                    if nqp::can($how, 'is_composed') && !$how.is_composed($meta) {
-                        self.set-resolution($resolved);
-                    }
+                    $resolved.package.defuse-stub if nqp::istype(
+                      $resolved,RakuAST::Declaration::LexicalPackage
+                    );
+
+                    # Note: this won't find role groups as they are not
+                    # Composing. That's ok as we do not need to re-use the
+                    # stub's meta object for roles.
+                    self.set-resolution($resolved)
+                      if nqp::can($how,'is_composed')
+                      && !$how.is_composed($meta);
                 }
             }
         }
 
     }
 
-    method attach-target-names() { ['package', 'also'] }
+    method attach-target-names() { <package also> }
 
     method IMPL-GENERATE-LEXICAL-DECLARATION(str $name, Mu $type-object) {
-        $type-object := self.stubbed-meta-object if nqp::eqaddr($type-object, Mu);
-        my $package := RakuAST::Declaration::LexicalPackage.new:
-            :lexical-name($name),
-            :compile-time-value($type-object),
-            :package(self);
-        $package
+        $type-object := self.stubbed-meta-object
+          if nqp::eqaddr($type-object,Mu);
+
+        RakuAST::Declaration::LexicalPackage.new(
+          lexical-name       => $name,
+          compile-time-value => $type-object,
+          package            => self
+        )
     }
 
     method IMPL-FULL-NAME($resolver) {
         my $name := $!name;
         my $current := $resolver.current-package;
         my $full-name := nqp::eqaddr($current,$resolver.get-global)
-            ?? $name.is-global-lookup ?? $name.without-first-part !! $name
-            !! $name.qualified-with(
+          ?? $name.is-global-lookup
+            ?? $name.without-first-part
+            !! $name
+          !! $name.qualified-with(
                 RakuAST::Name.from-identifier-list(
-                  nqp::split('::', $current.HOW.name($current))
+                  nqp::split('::',$current.HOW.name($current))
                 )
-            );
+             );
     }
 
-    method ensure-installed(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method ensure-installed(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless $!installed {
             nqp::bindattr(self, RakuAST::Package, '$!installed', True);
 
             # Install the symbol.
             my str $scope := self.scope;
             $scope := 'our' if $scope eq 'unit';
+
             my $name := $!name;
-            if $name && $name.is-installable {
+            if nqp::isconcrete($name) && $name.is-installable {
+
                 # Require stubs and resolved stub declarations can hand back
                 # the meta-object in a container; naming it through the
                 # container would stamp Scalar's debug name and Stash instead.
                 my $type-object := nqp::decont(
-                    self.stubbed-meta-object(:$resolver, :$context)
+                  self.stubbed-meta-object(:$resolver, :$context)
                 );
                 my $full-name := self.IMPL-FULL-NAME($resolver);
+
                 # A HOW written in Raku receives the name its type is created
                 # with through a Raku signature, which boxes it, and its own
                 # methods read the attribute back expecting a value they can
                 # call methods on. Rename it with the flavour it already holds
                 # rather than always with a raw VM string.
                 my $current-name := $type-object.HOW.name($type-object);
-                my str $full-name-str := $full-name.canonicalize(:colonpairs(0));
+                my str $full-str := $full-name.canonicalize(:colonpairs(0));
+
                 # A package that defines a stub declared in the header of the
                 # package around it keeps the name and place of the stub.
-                unless self.is-resolved && !$!augmented && $current-name ne $full-name-str
-                  && nqp::eqaddr($type-object, nqp::decont(self.resolved-value)) {
+                unless self.is-resolved
+                  && !$!augmented
+                  && $current-name ne $full-str
+                  && nqp::eqaddr(
+                       $type-object,nqp::decont(self.resolved-value)
+                     ) {
                     $type-object.HOW.set_name(
-                        $type-object,
-                        nqp::istype($current-name, Str)
-                          ?? nqp::box_s($full-name-str, Str)
-                          !! $full-name-str
+                      $type-object,
+                      nqp::istype($current-name,Str)
+                        ?? nqp::box_s($full-str, Str)
+                        !! $full-str
                     );
 
                     # Update the Stash's name, too.
-                    nqp::bindattr_s($type-object.WHO, Stash, '$!longname',
-                      $type-object.HOW.name($type-object));
+                    nqp::bindattr_s($type-object.WHO,Stash,
+                      '$!longname',$type-object.HOW.name($type-object)
+                    );
 
                     self.install-in-scope($resolver, $scope, $name, $full-name);
                 }
@@ -341,33 +392,40 @@ class RakuAST::Package
         }
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $body := $!body;
+
         # In case it's the default generated by set-body
-        $!body.to-begin-time($resolver, $context);
+        $body.to-begin-time($resolver, $context);
 
         self.ensure-installed($resolver, $context);
 
         self.IMPL-DOCUMENT-AT-BEGIN;
 
-        # Apply any traits with the body in scope but its meta-object names hidden,
-        # as the body holds what a trait argument declares. While parsing, this
-        # body is a stub and the parser enters the parsed one around this.
+        # Apply any traits with the body in scope but its meta-object names
+        # hidden, as the body holds what a trait argument declares. While
+        # parsing, this body is a stub and the parser enters the parsed one
+        # around this.
         $resolver.push-scope($!body);
-        $!body.IMPL-SET-VISITING-HEADER(1);
+        $body.IMPL-SET-VISITING-HEADER(1);
         self.apply-traits($resolver, $context, self);
-        $!body.IMPL-SET-VISITING-HEADER(0);
-        $resolver.pop-scope();
+        $body.IMPL-SET-VISITING-HEADER(0);
+        $resolver.pop-scope;
 
         # Remember the enclosing parametric role, if any, so that we can
         # register an instantiation lexical with it once the type is composed.
         # We cannot add to the role's body directly here: for the outer role,
-        # $ast.set-body(...) in Raku/Actions.nqp has not yet run, so
-        # self.body still refers to the stub body that will be discarded. The
-        # Role collects the request and applies it during additional-body-lexicals
+        # $ast.set-body(...) in Raku/Actions.nqp has not yet run, so self.body
+        # still refers to the stub body that will be discarded. The Role
+        # collects the request and applies it during additional-body-lexicals
         # (which runs after the body replacement).
         unless nqp::istype(self, RakuAST::Role) {
             my $pad := $resolver.find-attach-target('generics-pad');
-            nqp::bindattr(self, RakuAST::Package, '$!generics-pad', $pad) if $pad;
+            nqp::bindattr(self,RakuAST::Package,'$!generics-pad',$pad)
+              if $pad;
         }
     }
 
@@ -378,13 +436,12 @@ class RakuAST::Package
     # generic, nominal, and non-parametric. Mirrors the filter traditional
     # grammar uses in src/Perl6/Actions.nqp package_def.
     method IMPL-IS-INSTANTIATION-REGISTRABLE(Mu $type) {
-        my $how := $type.HOW;
-        return 0 unless nqp::can($how, 'archetypes');
-        my $archetypes := $how.archetypes($type);
-        $archetypes.generic && $archetypes.nominal
-          && !(nqp::can($archetypes, 'parametric') && $archetypes.parametric)
-            ?? 1
-            !! 0
+        nqp::can((my $how := $type.HOW),'archetypes')
+          && (my $archetypes := $how.archetypes($type)).generic
+          && $archetypes.nominal
+          && nqp::not_i(
+               nqp::can($archetypes,'parametric') && $archetypes.parametric
+             )
     }
 
     # After the package has been composed, if the type ended up archetypally
@@ -395,67 +452,82 @@ class RakuAST::Package
     # RakuAST::Package subclass gets the behavior without its
     # IMPL-COMPOSE override needing to remember.
     method IMPL-MAYBE-REGISTER-INSTANTIATION-LEXICAL() {
-        return Nil unless $!generics-pad;
-        my $type := self.stubbed-meta-object;
-        return Nil unless RakuAST::Package.IMPL-IS-INSTANTIATION-REGISTRABLE($type);
-        my str $ins-name := '!INS_OF_' ~ $type.HOW.name($type);
-        my $decl := RakuAST::VarDeclaration::Implicit::Constant.new(
-            :name($ins-name), :value($type), :scope('my')
-        );
-        $!generics-pad.IMPL-QUEUE-INSTANTIATION-LEXICAL($decl);
+        if $!generics-pad {
+            my $type := self.stubbed-meta-object;
+            $!generics-pad.IMPL-QUEUE-INSTANTIATION-LEXICAL(
+              RakuAST::VarDeclaration::Implicit::Constant.new(
+                scope => 'my',
+                name  => '!INS_OF_' ~ $type.HOW.name($type),
+                value => $type
+              )
+            ) if RakuAST::Package.IMPL-IS-INSTANTIATION-REGISTRABLE($type);
+        }
         Nil
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $name := $!name;
-        if $name && !$name.is-empty && $!name.has-colonpairs {
-            my $colonpairs := $!name.IMPL-UNWRAP-LIST($!name.colonpairs);
-            for $colonpairs {
+        if nqp::isconcrete($name)
+          && !$name.is-empty
+          && $name.has-colonpairs {
+            for self.IMPL-UNWRAP-LIST($name.colonpairs) {
                 my $key := $_.key;
                 if $key ne 'ver' && $key ne 'api' && $key ne 'auth' {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Syntax::' ~ ($!augmented ?? 'Augment' !! 'Type') ~ '::Adverb',
-                            adverb => $key
+                    self.add-sorry(
+                      $resolver.build-exception(
+                        'X::Syntax::'
+                          ~ ($!augmented ?? 'Augment' !! 'Type')
+                          ~ '::Adverb',
+                        adverb => $key
+                      )
+                    );
                 }
                 elsif $!augmented && $key eq 'auth' {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Syntax::Augment::Adverb',
-                            adverb => $key
+                    self.add-sorry(
+                      $resolver.build-exception('X::Syntax::Augment::Adverb',
+                        adverb => $key
+                      )
+                    )
                 }
             }
         }
 
         self.IMPL-COMPOSE-AT-CHECK($resolver, $context);
-        if $!compose-exception {
-            self.add-sorry: $resolver.convert-exception($!compose-exception)
-        }
+        self.add-sorry($resolver.convert-exception($!compose-exception))
+          if $!compose-exception;
 
         self.check-scope($resolver, self.declarator);
 
         self.add-trait-sorries;
         self.add-install-worries;
 
-        if $!is-stub && !$!stub-defused && !$!is-require-stub
-            && !self.stubbed-meta-object.HOW.is_composed(self.stubbed-meta-object)
-            && !nqp::istype(self, RakuAST::Role) # No idea why roles are excempt
-        { # Should be replaced by now
-            self.add-sorry:
-                $resolver.build-exception: 'X::Package::Stubbed',
-                    packages => [$!name.canonicalize];
-        }
+        # Should be replaced by now
+        self.add-sorry(
+          $resolver.build-exception('X::Package::Stubbed',
+             :packages([$!name.canonicalize])
+          )
+        ) if $!is-stub
+          && !$!stub-defused
+          && !$!is-require-stub
+          && !self.stubbed-meta-object.HOW.is_composed(self.stubbed-meta-object)
+          # No idea why roles are excempt
+          && nqp::not_i(nqp::istype(self,RakuAST::Role));
 
-        if self.is-resolved && $!repr {
-            self.add-sorry: $resolver.build-exception: 'X::TooLateForREPR', type => self.stubbed-meta-object;
-        }
+        self.add-sorry(
+          $resolver.build-exception('X::TooLateForREPR',
+            :type(self.stubbed-meta-object)
+          )
+        ) if self.is-resolved && $!repr;
 
         self.IMPL-CHECK-DECLARATIONS($resolver, $context);
     }
 
     # The body holds what the header declares, the lexical fixups of the roles
     # declared there included.
-    method install-extra-declarations(RakuAST::Resolver $resolver) {
-        Nil
-    }
+    method install-extra-declarations(RakuAST::Resolver $resolver) { Nil }
 
     # The block of the body, which evaluating the package calls. Each entry of
     # the block evaluating the package takes a fresh closure of it.
@@ -467,7 +539,7 @@ class RakuAST::Package
     }
 
     method IMPL-SET-IN-HIDDEN-BLOCK() {
-        nqp::bindattr_i(self, RakuAST::Package, '$!in-hidden-block', 1);
+        nqp::bindattr_i(self,RakuAST::Package,'$!in-hidden-block',1);
         Nil
     }
 
@@ -475,38 +547,58 @@ class RakuAST::Package
         my str $name := $!frame-variable;
         if nqp::isnull_s($name) || $name eq '' {
             $name := QAST::Node.unique('!package_frame_');
-            nqp::bindattr_s(self, RakuAST::Package, '$!frame-variable', $name);
+            nqp::bindattr_s(self,RakuAST::Package,'$!frame-variable',$name);
         }
-        my $var := QAST::Var.new(:$name, :scope($!in-hidden-block ?? 'lexical' !! 'local'));
+        my $var := QAST::Var.new(:$name,
+          :scope($!in-hidden-block ?? 'lexical' !! 'local')
+        );
         $var.decl('var') if $decl;
         $var
     }
 
     # The block evaluating the package declares the block of its body, so code
     # that only uses the type of the package still has its body.
-    method IMPL-QAST-DECLS-WHERE-EVALUATED(RakuAST::IMPL::QASTContext $context) {
+    method IMPL-QAST-DECLS-WHERE-EVALUATED(
+      RakuAST::IMPL::QASTContext $context
+    ) {
         QAST::Op.new(:op<bind>,
-          self.IMPL-QAST-FRAME-VARIABLE(:decl), self.IMPL-QAST-FRAME($context))
+          self.IMPL-QAST-FRAME-VARIABLE(:decl),
+          self.IMPL-QAST-FRAME($context)
+        )
     }
 
     # Need to install the package somewhere
-    method install-in-scope(RakuAST::Resolver $resolver, str $scope, RakuAST::Name $name, RakuAST::Name $full-name) {
+    method install-in-scope(
+      RakuAST::Resolver $resolver,
+                    str $scope,
+          RakuAST::Name $name,
+          RakuAST::Name $full-name
+    ) {
         self.IMPL-INSTALL-PACKAGE(
           $resolver, $scope, $name, $resolver.current-package, :meta-object(Mu)
         ) if $scope eq 'my' || $scope eq 'our';
     }
 
     # Declare the lexicals for this type of package
-    method declare-lexicals(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method declare-lexicals(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.meta-object-as-lexicals($resolver, 'PACKAGE', :$context);
         self.meta-object-as-lexicals($resolver, 'CLASS', :$context)
           unless self.declarator eq 'package';
     }
 
     # Helper method to create $?CLASS ::?CLASS and similar
-    method meta-object-as-lexicals(RakuAST::Resolver $resolver, str $root, :$context) {
+    method meta-object-as-lexicals(
+      RakuAST::Resolver  $resolver,
+                    str  $root,
+                        :$context
+    ) {
         for '$?', '::?' {
-            $resolver.declare-lexical(self.implicit-constant($_ ~ $root, :$resolver, :$context));
+            $resolver.declare-lexical(
+              self.implicit-constant($_ ~ $root, :$resolver, :$context)
+            );
         }
     }
 
@@ -523,7 +615,8 @@ class RakuAST::Package
     # Helper method to define an implicit constant for the meta object
     method implicit-constant(str $name, :$resolver, :$context) {
         RakuAST::VarDeclaration::Implicit::Constant.new(
-          :$name, :value(self.stubbed-meta-object(:$resolver, :$context))
+          name  => $name,
+          value => self.stubbed-meta-object(:$resolver, :$context)
         ).IMPL-SET-META-OBJECT-OF-PACKAGE
     }
 
@@ -535,13 +628,17 @@ class RakuAST::Package
             Nil # Will report the error a little later
         }
         else {
+            my $name := $!name;
+
             # Create the type object and return it; this stubs the type.
             # Colonpair values evaluate against $resolver/$context when present.
             my %options;
-            %options<name> := $!name.canonicalize if $!name && $!name.is-installable;
-            %options<repr> := $!repr if $!repr;
-            if $!name {
-                my @colonpairs := $!name.IMPL-UNWRAP-LIST($!name.colonpairs);
+            nqp::bindkey(%options,'name',$name.canonicalize)
+              if nqp::isconcrete($name) && $name.is-installable;
+            nqp::bindkey(%options,'repr',$!repr) if $!repr;
+
+            if $name {
+                my @colonpairs := $name.IMPL-UNWRAP-LIST($name.colonpairs);
                 if nqp::elems(@colonpairs) {
                     my int $has-context :=
                       nqp::isconcrete($resolver) && nqp::isconcrete($context);
@@ -554,35 +651,46 @@ class RakuAST::Package
                         my $value;
                         if $has-context {
                             $value := self.IMPL-EVAL-COLONPAIR(
-                                $_, $resolver, $context, $Failure);
+                              $_, $resolver, $context, $Failure
+                            );
                         }
-                        elsif nqp::istype($_, RakuAST::ColonPair::Variable) {
+                        elsif nqp::istype($_,RakuAST::ColonPair::Variable) {
                             nqp::die("RakuAST::Package.stubbed-meta-object: package with colonpairs `"
-                              ~ $!name.canonicalize
+                              ~ $name.canonicalize
                               ~ "' requires resolver and context, but caller did not pass them");
                         }
                         elsif !$_.IMPL-CAN-INTERPRET {
-                            nqp::push(@pending, $_);
+                            nqp::push(@pending,$_);
                             next;
                         }
                         else {
                             $value := $_.IMPL-EVAL-COLONPAIR-VALUE(
-                                RakuAST::Resolver, RakuAST::IMPL::QASTContext);
+                              RakuAST::Resolver, RakuAST::IMPL::QASTContext
+                            );
                         }
-                        next if $key eq 'auth' && nqp::eqaddr($value, Nil);
-                        $value := Version.new($value) if $key eq 'ver' || $key eq 'api';
-                        %options{$key} := $value;
+
+                        unless $key eq 'auth' && nqp::eqaddr($value,Nil) {
+                            nqp::bindkey(%options,$key,
+                              $key eq 'ver' || $key eq 'api'
+                                ?? Version.new($value)
+                                !! $value
+                            );
+                        }
                     }
-                    nqp::bindattr(self, RakuAST::Package, '$!pending-colonpairs', @pending)
-                      if nqp::elems(@pending);
+                    nqp::bindattr(self,RakuAST::Package,
+                      '$!pending-colonpairs',@pending
+                    ) if nqp::elems(@pending);
                 }
             }
             my $meta-object := self.how.new_type(|%options);
             if $!is-require-stub {
                 my $cont := nqp::create(Scalar);
-                nqp::bindattr($cont, Scalar, '$!value', $meta-object);
-                my $cont-desc := ContainerDescriptor::Untyped.new(:of(Mu), :default(Mu), :!dynamic);
-                nqp::bindattr($cont, Scalar, '$!descriptor', $cont-desc);
+                nqp::bindattr($cont,Scalar,'$!value',$meta-object);
+                nqp::bindattr($cont,Scalar,'$!descriptor',
+                  ContainerDescriptor::Untyped.new(
+                    :of(Mu), :default(Mu), :!dynamic
+                  )
+                );
                 $meta-object := $cont;
             }
             $meta-object
@@ -591,31 +699,42 @@ class RakuAST::Package
 
     # IMPL-BEGIN asks a package for its type before it visits the name, so a
     # colonpair is brought to BEGIN time here first.
-    method IMPL-EVAL-COLONPAIR(RakuAST::ColonPair $colonpair, RakuAST::Resolver $resolver,
-                               RakuAST::IMPL::QASTContext $context, Mu $Failure) {
+    method IMPL-EVAL-COLONPAIR(
+              RakuAST::ColonPair $colonpair,
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $Failure
+    ) {
         $colonpair.IMPL-BEGIN($resolver, $context);
-        $colonpair.IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW($resolver, $context, $Failure)
+        $colonpair.IMPL-EVAL-COLONPAIR-VALUE-OR-RETHROW(
+          $resolver, $context, $Failure
+        )
     }
 
-    method IMPL-SET-PENDING-COLONPAIRS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $pending := $!pending-colonpairs;
-        return Nil unless $pending;
+    method IMPL-SET-PENDING-COLONPAIRS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        if (my $pending := $!pending-colonpairs) {
+            my $type := nqp::decont(self.stubbed-meta-object);
+            my $how := $type.HOW;
+            my $Failure := $resolver.type-from-setting('Failure');
+            for $pending {
+                my $key := $_.key;
+                my $value := self.IMPL-EVAL-COLONPAIR(
+                  $_, $resolver, $context, $Failure
+                );
 
-        my $type := nqp::decont(self.stubbed-meta-object);
-        my $how := $type.HOW;
-        my $Failure := $resolver.type-from-setting('Failure');
-        for $pending {
-            my $key := $_.key;
-            my $value := self.IMPL-EVAL-COLONPAIR($_, $resolver, $context, $Failure);
-            # Another key such as name would call set_name.
-            my str $setter := 'set_' ~ $key;
-            if ($key eq 'ver' || $key eq 'auth' || $key eq 'api')
-              && nqp::can($how, $setter)
-              && !($key eq 'auth' && nqp::eqaddr($value, Nil)) {
-                $how."$setter"($type, $key eq 'auth' ?? $value !! Version.new($value));
+                # Another key such as name would call set_name.
+                my str $setter := 'set_' ~ $key;
+                $how."$setter"(
+                  $type, $key eq 'auth' ?? $value !! Version.new($value)
+                ) if ($key eq 'ver' || $key eq 'auth' || $key eq 'api')
+                  && nqp::can($how,$setter)
+                  && nqp::not_i($key eq 'auth' && nqp::eqaddr($value, Nil));
             }
+            nqp::bindattr(self,RakuAST::Package,'$!pending-colonpairs',Mu);
         }
-        nqp::bindattr(self, RakuAST::Package, '$!pending-colonpairs', Mu);
         Nil
     }
 
@@ -625,10 +744,10 @@ class RakuAST::Package
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $type := self.stubbed-meta-object(:$resolver, :$context);
         {
-            self.IMPL-COMPOSE-TYPE($type, :$resolver, :$context);
             CATCH {
-                nqp::bindattr(self, RakuAST::Package, '$!compose-exception', $_)
+                nqp::bindattr(self,RakuAST::Package,'$!compose-exception',$_)
             }
+            self.IMPL-COMPOSE-TYPE($type, :$resolver, :$context);
         }
         $type
     }
@@ -639,10 +758,13 @@ class RakuAST::Package
     # go out of scope. Without context the MOP falls back to runtime
     # closure accessors; functionally equivalent, slower.
     method IMPL-COMPOSE-TYPE(Mu $type, :$resolver, :$context) {
+
         if nqp::isconcrete($resolver) && nqp::isconcrete($context) {
             my $cs := RakuAST::CompilerServices.new(self, $resolver, $context);
             $type.HOW.compose($type, :compiler_services($cs));
-            nqp::bindattr(self, RakuAST::Package, '$!accessor-qast', $cs.IMPL-GET-QAST);
+            nqp::bindattr(self,RakuAST::Package,'$!accessor-qast',
+              $cs.IMPL-GET-QAST
+            );
             $cs.IMPL-RELEASE;
         }
         else {
@@ -655,7 +777,8 @@ class RakuAST::Package
             # A tree applies block semantics before its parse time. The
             # lexicals made here capture the meta-object, so the declarator
             # is resolved first.
-            self.IMPL-RESOLVE-DECLARATOR($resolver) if nqp::isconcrete($resolver);
+            self.IMPL-RESOLVE-DECLARATOR($resolver)
+              if nqp::isconcrete($resolver);
             self.meta-object-as-body-lexicals('PACKAGE', :$resolver, :$context);
             self.additional-body-lexicals(:$resolver, :$context);
 
@@ -673,21 +796,28 @@ class RakuAST::Package
         my $type-object := self.meta-object;
         $context.ensure-sc($type-object);
         QAST::Stmts.new(
-            QAST::Op.new(:op<call>, self.IMPL-QAST-FRAME-VARIABLE),
-            QAST::WVal.new( :value($type-object) )
+          QAST::Op.new(:op<call>,
+            self.IMPL-QAST-FRAME-VARIABLE
+          ),
+          QAST::WVal.new(:value($type-object))
         )
     }
 
-    method IMPL-QAST-BODY(RakuAST::IMPL::QASTContext $context, str :$blocktype!) {
+    method IMPL-QAST-BODY(
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype!
+    ) {
         my $body := $!body.IMPL-QAST-BLOCK($context, :$blocktype);
+
         # Splice in any accessor QAST captured by PRODUCE-META-OBJECT;
         # absent on the degraded compose path. The body's cached block
         # survives a re-formation of an enclosing routine, so this can
         # run against the same block twice and the splice goes in once.
-        if nqp::isconcrete($!accessor-qast) && $!accessor-qast.elems
-            && !$body.ann('accessor-qast-added') {
+        if nqp::isconcrete(my $qast := $!accessor-qast)
+          && $qast.elems
+          && !$body.ann('accessor-qast-added') {
             $body.annotate('accessor-qast-added', 1);
-            $body[0].push($!accessor-qast);
+            nqp::atpos($body,0).push($qast);
         }
         $body
     }
@@ -696,7 +826,10 @@ class RakuAST::Package
         self.compile-time-value
     }
 
-    method IMPL-COMPOSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-COMPOSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # $resolver/$context are mandatory here: this is the first
         # meta-object access for the package and fills the cache. A bare
         # call would cache the degraded compose and starve later callers
@@ -709,19 +842,21 @@ class RakuAST::Package
     # attached. Dropping it from its stash makes a later declaration of the
     # name create a new type, while this compunit still finds it lexically.
     method IMPL-WITHDRAW-FAILED(RakuAST::Resolver $resolver) {
-        return Nil if $!augmented;
-        my $type  := self.stubbed-meta-object;
-        my @parts := nqp::split('::', $type.HOW.name($type));
-        my $final := nqp::pop(@parts);
-        my $pkg   := $resolver.get-global;
-        for @parts {
-            my %stash := $resolver.IMPL-STASH-HASH($pkg);
-            return Nil unless nqp::existskey(%stash, $_);
-            $pkg := nqp::atkey(%stash, $_);
+        unless $!augmented {
+            my $type  := self.stubbed-meta-object;
+            my @parts := nqp::split('::',$type.HOW.name($type));
+            my $final := nqp::pop(@parts);
+            my %stash := $resolver.IMPL-STASH-HASH($resolver.get-global);
+
+            for @parts {
+                %stash := $resolver.IMPL-STASH-HASH(
+                  nqp::ifnull(nqp::atkey(%stash,$_),(return Nil))
+                );
+            }
+
+            nqp::deletekey(%stash,$final)
+              if nqp::eqaddr(nqp::atkey(%stash,$final),$type);
         }
-        my %stash := $resolver.IMPL-STASH-HASH($pkg);
-        nqp::deletekey(%stash, $final)
-          if nqp::eqaddr(nqp::atkey(%stash, $final), $type);
         Nil
     }
 
@@ -730,8 +865,10 @@ class RakuAST::Package
     # A stub stays uncomposed for the stubbed package check. A pending BEGIN
     # time error leaves the package uncomposed, as the parser does after an
     # error in a package body, so that its compose adds no further error.
-    method IMPL-COMPOSE-AT-CHECK(RakuAST::Resolver $resolver,
-                        RakuAST::IMPL::QASTContext $context) {
+    method IMPL-COMPOSE-AT-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.meta-object(:$resolver, :$context)
           unless $!is-stub || $resolver.deferred-begin-sorries;
         Nil
@@ -740,18 +877,19 @@ class RakuAST::Package
     # Only a type that compose produced gets a $=pod entry. A class stub
     # gets one once its definition composed the type. A role stub gets one
     # as it is, since the role's type stays uncomposed.
-    method IMPL-DOC-META-OBJECT(RakuAST::Resolver $resolver,
-                       RakuAST::IMPL::QASTContext $context) {
+    method IMPL-DOC-META-OBJECT(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-COMPOSE-AT-CHECK($resolver, $context);
         my $type := self.stubbed-meta-object;
-        if $!is-stub {
-            nqp::istype(self, RakuAST::Role) || $type.HOW.is_composed($type)
-              ?? $type
-              !! Mu
-        }
-        else {
-            self.has-meta-object && !$!compose-exception ?? $type !! Mu
-        }
+        $!is-stub
+          ?? nqp::istype(self,RakuAST::Role) || $type.HOW.is_composed($type)
+            ?? $type
+            !! Mu
+          !! self.has-meta-object && !$!compose-exception
+            ?? $type
+            !! Mu
     }
 
     # The body visits the traits, as it holds what they declare.
@@ -796,7 +934,7 @@ class RakuAST::Package::Attachable
         $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::Package,'$!name',$name // RakuAST::Name);
         nqp::bindattr($obj,RakuAST::Package,'$!attribute-type',$attribute-type);
-        nqp::bindattr($obj,RakuAST::Package,'$!how', $how);
+        nqp::bindattr($obj,RakuAST::Package,'$!how',$how);
         nqp::bindattr($obj,RakuAST::Package,'$!declarator-how',$declarator-how);
         nqp::bindattr($obj,RakuAST::Package,'$!repr',$repr // Str);
         nqp::bindattr($obj,RakuAST::Package,'$!augmented',$augmented // False);
@@ -826,23 +964,20 @@ class RakuAST::Package::Attachable
     # Added right away so that BEGIN time code later in the package body
     # can call the method on the type before it is composed.
     method ATTACH-METHOD(RakuAST::Methodish $method) {
-        my $type        := self.stubbed-meta-object;
-        my $how         := $type.HOW;
-        my $name        := $method.name.canonicalize;
-        my $meta-object := $method.meta-object;
+        my str $adder := nqp::istype($method,RakuAST::Method)
+          && $method.private
+          ?? "add_private_method"
+          !! nqp::istype($method,RakuAST::Method)
+            && $method.meta
+            ?? "add_meta_method"
+            !! $method.multiness eq 'multi'
+              ?? "add_multi_method"
+              !! "add_method";
 
-        if nqp::istype($method, RakuAST::Method) && $method.private {
-            $how.add_private_method($type, $name, $meta-object);
-        }
-        elsif nqp::istype($method, RakuAST::Method) && $method.meta {
-            $how.add_meta_method($type, $name, $meta-object);
-        }
-        elsif $method.multiness eq 'multi' {
-            $how.add_multi_method($type, $name, $meta-object);
-        }
-        else {
-            $how.add_method($type, $name, $meta-object);
-        }
+        my $type := self.stubbed-meta-object;
+        $type.HOW."$adder"(
+          $type, $method.name.canonicalize, $method.meta-object
+        );
         Nil
     }
 
@@ -860,10 +995,10 @@ class RakuAST::Package::Attachable
 
     # Stop checking the usages of attributes that were declared
     method PRODUCE-META-ATTACHABLES($type, $how) {
+        my $usages := $!attached-attribute-usages;
         for $!attached-attributes {
-
             # attribute defined means we don't need to check it anymore
-            nqp::deletekey($!attached-attribute-usages, $_.name);
+            nqp::deletekey($usages,$_.name);
 
             # TODO: create method POPULATE here
         }
@@ -878,18 +1013,19 @@ class RakuAST::Role
 {
     has List $.instantiation-lexicals;
     has List $!pending-ins-lexicals;
+
     has RakuAST::LexicalFixup $!fixup;
 
     method declarator()  { "role"                       }
     method default-how() { Metamodel::ParametricRoleHOW }
-    method attach-target-names() { self.IMPL-WRAP-LIST(['package', 'also', 'generics-pad']) }
+    method attach-target-names() { <package also generics-pad> }
 
     # The lexical fixup declares the body in the scope the role is declared
     # in, so evaluating the role gives just its type object.
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $type-object := self.meta-object;
         $context.ensure-sc($type-object);
-        QAST::WVal.new( :value($type-object) )
+        QAST::WVal.new(:value($type-object))
     }
 
     # Called twice: once from Package.new with no real body, then again
@@ -899,14 +1035,19 @@ class RakuAST::Role
         # of the role as the signature.  This allows a role to be selected
         # using ordinary dispatch semantics.  The statement list gets a return
         # value added, so that the role's meta-object and lexpad are returned.
-        nqp::bindattr(self, RakuAST::Role, '$!fixup', RakuAST::LexicalFixup.new(self)) unless $!fixup;
-        unless nqp::defined($!instantiation-lexicals) {
-            nqp::bindattr(self, RakuAST::Role, '$!instantiation-lexicals', []);
-        }
+        nqp::bindattr(self,RakuAST::Role,
+          '$!fixup',RakuAST::LexicalFixup.new(self)
+        ) unless $!fixup;
+
+        nqp::bindattr(self,RakuAST::Role,'$!instantiation-lexicals',[])
+          unless nqp::isconcrete($!instantiation-lexicals);
 
         unless $signature {
-            $signature := $role-body ?? $role-body.signature !! RakuAST::Signature.new;
+            $signature := $role-body
+              ?? $role-body.signature
+              !! RakuAST::Signature.new;
         }
+
         my $body-node := $role-body // RakuAST::RoleBody.new(:$signature);
         $body-node.set-fixup($!fixup);
         $body-node.set-name(self.name);
@@ -923,10 +1064,11 @@ class RakuAST::Role
             }
 
             my $body := $role-body.body;
-            my $resolve-instantiations;
+            my $instantiations;
             $body.statement-list.unshift-statement(
-                $resolve-instantiations := RakuAST::Role::ResolveInstantiations.new(
-                    $!instantiation-lexicals)
+              $instantiations := RakuAST::Role::ResolveInstantiations.new(
+                $!instantiation-lexicals
+              )
             );
 
             $body.statement-list.add-statement(
@@ -934,62 +1076,83 @@ class RakuAST::Role
                 expression => RakuAST::Nqp.new('list',
                   RakuAST::Role::MetaObject.new(self),
                   nqp::elems($!instantiation-lexicals)
-                      ?? RakuAST::Role::TypeEnvVar.new($resolve-instantiations.type-env-var)
-                      !! RakuAST::Nqp.new('curlexpad')
+                    ?? RakuAST::Role::TypeEnvVar.new(
+                         $instantiations.type-env-var
+                       )
+                    !! RakuAST::Nqp.new('curlexpad')
                 )
               )
             );
         }
 
-        nqp::bindattr(self, RakuAST::Package, '$!body', $body-node);
+        nqp::bindattr(self,RakuAST::Package,'$!body',$body-node);
         $body-node.IMPL-SET-HEADER(self);
         Nil
     }
 
     method parameterization() { self.body.signature }
 
-    method declare-lexicals(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method declare-lexicals(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.meta-object-as-lexicals($resolver, 'PACKAGE', :$context);
         self.meta-object-as-lexicals($resolver, 'ROLE', :$context);
 
         for '$?CLASS', '::?CLASS' {
             $resolver.declare-lexical(
-              RakuAST::Type::Capture.from-identifier($_).to-begin-time($resolver, $context)
+              RakuAST::Type::Capture.from-identifier($_).to-begin-time(
+                $resolver, $context
+              )
             );
         }
     }
 
-    method install-in-scope(RakuAST::Resolver $resolver, str $scope, RakuAST::Name $name, RakuAST::Name $full-name) {
+    method install-in-scope(
+      RakuAST::Resolver $resolver,
+                    str $scope,
+          RakuAST::Name $name,
+          RakuAST::Name $full-name
+    ) {
+
         # Look up the group under the name this role installs with: a `my` role
         # is lexical under its simple name, else it is in the package under its
         # qualified name.
         my $lexical  := $scope eq 'my';
         my $found    := $resolver.resolve-name-constant(
-          $lexical ?? $name !! $full-name, :current-scope-only($lexical));
+          $lexical ?? $name !! $full-name,
+          :current-scope-only($lexical)
+        );
         my $existing := $found ?? $found.compile-time-value !! Mu;
+
         # A name resolving only to the setting's symbol is shadowed; one
         # declared in this compilation unit is joined (when it is a role group)
         # or, failing that, a redeclaration.
-        my $from-setting := $found && self.IMPL-SYMBOL-FROM-SETTING($resolver, $full-name, $existing);
+        my $from-setting := $found
+          && self.IMPL-SYMBOL-FROM-SETTING($resolver, $full-name, $existing);
 
+
+        # An existing role group: add ourselves to it. A group created in
+        # this compilation unit is joined even when it lives in a setting
+        # package's WHO and so resolves as a setting symbol. A genuine
+        # setting group is instead shadowed below.
         my $group;
-        if nqp::can($existing.HOW, 'add_possibility')
+        if nqp::can($existing.HOW,'add_possibility')
           && (!$from-setting || $resolver.is-compunit-role-group($existing)) {
-            # An existing role group: add ourselves to it. A group created in
-            # this compilation unit is joined even when it lives in a setting
-            # package's WHO and so resolves as a setting symbol. A genuine
-            # setting group is instead shadowed below.
             $group := $existing;
         }
+
+        # A non-package symbol declared in this compilation unit is a
+        # redeclaration. A plain package or a setting symbol is instead
+        # shadowed by the fresh role group.
         else {
-            # A non-package symbol declared in this compilation unit is a
-            # redeclaration. A plain package or a setting symbol is instead
-            # shadowed by the fresh role group.
             $resolver.panic(
-                $resolver.build-exception('X::Redeclaration', :symbol(self.name.canonicalize))
+              $resolver.build-exception('X::Redeclaration',
+                :symbol(self.name.canonicalize)
+              )
             ) if $found
               && !$from-setting
-              && !nqp::istype($existing.HOW, Metamodel::PackageHOW);
+              && !nqp::istype($existing.HOW,Metamodel::PackageHOW);
 
             my $group-name := $full-name.canonicalize(:colonpairs(0));
             $group := Metamodel::ParametricRoleGroupHOW.new_type(
@@ -1001,6 +1164,7 @@ class RakuAST::Role
               :meta-object($group),
             );
         }
+
         # Add ourselves to the role group
         my $type-object := self.stubbed-meta-object;
         $type-object.HOW.set_group($type-object, $group);
@@ -1011,11 +1175,17 @@ class RakuAST::Role
     # nothing in this compilation unit shadows it. While the setting itself is
     # being compiled there is no outer setting, so its own declarations are not
     # shadowable.
-    method IMPL-SYMBOL-FROM-SETTING(RakuAST::Resolver $resolver, RakuAST::Name $full-name, Mu $symbol) {
+    method IMPL-SYMBOL-FROM-SETTING(
+      RakuAST::Resolver $resolver,
+          RakuAST::Name $full-name,
+                     Mu $symbol
+    ) {
         $*COMPILING_CORE_SETTING
           ?? False
-          !! (my $setting := $resolver.resolve-name-constant-in-setting($full-name))
-               && nqp::eqaddr($setting.compile-time-value, $symbol)
+          !! (my $setting := $resolver.resolve-name-constant-in-setting(
+               $full-name
+             ))
+               && nqp::eqaddr($setting.compile-time-value,$symbol)
     }
 
     method install-extra-declarations(RakuAST::Resolver $resolver) {
@@ -1025,23 +1195,31 @@ class RakuAST::Role
         for self.generated-lexical-declarations {
             $resolver.current-scope.add-generated-lexical-declaration($_);
         }
-        $resolver.current-scope.add-generated-lexical-declaration(self.body.fixup) if self.body.fixup;
+        my $fixup := self.body.fixup;
+        $resolver.current-scope.add-generated-lexical-declaration($fixup)
+          if $fixup;
     }
 
     # The lexical fixup of the role declares its body, which holds its header,
     # so the block evaluating the role declares nothing for it.
-    method IMPL-QAST-DECLS-WHERE-EVALUATED(RakuAST::IMPL::QASTContext $context) {
+    method IMPL-QAST-DECLS-WHERE-EVALUATED(
+      RakuAST::IMPL::QASTContext $context
+    ) {
         QAST::Stmts.new
     }
 
     method additional-body-lexicals(:$resolver, :$context) {
         self.meta-object-as-body-lexicals('ROLE', :$resolver, :$context);
 
+        # $?CONCRETIZATION is actually a run-time symbol because it's being
+        #v initialized when role is getting specialized. But we make it
+        # ?-twigilled to stay in line with $?ROLE, $?CLASS, etc.,
+        # and to reduce pollution of lexcial namespace.
         self.body.add-generated-lexical-declaration(
-            # $?CONCRETIZATION is actually a run-time symbol because it's being initialized when role is
-            # getting specialized. But we make it ?-twigilled to stay in line with $?ROLE, $?CLASS, etc.,
-            # and to reduce pollution of lexcial namespace.
-            RakuAST::VarDeclaration::Implicit::RoleConcretization.new(:name('$?CONCRETIZATION'), :scope('my'))
+          RakuAST::VarDeclaration::Implicit::RoleConcretization.new(
+            scope => 'my',
+            name  => '$?CONCRETIZATION'
+          )
         );
 
         # Flush any instantiation-lexicals that nested generic packages
@@ -1055,7 +1233,7 @@ class RakuAST::Role
                 self.body.add-generated-lexical-declaration($_);
                 self.IMPL-ADD-GENERIC-LEXICAL($_);
             }
-            nqp::bindattr(self, RakuAST::Role, '$!pending-ins-lexicals', Array);
+            nqp::bindattr(self,RakuAST::Role,'$!pending-ins-lexicals',Array);
         }
     }
 
@@ -1069,19 +1247,33 @@ class RakuAST::Role
     # $!instantiation-lexicals and duplicate lexical decls into the
     # role body.
     method IMPL-QUEUE-INSTANTIATION-LEXICAL(Mu $decl) {
-        unless nqp::defined($!pending-ins-lexicals) {
-            nqp::bindattr(self, RakuAST::Role, '$!pending-ins-lexicals', []);
-        }
+        nqp::bindattr(self,RakuAST::Role,'$!pending-ins-lexicals',[])
+          unless nqp::isconcrete($!pending-ins-lexicals);
+
         my str $name := $decl.name;
-        for $!pending-ins-lexicals {
-            return Nil if $_.name eq $name;
+        my $pending  := $!pending-ins-lexicals;
+        my int $n := nqp::elems($pending);
+        my int $i := -1;
+        nqp::until(
+          nqp::iseq_i(++$i,$n)
+            || nqp::iseq_s(nqp::atpos($pending,$i),$name),
+          nqp::null
+        );
+
+        # Not found
+        if nqp::iseq_i($i,$n) {
+            my $lexicals := $!instantiation-lexicals;
+            $n := nqp::elems($lexicals);
+            $i := -1;
+            nqp::until(
+              nqp::iseq_i(++$i,$n)
+                || nqp::iseq_s(nqp::atpos($lexicals,$i),$name),
+              nqp::null
+            );
+
+            # Still not found, so add
+            nqp::push($pending,$decl) if nqp::iseq_i($i,$n);
         }
-        if $!instantiation-lexicals {
-            for $!instantiation-lexicals {
-                return Nil if $_.name eq $name;
-            }
-        }
-        nqp::push($!pending-ins-lexicals, $decl);
         Nil
     }
 
@@ -1089,32 +1281,38 @@ class RakuAST::Role
         my $type := self.stubbed-meta-object(:$resolver, :$context);
 
         unless self.is-stub {
+            CATCH {
+                nqp::bindattr(self,RakuAST::Package,'$!compose-exception',$_)
+            }
             my $how := $type.HOW;
             self.PRODUCE-META-ATTACHABLES($type, $how);
-            $how.set_body_block($type, self.body.meta-object(:$resolver, :$context));
+            $how.set_body_block(
+              $type, self.body.meta-object(:$resolver, :$context)
+            );
             self.IMPL-COMPOSE-TYPE($type, :$resolver, :$context);
-            CATCH {
-                nqp::bindattr(self, RakuAST::Package, '$!compose-exception', $_)
-            }
             my $group :=
-              nqp::getattr(self, RakuAST::Package::Attachable, '$!role-group');
-            $group.HOW.add_possibility($group, $type) unless $group =:= Mu;
+              nqp::getattr(self,RakuAST::Package::Attachable,'$!role-group');
+            $group.HOW.add_possibility($group, $type)
+              unless nqp::eqaddr($group,Mu);
         }
 
         $type
     }
 
     method IMPL-ADD-GENERIC-LEXICAL(Mu $lexical) {
-        unless nqp::defined($!instantiation-lexicals) {
-            nqp::bindattr(self, RakuAST::Role, '$!instantiation-lexicals', []);
-        }
-        nqp::push($!instantiation-lexicals, $lexical);
+        nqp::bindattr(self,RakuAST::Role, '$!instantiation-lexicals', [])
+          unless nqp::isconcrete($!instantiation-lexicals);
+        nqp::push($!instantiation-lexicals,$lexical);
     }
 
-    method IMPL-COMPOSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-COMPOSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # See Package.IMPL-COMPOSE; $resolver/$context are mandatory and
         # the first meta-object access fills the cache.
         self.meta-object(:$resolver, :$context);
+
         # The body compiles here ahead of the unit, so a heredoc in it that
         # awaits its text holds that back until the line ends.
         my $body := self.body;
@@ -1135,12 +1333,16 @@ class RakuAST::Role::ResolveInstantiations
   is RakuAST::Statement
 {
     has List $.instantiation-lexicals;
-    has str $.type-env-var;
+    has str  $.type-env-var;
 
     method new(@instantiation-lexicals) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Role::ResolveInstantiations, '$!instantiation-lexicals', @instantiation-lexicals);
-        nqp::bindattr_s($obj, RakuAST::Role::ResolveInstantiations, '$!type-env-var', QAST::Node.unique('__typeenv_'));
+        nqp::bindattr($obj,RakuAST::Role::ResolveInstantiations,
+          '$!instantiation-lexicals',@instantiation-lexicals
+        );
+        nqp::bindattr_s($obj,RakuAST::Role::ResolveInstantiations,
+          '$!type-env-var',QAST::Node.unique('__typeenv_')
+        );
         $obj
     }
 
@@ -1148,18 +1350,20 @@ class RakuAST::Role::ResolveInstantiations
         if nqp::elems($!instantiation-lexicals) {
             my @names;
             for $!instantiation-lexicals {
-                nqp::push(@names, $_.lexical-name);
+                nqp::push(@names,$_.lexical-name);
             }
             $context.ensure-sc(@names);
-            QAST::Op.new( :op<bind>,
-                QAST::Var.new( :name($!type-env-var), :scope<local>, :decl<var> ),
-                QAST::Op.new( :op<callmethod>, :name<resolve_instantiations>,
-                    QAST::Op.new( :op<how>,
-                        QAST::Var.new( :name<::?ROLE>, :scope<lexical> ) ),
-                    QAST::Var.new( :name<::?ROLE>, :scope<lexical> ),
-                    QAST::Op.new( :op<curlexpad> ),
-                    QAST::WVal.new( :value(@names) )
-                ))
+            QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name($!type-env-var), :scope<local>, :decl<var>),
+              QAST::Op.new(:op<callmethod>, :name<resolve_instantiations>,
+                QAST::Op.new(:op<how>,
+                  QAST::Var.new(:name<::?ROLE>, :scope<lexical>)
+                ),
+                QAST::Var.new(:name<::?ROLE>, :scope<lexical>),
+                QAST::Op.new(:op<curlexpad> ),
+                QAST::WVal.new(:value(@names))
+              )
+            )
         }
         else {
             QAST::Op.new(:op<null>)
@@ -1177,7 +1381,7 @@ class RakuAST::Role::MetaObject
 
     method new(RakuAST::Role $role) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Role::MetaObject, '$!role', $role);
+        nqp::bindattr($obj,RakuAST::Role::MetaObject,'$!role',$role);
         $obj
     }
 
@@ -1195,12 +1399,14 @@ class RakuAST::Role::TypeEnvVar
 
     method new(str $type-env-var) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Role::TypeEnvVar, '$!type-env-var', $type-env-var);
+        nqp::bindattr_s($obj,RakuAST::Role::TypeEnvVar,
+          '$!type-env-var',$type-env-var
+        );
         $obj
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-      QAST::Var.new( :name($!type-env-var), :scope<local> )
+      QAST::Var.new(:name($!type-env-var), :scope<local>)
     }
 }
 
@@ -1216,11 +1422,11 @@ class RakuAST::Class
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $type := self.stubbed-meta-object(:$resolver, :$context);
         {
+            CATCH {
+                nqp::bindattr(self,RakuAST::Package,'$!compose-exception',$_)
+            }
             self.PRODUCE-META-ATTACHABLES($type, $type.HOW);
             self.IMPL-COMPOSE-TYPE($type, :$resolver, :$context);
-            CATCH {
-                nqp::bindattr(self, RakuAST::Package, '$!compose-exception', $_)
-            }
         }
         $type
     }
@@ -1239,7 +1445,9 @@ class RakuAST::Grammar
       RakuAST::Resolver          $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        nqp::findmethod(RakuAST::Class, 'PERFORM-CHECK')(self, $resolver, $context);
+        nqp::findmethod(RakuAST::Class,'PERFORM-CHECK')(
+          self, $resolver, $context
+        );
         True;
     }
 }
@@ -1253,7 +1461,10 @@ class RakuAST::Module
     method declarator()  { "module"              }
     method default-how() { Metamodel::ModuleHOW  }
 
-    method declare-lexicals(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method declare-lexicals(
+      RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.meta-object-as-lexicals($resolver, 'PACKAGE', :$context);
         self.meta-object-as-lexicals($resolver, 'MODULE', :$context);
     }
@@ -1286,40 +1497,56 @@ class RakuAST::Native
 # For generating accessors
 class RakuAST::CompilerServices
 {
-    has RakuAST::Package $!package;
-    has RakuAST::Resolver $!resolver;
+    has RakuAST::Package           $!package;
+    has RakuAST::Resolver          $!resolver;
     has RakuAST::IMPL::QASTContext $!context;
-    has QAST::Stmts $!qast;
+    has QAST::Stmts                $!qast;
 
     # The one signature the package's accessors share, made from the
     # first accessor's own.
     has Mu $!acc-sig;
 
-    method new(RakuAST::Package $package, RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method new(
+                RakuAST::Package $package,
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::CompilerServices, '$!package', $package);
-        nqp::bindattr($obj, RakuAST::CompilerServices, '$!resolver', $resolver);
-        nqp::bindattr($obj, RakuAST::CompilerServices, '$!context', $context);
-        nqp::bindattr($obj, RakuAST::CompilerServices, '$!qast', QAST::Stmts.new);
+        nqp::bindattr($obj,RakuAST::CompilerServices,'$!package',$package);
+        nqp::bindattr($obj,RakuAST::CompilerServices,'$!resolver',$resolver);
+        nqp::bindattr($obj,RakuAST::CompilerServices,'$!context',$context);
+        nqp::bindattr($obj,RakuAST::CompilerServices,'$!qast',QAST::Stmts.new);
         $obj
     }
 
-    method generate_accessor(str $meth_name, $package_type, str $attr_name, Mu $type, int $rw) {
+    method generate_accessor(
+      str $meth_name,
+          $package_type,
+      str $attr_name,
+       Mu $type,
+      int $rw
+    ) {
+        my $resolver := $!resolver;
+        my $context  := $!context;
+
         my $accessor := RakuAST::Method::AttributeAccessor.new(
-            :name(RakuAST::Name.from-identifier($meth_name)),
-            :attr-name($attr_name),
-            :type($type),
-            :package-type($package_type),
-            :rw($rw),
+         name         => RakuAST::Name.from-identifier($meth_name),
+         attr-name    => $attr_name,
+         type         => $type,
+         package-type => $package_type,
+         rw           => $rw
         );
-        $!resolver.push-scope($!package);
-        $!resolver.push-scope($accessor);
+
+        $resolver.push-scope($!package);
+        $resolver.push-scope($accessor);
+
         # No check time: the accessor is fully synthetic, with no user
         # code a check could diagnose.
-        $accessor.to-begin-time($!resolver, $!context);
-        $!resolver.pop-scope();
-        $!resolver.pop-scope();
-        $!qast.push: $accessor.IMPL-QAST-BLOCK($!context);
+        $accessor.to-begin-time($resolver, $context);
+        $resolver.pop-scope;
+        $resolver.pop-scope;
+
+        $!qast.push($accessor.IMPL-QAST-BLOCK($context));
         my $code := $accessor.meta-object;
 
         # The package's accessors share one signature, with a definite
@@ -1330,17 +1557,22 @@ class RakuAST::CompilerServices
         # type object invocant reaches the body, where the attribute
         # access dies. Mirrors what the legacy frontend installs.
         if nqp::isconcrete($!acc-sig) {
-            nqp::bindattr($code, Code, '$!signature', $!acc-sig);
+            nqp::bindattr($code,Code,'$!signature',$!acc-sig);
         }
         else {
-            my $sig := nqp::getattr($code, Code, '$!signature');
+            my $sig      := nqp::getattr($code,Code,'$!signature');
             my $definite := Metamodel::DefiniteHOW.new_type(
-                :base_type($package_type), :definite(True));
-            $!context.ensure-sc($definite);
+              :base_type($package_type), :definite
+            );
+            $context.ensure-sc($definite);
+
             nqp::bindattr(
-                nqp::atpos(nqp::getattr($sig, Signature, '@!params'), 0),
-                Parameter, '$!type', $definite);
-            nqp::bindattr(self, RakuAST::CompilerServices, '$!acc-sig', $sig);
+              nqp::atpos(nqp::getattr($sig,Signature,'@!params'),0),
+              Parameter,
+              '$!type',
+              $definite
+            );
+            nqp::bindattr(self,RakuAST::CompilerServices,'$!acc-sig',$sig);
         }
         $code
     }
@@ -1351,12 +1583,12 @@ class RakuAST::CompilerServices
     # resolve, which during the setting build means the symbol's
     # declaration has not compiled yet.
     method IMPL-SETTING-VALUE(RakuAST::Name $name) {
-        my $found := $!resolver.resolve-name-constant-in-setting($name);
-        $found := $!resolver.resolve-name-constant($name)
-            unless nqp::isconcrete($found);
-        nqp::isconcrete($found) && nqp::can($found, 'compile-time-value')
-            ?? $found.compile-time-value
-            !! nqp::null
+        my $found := $!resolver.resolve-name-constant-in-setting($name)
+          // $!resolver.resolve-name-constant($name);
+
+        nqp::isconcrete($found) && nqp::can($found,'compile-time-value')
+          ?? $found.compile-time-value
+          !! nqp::null
     }
 
     # Compile the build plan into a POPULATE method for the composing
@@ -1451,41 +1683,53 @@ class RakuAST::CompilerServices
             :$X-Attribute-Required,
             :$return-routine,
         );
+        my $package  := $!package;
+        my $resolver := $!resolver;
+        my $context  := $!context;
+
         # The package node's own origin is not attached until its parse
         # action finishes, which is after composition, so the body's
         # origin supplies the file and line.
-        my $origin := $!package.body.origin;
-        $origin := $!package.origin unless nqp::isconcrete($origin);
+        my $origin := $package.body.origin // $package.origin;
         $executor.set-origin($origin) if nqp::isconcrete($origin);
-        $!resolver.push-scope($!package);
-        $!resolver.push-scope($executor);
+
+        $resolver.push-scope($package);
+        $resolver.push-scope($executor);
+
         # No check time: the method is fully synthetic, with no user
         # code a check could diagnose.
-        $executor.to-begin-time($!resolver, $!context);
-        $!resolver.pop-scope();
-        $!resolver.pop-scope();
-        $!qast.push: $executor.IMPL-QAST-BLOCK($!context);
+        $executor.to-begin-time($resolver, $context);
+        $resolver.pop-scope();
+        $resolver.pop-scope();
+        $!qast.push: $executor.IMPL-QAST-BLOCK($context);
         my $code := $executor.meta-object;
 
         # The block binds the invocant raw, so the definite type on
         # the signature informs introspection and derivation, not a
         # run time check. Mirrors what the legacy frontend installs.
         my $definite := Metamodel::DefiniteHOW.new_type(
-            :base_type($invocant-base), :definite(True));
+          :base_type($invocant-base), :definite
+        );
         $!context.ensure-sc($definite);
         nqp::bindattr(
-            nqp::atpos(nqp::getattr(
-                nqp::getattr($code, Code, '$!signature'),
-                Signature, '@!params'), 0),
-            Parameter, '$!type', $definite);
+          nqp::atpos(
+            nqp::getattr(
+              nqp::getattr($code,Code,'$!signature'),
+              Signature,'@!params'
+            ),
+            0
+          ),
+          Parameter,'$!type',$definite
+        );
 
         # Keep the generated frames out of user backtraces, as the
         # legacy frontend does. Cosmetic, so a setting build point
         # where the trait does not resolve yet just skips it.
         my $trait-mod-is := self.IMPL-SETTING-VALUE(
-            RakuAST::Name.from-identifier('&trait_mod:<is>'));
+          RakuAST::Name.from-identifier('&trait_mod:<is>')
+        );
         $trait-mod-is($code, :hidden-from-backtrace)
-            unless nqp::isnull($trait-mod-is);
+          unless nqp::isnull($trait-mod-is);
 
         $code
     }
@@ -1505,11 +1749,17 @@ class RakuAST::CompilerServices
     # serialized output. The resolver reaches the setting context,
     # which cannot be serialized.
     method IMPL-RELEASE() {
-        nqp::bindattr(self, RakuAST::CompilerServices, '$!package', RakuAST::Package);
-        nqp::bindattr(self, RakuAST::CompilerServices, '$!resolver', RakuAST::Resolver);
-        nqp::bindattr(self, RakuAST::CompilerServices, '$!context', RakuAST::IMPL::QASTContext);
-        nqp::bindattr(self, RakuAST::CompilerServices, '$!qast', QAST::Stmts);
-        nqp::bindattr(self, RakuAST::CompilerServices, '$!acc-sig', Mu);
+        nqp::bindattr(self,RakuAST::CompilerServices,
+          '$!package',RakuAST::Package
+        );
+        nqp::bindattr(self,RakuAST::CompilerServices,
+          '$!resolver',RakuAST::Resolver
+        );
+        nqp::bindattr(self,RakuAST::CompilerServices,
+          '$!context',RakuAST::IMPL::QASTContext
+        );
+        nqp::bindattr(self,RakuAST::CompilerServices,'$!qast',QAST::Stmts);
+        nqp::bindattr(self,RakuAST::CompilerServices,'$!acc-sig',Mu);
         Nil
     }
 }

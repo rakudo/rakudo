@@ -360,9 +360,7 @@ class RakuAST::CompUnit
           !! Mu
     }
 
-    method attach-target-names() {
-        self.IMPL-WRAP-LIST(['compunit'])
-    }
+    method attach-target-names() { ['compunit'] }
 
     method set-explicit-ctxsave() {
         nqp::bindattr_i(self, RakuAST::CompUnit, '$!explicit-ctxsave', 1);

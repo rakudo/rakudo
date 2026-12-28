@@ -4829,10 +4829,6 @@ class RakuAST::Sub
         self.name ?? 'my' !! 'anon'
     }
 
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(<my anon our unit>)
-    }
-
     method get-boundary-sink-propagator() {
         $!body.statement-list
     }
@@ -4854,6 +4850,8 @@ class RakuAST::Sub
              )
           && nqp::istype($first.expression,RakuAST::Stub)
     }
+
+    method ALLOWED-SCOPES() { <my anon our unit> }
 
     # Return operator type if Routine is really a Sub that looks like
     # an operator by name, or the empty string if it's not an operator
@@ -5146,9 +5144,7 @@ class RakuAST::Methodish
 
     method default-scope() { self.name ?? 'has' !! 'anon' }
 
-    method allowed-scopes() {
-        self.IMPL-WRAP-LIST(<has my anon our>)
-    }
+    method ALLOWED-SCOPES() { <has my anon our> }
 
     # A method the metamodel generates while composing is added by the
     # metamodel, so it must not also attach to its package.

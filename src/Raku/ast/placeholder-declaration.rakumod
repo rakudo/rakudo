@@ -19,7 +19,7 @@ class RakuAST::VarDeclaration::Placeholder
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { ['my'] }
+    method ALLOWED-SCOPES() { ['my'] }
 
     method generate-lookup() {
         my $lookup := RakuAST::Var::Lexical.new(self.lexical-name);

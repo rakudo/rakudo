@@ -74,7 +74,7 @@ class RakuAST::Package
         $obj.set-scope($scope);
         nqp::bindattr($obj,RakuAST::Package,'$!name',$name // RakuAST::Name);
         nqp::bindattr($obj,RakuAST::Package,'$!attribute-type',$attribute-type);
-        nqp::bindattr($obj,RakuAST::Package,'$!how', $how);
+        nqp::bindattr($obj,RakuAST::Package,'$!how',$how);
         nqp::bindattr($obj,RakuAST::Package,'$!declarator-how',$declarator-how);
         nqp::bindattr($obj,RakuAST::Package,'$!repr',$repr // Str);
         nqp::bindattr($obj,RakuAST::Package,'$!augmented',$augmented // False);
@@ -104,8 +104,8 @@ class RakuAST::Package
     # The meta-object the package is made with: the one given as `how`,
     # else the one its declarator stands for, else the default.
     method how() {
-        nqp::eqaddr($!how, NQPMu)
-          ?? nqp::eqaddr($!declarator-how, NQPMu)
+        nqp::eqaddr($!how,NQPMu)
+          ?? nqp::eqaddr($!declarator-how,NQPMu)
             ?? self.default-how
             !! $!declarator-how
           !! $!how
@@ -116,15 +116,15 @@ class RakuAST::Package
     # neither this nor `how` resolves it from the use statements in scope
     # and stands for the default until then. Mu for a package given `how`.
     method declarator-how() {
-        nqp::eqaddr($!how, NQPMu)
-          ?? nqp::eqaddr($!declarator-how, NQPMu)
+        nqp::eqaddr($!how,NQPMu)
+          ?? nqp::eqaddr($!declarator-how,NQPMu)
             ?? self.default-how
             !! $!declarator-how
           !! Mu
     }
 
     method attribute-type() {
-        nqp::eqaddr($!attribute-type, NQPMu) ?? Attribute !! $!attribute-type
+        nqp::eqaddr($!attribute-type,NQPMu) ?? Attribute !! $!attribute-type
     }
 
     # Resolves the meta-object and the attribute type a package built as a
@@ -133,25 +133,32 @@ class RakuAST::Package
     # names is a sorry when none declared it. It must run before anything
     # asks for the meta-object, which is made once.
     method IMPL-RESOLVE-DECLARATOR(RakuAST::Resolver $resolver) {
-        return Nil unless nqp::eqaddr($!declarator-how, NQPMu);
-
-        my str $declarator := self.parsed-declarator;
-        if nqp::eqaddr($!attribute-type, NQPMu) {
-            my $found := $resolver.resolve-exporthow($declarator ~ '-attr');
-            nqp::bindattr(self, RakuAST::Package, '$!attribute-type', $found[0])
-              if $found;
-        }
-
-        if nqp::eqaddr($!how, NQPMu) {
-            my $found := $resolver.resolve-exporthow($declarator);
-            if $found {
-                nqp::bindattr(self, RakuAST::Package, '$!declarator-how', $found[0]);
+        if nqp::eqaddr($!declarator-how,NQPMu) {
+            my str $declarator := self.parsed-declarator;
+            if nqp::eqaddr($!attribute-type,NQPMu) {
+                my $found := $resolver.resolve-exporthow($declarator ~ '-attr');
+                nqp::bindattr(self,RakuAST::Package,
+                  '$!attribute-type',nqp::atpos($found,0)
+                ) if $found;
             }
-            else {
-                nqp::bindattr(self, RakuAST::Package, '$!declarator-how', self.default-how);
-                self.add-sorry: $resolver.build-exception: 'X::Comp::AdHoc',
-                  payload => "Cannot resolve meta-object for $declarator"
-                  if $declarator ne self.declarator;
+
+            if nqp::eqaddr($!how,NQPMu) {
+                my $found := $resolver.resolve-exporthow($declarator);
+                if $found {
+                    nqp::bindattr(self,RakuAST::Package,
+                      '$!declarator-how',nqp::atpos($found,0)
+                    );
+                }
+                else {
+                    nqp::bindattr(self,RakuAST::Package,
+                      '$!declarator-how',self.default-how
+                    );
+                    self.add-sorry(
+                      $resolver.build-exception('X::Comp::AdHoc',
+                        :payload("Cannot resolve meta-object for $declarator")
+                      )
+                    ) if $declarator ne self.declarator;
+                }
             }
         }
         Nil
@@ -178,11 +185,12 @@ class RakuAST::Package
     method dba()         { "package"             }
     method default-how() { Metamodel::PackageHOW }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['anon', 'augment', 'my', 'our', 'unit']) }
+    method allowed-scopes() {
+        self.IMPL-WRAP-LIST(self.ALLOWED-SCOPES)
+    }
     method default-scope()       { 'our' }
     method can-have-methods()    { False }
     method can-have-attributes() { False }
-    method IMPL-CAN-INTERPRET()  { True }
 
     method parameterization() { Mu }
 
@@ -203,135 +211,178 @@ class RakuAST::Package
     }
 
     method set-repr(Str $repr) {
-        nqp::bindattr(self, RakuAST::Package, '$!repr', $repr);
+        nqp::bindattr(self,RakuAST::Package,'$!repr',$repr);
     }
 
     method set-is-stub(Bool $is-stub) {
-        nqp::bindattr(self, RakuAST::Package, '$!is-stub', $is-stub ?? True !! False);
+        nqp::bindattr(self,RakuAST::Package,
+          '$!is-stub',$is-stub ?? True !! False
+        );
     }
 
     method defuse-stub() {
-        nqp::bindattr(self, RakuAST::Package, '$!stub-defused', True);
+        nqp::bindattr(self,RakuAST::Package,'$!stub-defused',True);
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-CAN-INTERPRET()  { True }
+    method ALLOWED-SCOPES() { <anon augment my our unit> }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.IMPL-RESOLVE-DECLARATOR($resolver);
         self.IMPL-SET-PENDING-COLONPAIRS($resolver, $context);
 
+        my $name := $!name;
         if $!augmented {
-            if self.name {
-                my $resolved := $resolver.resolve-name(self.name);
+            if $name {
+                my $resolved := $resolver.resolve-name($name);
                 if $resolved {
                     unless $resolved.compile-time-value.HOW.archetypes.augmentable {
-                        self.add-sorry:
-                            $resolver.build-exception: 'X::Syntax::Augment::Illegal',
-                                :package(self.name.canonicalize);
+                        self.add-sorry(
+                          $resolver.build-exception(
+                            'X::Syntax::Augment::Illegal',
+                            :package($name.canonicalize)
+                          )
+                        );
                         $resolver.add-node-with-check-time-problems(self);
                     }
                     self.set-resolution($resolved);
                 }
                 else {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::Augment::NoSuchType',
-                            :package(self.name.canonicalize), :package-kind(self.parsed-declarator);
+                    self.add-sorry(
+                      $resolver.build-exception('X::Augment::NoSuchType',
+                        :package($name.canonicalize),
+                        :package-kind(self.parsed-declarator)
+                      )
+                    );
                     $resolver.add-node-with-check-time-problems(self);
                 }
             }
             else {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Anon::Augment',
-                        :package-kind(self.parsed-declarator);
+                self.add-sorry(
+                  $resolver.build-exception('X::Anon::Augment',
+                    :package-kind(self.parsed-declarator)
+                  )
+                );
                 $resolver.add-node-with-check-time-problems(self);
             }
         }
-        elsif $!name {
+        elsif $name {
             my $full-name := self.IMPL-FULL-NAME($resolver);
+
             # First try to find it using the fully qualified name. A bare
             # GLOBAL declaration reduces to an empty name here, which is not a
             # resolvable constant; the illegal-name check reports it later.
             my $resolved := $full-name.is-empty
-                ?? Nil
-                !! $resolver.resolve-name-constant($full-name, :current-scope-only(self.scope eq 'my'));
+              ?? Nil
+              !! $resolver.resolve-name-constant(
+                   $full-name, :current-scope-only(self.scope eq 'my')
+                 );
+
             # If not found try locally using just the declared name
-            $resolved := $resolver.resolve-name-constant($!name, :current-scope-only)
-                unless nqp::isconcrete($resolved);
+            $resolved := $resolver.resolve-name-constant(
+              $name, :current-scope-only
+            ) unless nqp::isconcrete($resolved);
+
             if $resolved {
                 my $meta := $resolved.compile-time-value;
                 my $how  := $meta.HOW;
                 if $how.HOW.name($how) ne 'Metamodel::PackageHOW' {
                     self.defuse-stub;
-                    $resolved.package.defuse-stub if nqp::istype($resolved, RakuAST::Declaration::LexicalPackage);
-                    # Note: this won't find role groups as they are not Composing. That's ok as
-                    # we do not need to re-use the stub's meta object for roles.
-                    if nqp::can($how, 'is_composed') && !$how.is_composed($meta) {
-                        self.set-resolution($resolved);
-                    }
+                    $resolved.package.defuse-stub if nqp::istype(
+                      $resolved,RakuAST::Declaration::LexicalPackage
+                    );
+
+                    # Note: this won't find role groups as they are not
+                    # Composing. That's ok as we do not need to re-use the
+                    # stub's meta object for roles.
+                    self.set-resolution($resolved)
+                      if nqp::can($how,'is_composed')
+                      && !$how.is_composed($meta);
                 }
             }
         }
 
     }
 
-    method attach-target-names() { ['package', 'also'] }
+    method attach-target-names() { <package also> }
 
     method IMPL-GENERATE-LEXICAL-DECLARATION(str $name, Mu $type-object) {
-        $type-object := self.stubbed-meta-object if nqp::eqaddr($type-object, Mu);
-        my $package := RakuAST::Declaration::LexicalPackage.new:
-            :lexical-name($name),
-            :compile-time-value($type-object),
-            :package(self);
-        $package
+        $type-object := self.stubbed-meta-object
+          if nqp::eqaddr($type-object,Mu);
+
+        RakuAST::Declaration::LexicalPackage.new(
+          lexical-name       => $name,
+          compile-time-value => $type-object,
+          package            => self
+        )
     }
 
     method IMPL-FULL-NAME($resolver) {
         my $name := $!name;
         my $current := $resolver.current-package;
         my $full-name := nqp::eqaddr($current,$resolver.get-global)
-            ?? $name.is-global-lookup ?? $name.without-first-part !! $name
-            !! $name.qualified-with(
+          ?? $name.is-global-lookup
+            ?? $name.without-first-part
+            !! $name
+          !! $name.qualified-with(
                 RakuAST::Name.from-identifier-list(
-                  nqp::split('::', $current.HOW.name($current))
+                  nqp::split('::',$current.HOW.name($current))
                 )
-            );
+             );
     }
 
-    method ensure-installed(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method ensure-installed(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless $!installed {
             nqp::bindattr(self, RakuAST::Package, '$!installed', True);
 
             # Install the symbol.
             my str $scope := self.scope;
             $scope := 'our' if $scope eq 'unit';
+
             my $name := $!name;
-            if $name && $name.is-installable {
+            if nqp::isconcrete($name) && $name.is-installable {
+
                 # Require stubs and resolved stub declarations can hand back
                 # the meta-object in a container; naming it through the
                 # container would stamp Scalar's debug name and Stash instead.
                 my $type-object := nqp::decont(
-                    self.stubbed-meta-object(:$resolver, :$context)
+                  self.stubbed-meta-object(:$resolver, :$context)
                 );
                 my $full-name := self.IMPL-FULL-NAME($resolver);
+
                 # A HOW written in Raku receives the name its type is created
                 # with through a Raku signature, which boxes it, and its own
                 # methods read the attribute back expecting a value they can
                 # call methods on. Rename it with the flavour it already holds
                 # rather than always with a raw VM string.
                 my $current-name := $type-object.HOW.name($type-object);
-                my str $full-name-str := $full-name.canonicalize(:colonpairs(0));
+                my str $full-str := $full-name.canonicalize(:colonpairs(0));
+
                 # A package that defines a stub declared in the header of the
                 # package around it keeps the name and place of the stub.
-                unless self.is-resolved && !$!augmented && $current-name ne $full-name-str
-                  && nqp::eqaddr($type-object, nqp::decont(self.resolved-value)) {
+                unless self.is-resolved
+                  && !$!augmented
+                  && $current-name ne $full-str
+                  && nqp::eqaddr(
+                       $type-object,nqp::decont(self.resolved-value)
+                     ) {
                     $type-object.HOW.set_name(
-                        $type-object,
-                        nqp::istype($current-name, Str)
-                          ?? nqp::box_s($full-name-str, Str)
-                          !! $full-name-str
+                      $type-object,
+                      nqp::istype($current-name,Str)
+                        ?? nqp::box_s($full-str, Str)
+                        !! $full-str
                     );
 
                     # Update the Stash's name, too.
-                    nqp::bindattr_s($type-object.WHO, Stash, '$!longname',
-                      $type-object.HOW.name($type-object));
+                    nqp::bindattr_s($type-object.WHO,Stash,
+                      '$!longname',$type-object.HOW.name($type-object)
+                    );
 
                     self.install-in-scope($resolver, $scope, $name, $full-name);
                 }

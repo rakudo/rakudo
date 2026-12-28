@@ -56,7 +56,7 @@ class RakuAST::VarDeclaration::Anonymous
         nqp::die('Cannot generate lookup of an anonymous variable');
     }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my', 'state']) }
+    method ALLOWED-SCOPES() { <my state> }
 
     method PERFORM-CHECK(
                RakuAST::Resolver $resolver,

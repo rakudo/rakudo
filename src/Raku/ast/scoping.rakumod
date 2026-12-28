@@ -58,6 +58,10 @@ role RakuAST::LexicalScope
         nqp::bindattr(self, RakuAST::LexicalScope, '$!tell-worries', $on);
     }
 
+    method allowed-scopes() {
+        self.IMPL-WRAP-LIST(self.ALLOWED-SCOPES)
+    }
+
     method creates-block() { True }
     method IMPL-HEADER() { $!header }
 
@@ -1011,14 +1015,14 @@ role RakuAST::Declaration {
     }
 
     # Returns the list of allowed scopes for this kind of declaration.
-    method allowed-scopes() {
-        nqp::die('allowed-scopes is not implemented on ' ~ self.HOW.name(self))
+    method ALLOWED-SCOPES() {
+        nqp::die('ALLOWED-SCOPES is not implemented on ' ~ self.HOW.name(self))
     }
 
     method check-scope(RakuAST::Resolver $resolver, str $declaration) {
         my $scope := self.scope;
         my int $ok;
-        for self.IMPL-UNWRAP-LIST(self.allowed-scopes) {
+        for self.ALLOWED-SCOPES {
             if $_ eq $scope {
                 $ok := 1;
                 last;
@@ -1180,13 +1184,13 @@ class RakuAST::Declaration::External
 
     method default-scope() { 'my' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['my']) }
-
     method generate-lookup() {
         my $lookup := RakuAST::Var::Lexical.new($!lexical-name);
         $lookup.set-resolution(self);
         $lookup
     }
+
+    method ALLOWED-SCOPES() { ['my'] }
 }
 
 role RakuAST::Declaration::Mergeable {
@@ -1466,7 +1470,7 @@ class RakuAST::Declaration::ResolvedConstant
 
     method default-scope() { 'package' }
 
-    method allowed-scopes() { self.IMPL-WRAP-LIST(['package']) }
+    method ALLOWED-SCOPES() { ['package'] }
 
     method IMPL-CAN-INTERPRET() { True }
 

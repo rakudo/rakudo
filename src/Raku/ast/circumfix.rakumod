@@ -101,16 +101,18 @@ class RakuAST::Circumfix::Parentheses
 
 class RakuAST::Exception::TooComplex {
     has Str $.name;
-    method new() {
-        nqp::create(self)
-    }
+
+    method new() { nqp::create(self) }
+
     method set-name($name) {
-        nqp::bindattr(self, RakuAST::Exception::TooComplex, '$!name', $name);
+        nqp::bindattr(self,RakuAST::Exception::TooComplex,'$!name',$name);
     }
+
     # The text shown when nothing converts this into a typed error.
     method message() {
         "Colon pair value '" ~ ($!name // '') ~ "' too complex to use in name"
     }
+
     method throw() {
         my $ex := nqp::newexception();
         nqp::setpayload($ex, self);
@@ -130,44 +132,63 @@ class RakuAST::Circumfix::ArrayComposer
 
     method new(RakuAST::SemiList $semilist) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Circumfix::ArrayComposer, '$!semilist', $semilist);
+        nqp::bindattr($obj,RakuAST::Circumfix::ArrayComposer,
+          '$!semilist',$semilist
+        );
         $obj
     }
 
     method canonicalize() {
         my @statements := self.semilist.code-statements;
-        if nqp::elems(@statements) == 1 && @statements[0].expression.IMPL-CAN-INTERPRET {
-            self.IMPL-QUOTE-VALUE(@statements[0].expression.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new))
+        if nqp::elems(@statements) {
+            if nqp::elems(@statements) == 1
+              && (my $expression := nqp::atpos(
+                  @statements,0
+               ).expression).IMPL-CAN-INTERPRET {
+
+                self.IMPL-QUOTE-VALUE(
+                  $expression.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
+                )
+            }
+            else {
+                my @parts;
+                for @statements {
+                    nqp::die('canonicalize NYI for non-simple colonpairs: '
+                      ~ $_.HOW.name($_)
+                    ) unless nqp::istype($_, RakuAST::Statement::Expression);
+
+                    nqp::can($_.expression,'literal-value')
+                      && nqp::isconcrete(
+                           my $value := $_.expression.literal-value
+                         )
+                      ?? nqp::push(@parts,"'$value'")
+                      !! RakuAST::Exception::TooComplex.new.throw;
+                }
+                '[' ~ nqp::join('; ', @parts) ~ ']'
+            }
         }
         else {
-            my @parts;
-            for @statements {
-                nqp::die('canonicalize NYI for non-simple colonpairs: ' ~ $_.HOW.name($_))
-                    unless nqp::istype($_, RakuAST::Statement::Expression);
-                RakuAST::Exception::TooComplex.new.throw unless nqp::can($_.expression, 'literal-value');
-                my $value := $_.expression.literal-value;
-                RakuAST::Exception::TooComplex.new.throw unless nqp::isconcrete($value);
-                nqp::push(@parts, "'" ~ $value ~ "'");
-            }
-            @parts ?? '[' ~ nqp::join('; ', @parts) ~ ']' !! '<>'
+            '<>'
         }
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $resolved := $resolver.resolve-lexical('&circumfix:<[ ]>');
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
         Nil
     }
 
     # Second chance to resolve operators in the setting
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless self.is-resolved {
             my $resolved := $resolver.resolve-lexical('&circumfix:<[ ]>');
-            if $resolved {
-                self.set-resolution($resolved);
-            }
+            self.set-resolution($resolved) if $resolved;
         }
         True
     }
@@ -175,25 +196,23 @@ class RakuAST::Circumfix::ArrayComposer
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $name := self.resolution.lexical-name;
-        QAST::Op.new(
-            :op(self.IMPL-CALL-OP), :$name,
-            $!semilist.IMPL-TO-QAST($context)
+        QAST::Op.new(:op(self.IMPL-CALL-OP), :$name,
+          $!semilist.IMPL-TO-QAST($context)
         )
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!semilist);
-    }
+    method visit-children(Code $visitor) { $visitor($!semilist) }
 
     method IMPL-CAN-INTERPRET() {
         my @statements := self.semilist.code-statements;
-        nqp::elems(@statements) == 1 && @statements[0].IMPL-CAN-INTERPRET
+        nqp::elems(@statements) == 1
+          && nqp::atpos(@statements,0).IMPL-CAN-INTERPRET
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
-        my @statements := self.semilist.code-statements;
-        my $result := @statements[0].IMPL-INTERPRET($ctx);
-        Array.new($result)
+        Array.new(
+          nqp::atpos(self.semilist.code-statements,0).IMPL-INTERPRET($ctx)
+        )
     }
 }
 
@@ -208,38 +227,45 @@ class RakuAST::Circumfix::HashComposer
   does RakuAST::ParseTime
 {
     has RakuAST::Expression $.expression;
-    has Bool $.object-hash;
+    has Bool                $.object-hash;
 
     method new(RakuAST::Expression $expression?, Bool :$object-hash) {
         my $obj := nqp::create(self);
         $obj.set-expression($expression);
-        nqp::bindattr($obj, RakuAST::Circumfix::HashComposer, '$!object-hash', $object-hash // False);
+        nqp::bindattr($obj,RakuAST::Circumfix::HashComposer,
+          '$!object-hash',$object-hash // False
+        );
         $obj
     }
 
     method set-expression(RakuAST::Expression $expression) {
-        nqp::bindattr(self, RakuAST::Circumfix::HashComposer, '$!expression',
-            $expression // RakuAST::Expression);
+        nqp::bindattr(self,RakuAST::Circumfix::HashComposer,
+          '$!expression',$expression // RakuAST::Expression
+        );
         Nil
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        my $resolved := $!object-hash
-                             ?? $resolver.resolve-lexical('&circumfix:<:{ }>')
-                             !! $resolver.resolve-lexical('&circumfix:<{ }>');
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+    method composer-name() {
+        $!object-hash ?? '&circumfix:<:{ }>' !! '&circumfix:<{ }>'
+    }
+
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $resolved := $resolver.resolve-lexical(self.composer-name);
+        self.set-resolution($resolved) if $resolved;
         Nil
     }
 
     # Second chance to resolve operators in the setting
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless self.is-resolved {
-            my $resolved := $resolver.resolve-lexical($!object-hash ?? '&circumfix:<:{ }>' !! '&circumfix:<{ }>');
-            if $resolved {
-                self.set-resolution($resolved);
-            }
+            my $resolved := $resolver.resolve-lexical(self.composer-name);
+            self.set-resolution($resolved) if $resolved;
         }
         True
     }
@@ -249,16 +275,16 @@ class RakuAST::Circumfix::HashComposer
         my $expression := $!expression;
 
         my $op := QAST::Op.new(:op(self.IMPL-CALL-OP), :$name);
-        if $expression {
-            $op.push($expression.IMPL-TO-QAST($context))
-        }
+        $op.push($expression.IMPL-TO-QAST($context)) if $expression;
         $op
     }
 
     method IMPL-CAN-INTERPRET() {
         self.is-resolved
-          && nqp::istype(self.resolution, RakuAST::CompileTimeValue)
-          && (!$!expression || $!expression.IMPL-CAN-INTERPRET)
+          && nqp::istype(self.resolution,RakuAST::CompileTimeValue)
+          && (nqp::not_i(nqp::isconcrete($!expression))
+               || $!expression.IMPL-CAN-INTERPRET
+             )
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {

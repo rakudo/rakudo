@@ -167,11 +167,10 @@ class RakuAST::Postfix::Literal
       RakuAST::IMPL::QASTContext $context,
                               Mu $qast
     ) {
-        $context.ensure-sc($!value);
         QAST::Op.new(:op($!callstatic ?? 'callstatic' !! 'call'),
           :name(self.resolution.lexical-name),
           $qast,
-          QAST::WVal.new(:value($!value))
+          $context.WVal($!value)
         )
     }
 
@@ -210,11 +209,9 @@ class RakuAST::Postfix::Power
       RakuAST::IMPL::QASTContext $context,
                               Mu $qast
     ) {
-        my $value := self.power;
-        $context.ensure-sc($value);
         QAST::Op.new(:op<callstatic>, :name<&METAOP_HYPER_POSTFIX_ARGS>,
           $qast,
-          QAST::WVal.new(:$value),
+          $context.WVal(self.power),
           self.resolution.IMPL-LOOKUP-QAST($context)
         )
     }

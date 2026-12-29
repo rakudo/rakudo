@@ -116,46 +116,50 @@ class RakuAST::Term::Name
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+
         if $!compile-to-value {
-            my $value := nqp::decont(self.resolved-value);
-            $context.ensure-sc($value);
-            return QAST::WVal.new( :value($value) );
-        }
-        if $!name.is-pseudo-package {
-            if $!name.is-package-search && !$!name.is-indirect-lookup
-            && (my $stripped := $!name.without-first-part).is-global-lookup {
-                $stripped.IMPL-QAST-PACKAGE-LOOKUP($context, $!package);
-            }
-            elsif self.is-resolved && $!name.is-package-search
-            && !$!name.is-indirect-lookup {
-                my $lookup := self.resolution.IMPL-LOOKUP-QAST($context);
-                $!name.is-package-lookup
-                    ?? QAST::Op.new(:op<who>, $lookup)
-                    !! $lookup;
-            }
-            elsif $!name.is-indirect-lookup {
-                # An unresolved indirect lookup is a runtime symbolic lookup.
-                # Its lookup consults %?REQUIRE-SYMBOLS, which the pseudo-stash
-                # lookup below does not.
-                $!name.IMPL-QAST-INDIRECT-LOOKUP($context);
-            }
-            else {
-                $!name.IMPL-QAST-PSEUDO-PACKAGE-LOOKUP($context);
-            }
-        }
-        elsif $!name.is-package-lookup {
-            return self.is-resolved && !$!name.is-global-lookup
-                ?? QAST::Op.new(:op<who>, self.resolution.IMPL-LOOKUP-QAST($context))
-                !! $!name.IMPL-QAST-PACKAGE-LOOKUP(
-                    $context,
-                    $!package
-                );
-        }
-        elsif $!name.is-indirect-lookup {
-            return $!name.IMPL-QAST-INDIRECT-LOOKUP($context);
+            $context.WVal(nqp::decont(self.resolved-value))
         }
         else {
-            self.resolution.IMPL-LOOKUP-QAST($context)
+            my $name := $!name;
+
+            if $name.is-pseudo-package {
+                if $name.is-package-search && !$!name.is-indirect-lookup
+                && (my $stripped := $name.without-first-part).is-global-lookup {
+                    $stripped.IMPL-QAST-PACKAGE-LOOKUP($context, $!package);
+                }
+                elsif self.is-resolved && $!name.is-package-search
+                && !$!name.is-indirect-lookup {
+                    my $lookup := self.resolution.IMPL-LOOKUP-QAST($context);
+                    $name.is-package-lookup
+                      ?? QAST::Op.new(:op<who>, $lookup)
+                      !! $lookup;
+                }
+                elsif $name.is-indirect-lookup {
+                    # An unresolved indirect lookup is a runtime symbolic lookup.
+                    # Its lookup consults %?REQUIRE-SYMBOLS, which the pseudo-stash
+                    # lookup below does not.
+                    $!name.IMPL-QAST-INDIRECT-LOOKUP($context);
+                }
+                else {
+                    $name.IMPL-QAST-PSEUDO-PACKAGE-LOOKUP($context);
+                }
+            }
+            elsif $name.is-package-lookup {
+                self.is-resolved
+                  && !$name.is-global-lookup
+                  ?? QAST::Op.new(:op<who>, self.resolution.IMPL-LOOKUP-QAST($context))
+                  !! $name.IMPL-QAST-PACKAGE-LOOKUP(
+                       $context,
+                       $!package
+                     )
+            }
+            elsif $name.is-indirect-lookup {
+                $name.IMPL-QAST-INDIRECT-LOOKUP($context);
+            }
+            else {
+                self.resolution.IMPL-LOOKUP-QAST($context)
+            }
         }
     }
 
@@ -448,8 +452,8 @@ class RakuAST::Term::Whatever
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!whatever);
-        QAST::WVal.new( :value($!whatever), :returns($!whatever) )
+        $context.ensure-sc(my $whatever := $!whatever);
+        QAST::WVal.new(:value($whatever), :returns($whatever))
     }
 
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
@@ -514,9 +518,7 @@ class RakuAST::Term::HyperWhatever
     # singleton rather than the enclosing CompUnit.
     has Mu $!whatever;
 
-    method new() {
-        nqp::create(self)
-    }
+    method new() { nqp::create(self) }
 
     method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $compunit := $resolver.find-attach-target('compunit');
@@ -526,11 +528,13 @@ class RakuAST::Term::HyperWhatever
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!whatever);
-        QAST::WVal.new( :value($!whatever) )
+        $context.WVal($!whatever)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         True
     }
 }
@@ -652,24 +656,20 @@ class RakuAST::Term::Reduce
         # must not be serialized into the bootstrap. Anything else (lexical
         # operators, meta-infixes) makes a call to form the meta-op at run
         # time.
+        my $infix := $!infix;
+
         my $form-meta;
-        if nqp::istype($!infix, RakuAST::Infix)
-            && $!infix.is-resolved
-            && nqp::istype($!infix.resolution, RakuAST::Declaration::External::Setting)
-            && $!infix.IMPL-HOP-CONSTANT
-            && !($*COMPILING_CORE_SETTING // 0)
-        {
-            my $meta-op := self.IMPL-HOP-INFIX;
-            $context.ensure-sc($meta-op);
-            $form-meta := QAST::WVal.new( :value($meta-op) );
+        if nqp::istype($infix,RakuAST::Infix)
+          && $infix.is-resolved
+          && nqp::istype($infix.resolution,RakuAST::Declaration::External::Setting)
+          && $infix.IMPL-HOP-CONSTANT
+          && !$*COMPILING_CORE_SETTING {
+            $form-meta := $context.WVal(self.IMPL-HOP-INFIX);
         }
         else {
-            $form-meta := QAST::Op.new(
-                :op<call>, :name($!infix.reducer-name),
-                $!infix.IMPL-HOP-INFIX-QAST($context));
-            if $!triangle {
-                $form-meta.push(QAST::WVal.new( :value(True) ));
-            }
+            $form-meta := QAST::Op.new(:op<call>, :name($infix.reducer-name),
+              $infix.IMPL-HOP-INFIX-QAST($context));
+            $form-meta.push(QAST::WVal.new(:value(True))) if $!triangle;
         }
 
         # Invoke it with the arguments.
@@ -719,11 +719,11 @@ class RakuAST::Term::RadixNumber
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!radix);
-        QAST::Op.new:
-            :op('call'), :name($!multi-part ?? '&UNBASE_BRACKET' !! '&UNBASE'),
-            QAST::WVal.new( :value($!radix) ),
-            $!value.IMPL-TO-QAST($context)
+        QAST::Op.new(:op<call>,
+          :name($!multi-part ?? '&UNBASE_BRACKET' !! '&UNBASE'),
+          $context.WVal($!radix),
+          $!value.IMPL-TO-QAST($context)
+        )
     }
 
     method visit-children(Code $visitor) {

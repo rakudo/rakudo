@@ -265,8 +265,7 @@ class RakuAST::Type::Simple
                 );
             }
             else {
-                $context.ensure-sc($value);
-                QAST::WVal.new(:$value)
+                $context.WVal($value)
             }
         }
 
@@ -392,7 +391,7 @@ class RakuAST::Type::Coercion
             )
         }
         else {
-            QAST::WVal.new(:value($context.ensure-sc(self.meta-object)))
+            $context.WVal(self.meta-object)
         }
     }
 
@@ -662,8 +661,8 @@ class RakuAST::Type::Parameterized
       RakuAST::ArgList :$args
     ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Type::Derived, '$!base-type', $base-type);
-        nqp::bindattr($obj, RakuAST::Type::Parameterized,
+        nqp::bindattr($obj,RakuAST::Type::Derived,'$!base-type',$base-type);
+        nqp::bindattr($obj,RakuAST::Type::Parameterized,
           '$!arglist',$arglist // $args // RakuAST::ArgList.new);
         $obj
     }
@@ -673,24 +672,26 @@ class RakuAST::Type::Parameterized
         $visitor($!arglist);
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
-        unless nqp::can($ptype.HOW, 'parameterize') || ($*COMPILING_CORE_SETTING // 0) == 1 {
-            $resolver.build-exception('X::NotParametric', type => $ptype).throw;
-        }
+        $resolver.build-exception('X::NotParametric', type => $ptype).throw
+          unless nqp::can($ptype.HOW,'parameterize')
+          || $*COMPILING_CORE_SETTING;
 
         my $args := $!arglist.ARGS;
         my int $fail;
         for $args -> $arg {
-            if nqp::istype($arg, RakuAST::Lookup) && !$arg.is-resolved && $arg.needs-resolution {
+            if nqp::istype($arg,RakuAST::Lookup)
+              && !$arg.is-resolved
+              && $arg.needs-resolution {
                 $resolver.add-node-unresolved-after-check-time($arg);
                 $fail := 1;
             }
         }
-        if $fail {
-            $resolver.produce-compilation-exception.throw;
-        }
-
+        $resolver.produce-compilation-exception.throw if $fail;
     }
 
     method PERFORM-CHECK(
@@ -852,76 +853,75 @@ class RakuAST::Type::Parameterized
         if $expr.has-compile-time-value {
             $expr.maybe-compile-time-value
         }
-        elsif nqp::istype($expr, RakuAST::Term::Name) && $expr.is-resolved
-          && nqp::istype($expr.resolution, RakuAST::Declaration::External) {
+
+        elsif nqp::istype($expr,RakuAST::Term::Name)
+          && $expr.is-resolved
+          && nqp::istype($expr.resolution,RakuAST::Declaration::External) {
             my $value := $expr.resolution.maybe-compile-time-value;
             nqp::isnull($value) || !$expr.name.is-package-lookup
               ?? $value
               !! nqp::who($value)
         }
+
         # A ::? name has no compile time value of its own, but resolves to one
-        elsif nqp::istype($expr, RakuAST::Var::Lexical::Constant)
+        elsif nqp::istype($expr,RakuAST::Var::Lexical::Constant)
           && $expr.is-resolved {
             $expr.resolution.maybe-compile-time-value
         }
-        elsif nqp::istype($expr, RakuAST::Type::Parameterized) {
-            my $inner := $expr.IMPL-ARG-VALUES-NOW;
-            return nqp::null() if nqp::isnull($inner);
-            my @inner-pos   := $inner[0];
-            my %inner-named := $inner[1];
-            my $ptype := $expr.IMPL-BASE-TYPE.compile-time-value;
-            $ptype.HOW.parameterize($ptype, |@inner-pos, |%inner-named)
+
+        elsif nqp::istype($expr,RakuAST::Type::Parameterized) {
+            nqp::isnull(my $inner := $expr.IMPL-ARG-VALUES-NOW)
+              ?? (return nqp::null)
+              !! self.IMPL-PARAMETERIZE($inner)
         }
-        elsif nqp::istype($expr, RakuAST::ApplyListInfix)
-          && nqp::istype($expr.infix, RakuAST::Infix)
-          && $expr.infix.operator eq ',' {
+        elsif nqp::istype($expr,RakuAST::ApplyListInfix)
+          && nqp::istype((my $infix := $expr.infix),RakuAST::Infix)
+          && $infix.operator eq ',' {
             my @values;
             for self.IMPL-UNWRAP-LIST($expr.operands) {
-                my $value := nqp::istype($_, RakuAST::NamedArg)
-                  ?? ($_.IMPL-CAN-INTERPRET
-                       ?? $_.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
-                       !! nqp::null())
+                my $value := nqp::istype($_,RakuAST::NamedArg)
+                  ?? $_.IMPL-CAN-INTERPRET
+                    ?? $_.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
+                    !! nqp::null
                   !! self.IMPL-ARG-VALUE-NOW(
-                       $!arglist.IMPL-ARG-COMPILE-TIME-SOURCE($_));
-                return nqp::null() if nqp::isnull($value);
-                nqp::push(@values, $value);
+                       $!arglist.IMPL-ARG-COMPILE-TIME-SOURCE($_)
+                     );
+
+                nqp::isnull($value)
+                  ?? (return nqp::null)
+                  !! nqp::push(@values,$value);
             }
-            my $value := nqp::create(List);
-            nqp::bindattr($value, List, '$!reified', @values);
-            $value
+            self.IMPL-WRAP-LIST(@values)
         }
         else {
-            nqp::null()
+            nqp::null
         }
     }
 
     # A parameterization of arguments known at compile time is the one formed
     # then, unless it is generic, which is instantiated where it is reached.
     method IMPL-EVALUATES-TO-COMPILE-TIME-VALUE() {
-        !$!arglist.args || $!arglist.IMPL-HAS-ONLY-COMPILE-TIME-VALUES
-          && !RakuAST::IMPL::Archetypes.generic(self.meta-object) ?? True !! False
+        !$!arglist.args
+          || $!arglist.IMPL-HAS-ONLY-COMPILE-TIME-VALUES
+               && !RakuAST::IMPL::Archetypes.generic(self.meta-object)
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         if !$!arglist.args {
-            my $value := self.base-type.compile-time-value;
-            $context.ensure-sc($value);
-            QAST::WVal.new(:$value)
+            $context.WVal(self.base-type.compile-time-value);
         }
         elsif self.IMPL-EVALUATES-TO-COMPILE-TIME-VALUE {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
-            QAST::WVal.new(:$value)
+            $context.WVal(self.meta-object)
         }
         else {
-            my $ptype := self.base-type.compile-time-value;
-            $context.ensure-sc($ptype);
-            my $ptref := QAST::WVal.new(:value($ptype));
+            my $qast := $context.WVal(
+              self.base-type.compile-time-value
+            );
             $!arglist.IMPL-ADD-QAST-ARGS(
               $context,
               QAST::Op.new(:op<callmethod>, :name<parameterize>,
-                QAST::Op.new(:op<how>, $ptref),
-                $ptref
+                QAST::Op.new(:op<how>, $qast),
+                $qast
               )
             )
         }
@@ -1460,9 +1460,7 @@ class RakuAST::Type::Subset
     method ALLOWED-SCOPES() { <anon my our> }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := self.meta-object;
-        $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        $context.WVal(self.meta-object)
     }
 
     method IMPL-GENERATE-LEXICAL-DECLARATION(str $name, Mu $type-object) {

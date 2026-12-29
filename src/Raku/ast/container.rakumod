@@ -284,15 +284,15 @@ role RakuAST::ContainerCreator {
     # QAST that produces a fresh instance of an explicit container base type.
     # Set/Bag/Mix keep pristine empty sentinels, so bare-create them rather
     # than run their .new (see issue #6246).
-    method IMPL-EXPLICIT-CONTAINER-VIVIFY-QAST(RakuAST::IMPL::QASTContext $context, Mu $of, Mu :$class-qast) {
-        my $wval := $class-qast;
-        unless nqp::isconcrete($wval) {
-            my $class := self.IMPL-CONTAINER-TYPE($of);
-            $context.ensure-sc($class);
-            $wval := QAST::WVal.new(:value($class));
-        }
+    method IMPL-EXPLICIT-CONTAINER-VIVIFY-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $of,
+                              Mu :$class-qast
+    ) {
+        my $qast := $class-qast // $context.WVal(self.IMPL-CONTAINER-TYPE($of));
+
         $!explicit-base-bare-create
-            ?? QAST::Op.new(:op<create>, $wval)
-            !! QAST::Op.new(:op<callmethod>, :name<new>, $wval)
+          ?? QAST::Op.new(:op<create>, $qast)
+          !! QAST::Op.new(:op<callmethod>, :name<new>, $qast)
     }
 }

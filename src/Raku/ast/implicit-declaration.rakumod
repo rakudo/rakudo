@@ -124,17 +124,12 @@ class RakuAST::VarDeclaration::Implicit::Special
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        if self.IMPL-UNUSED {
-            self.IMPL-UNUSED-DECL-QAST
-        }
-        else {
-            my $container := self.meta-object;
-            $context.ensure-sc($container);
-            QAST::Var.new(
-              :name(self.name), :scope<lexical>, :decl<contvar>,
-              :value($container)
-            )
-        }
+        self.IMPL-UNUSED
+          ?? self.IMPL-UNUSED-DECL-QAST
+          !! QAST::Var.new(
+               :name(self.name), :scope<lexical>, :decl<contvar>,
+               :value($context.ensure-sc(my $container := self.meta-object))
+             )
     }
 
     method IMPL-BIND-QAST(
@@ -163,8 +158,6 @@ class RakuAST::VarDeclaration::Implicit::Outer
         }
         else {
             my str $name  := self.name;
-            my $container := self.meta-object;
-            $context.ensure-sc($container);
             QAST::Op.new(:op<bind>,
               QAST::Var.new(:$name, :scope<lexical>, :decl<var>),
               QAST::Op.new(:op<ifnull>,
@@ -175,7 +168,7 @@ class RakuAST::VarDeclaration::Implicit::Outer
                   QAST::SVal.new(:value($name))
                 ),
                 QAST::Op.new(:op<clone>,
-                  QAST::WVal.new(:value($container))
+                  $context.WVal(self.meta-object)  # container
                 )
               )
             )
@@ -203,16 +196,15 @@ class RakuAST::VarDeclaration::Implicit::BlockMatch
             self.IMPL-UNUSED-DECL-QAST
         }
         else {
-            my str $name  := self.name;
-            my $container := self.meta-object;
-            $context.ensure-sc($container);
+            my str $name := self.name;
 
             # The topic check is against NQPMatchRole rather than Match: the
             # role is resolvable here at compile time, while a lexical lookup
             # of the name Match would bind to any user type of that name.
             QAST::Stmts.new(
               QAST::Var.new(:$name,
-                :scope<lexical>, :decl<contvar>, :value($container)
+                :scope<lexical>, :decl<contvar>,
+                :value($context.ensure-sc(self.meta-object))  # container
               ),
               QAST::Op.new(:op<p6assign>,
                 QAST::Var.new(:$name, :scope<lexical>),
@@ -349,9 +341,8 @@ class RakuAST::VarDeclaration::Implicit::Constant
     method compile-time-value() { $!value }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!value);
         QAST::Var.new(:name(self.name), :decl<static>, :scope<lexical>,
-          :value($!value)
+          :value($context.ensure-sc($!value))
         )
     }
 
@@ -359,14 +350,11 @@ class RakuAST::VarDeclaration::Implicit::Constant
     # resolved to, since a lookup by name from the header of a package would
     # find that package's own.
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        if $!meta-object-of-package {
-            $context.ensure-sc($!value);
-            QAST::WVal.new( :value($!value) )
-        }
-        else {
-            nqp::findmethod(RakuAST::VarDeclaration::Implicit, 'IMPL-LOOKUP-QAST')(
-              self, $context, :$rvalue)
-        }
+        $!meta-object-of-package
+          ?? $context.WVal($!value)
+          !! nqp::findmethod(RakuAST::VarDeclaration::Implicit,'IMPL-LOOKUP-QAST')(
+               self, $context, :$rvalue
+             )
     }
 
     method IMPL-IS-META-OBJECT-OF-PACKAGE() { $!meta-object-of-package ?? True !! False }
@@ -407,17 +395,21 @@ class RakuAST::VarDeclaration::Implicit::HeaderValue
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $value := self.value;
-        $context.ensure-sc($value);
         QAST::Stmts.new(
-          QAST::Var.new(:name(self.name), :scope<lexical>, :decl<static>, :$value),
+          QAST::Var.new(:name(self.name), :scope<lexical>, :decl<static>,
+            :value($context.ensure-sc(self.value))
+          ),
           QAST::Op.new(:op<bind>,
             QAST::Var.new(:name(self.name), :scope<lexical>),
             QAST::Op.new(:op<ifnull>,
               QAST::Op.new(:op<getlexrel>,
                 QAST::Op.new(:op<ctxouter>, QAST::Op.new(:op<ctx>)),
-                QAST::SVal.new(:value($!looked-up))),
-              QAST::Var.new(:name(self.name), :scope<lexical>))))
+                QAST::SVal.new(:value($!looked-up))
+              ),
+              QAST::Var.new(:name(self.name), :scope<lexical>)
+            )
+          )
+        )
     }
 }
 
@@ -429,10 +421,9 @@ class RakuAST::VarDeclaration::Implicit::RequireSymbols
 {
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         my $value := self.value;
-        $context.ensure-sc($value);
         QAST::Op.new(:op<bind>,
           QAST::Var.new(:name(self.name), :decl<static>, :scope<lexical>,
-            :$value
+            :value($context.ensure-sc($value))
           ),
           QAST::Op.new(:op<callmethod>, :name<clone>,
             QAST::WVal.new(:$value)
@@ -520,17 +511,12 @@ class RakuAST::VarDeclaration::Implicit::Cursor
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        if self.IMPL-UNUSED {
-            self.IMPL-UNUSED-DECL-QAST
-        }
-        else {
-            my $container := self.meta-object;
-            $context.ensure-sc($container);
-            QAST::Var.new(
-              :name(self.name), :decl<contvar>, :scope<lexical>,
-              :value($container)
-            )
-        }
+        self.IMPL-UNUSED
+          ?? self.IMPL-UNUSED-DECL-QAST
+          !! QAST::Var.new(
+               :name(self.name), :decl<contvar>, :scope<lexical>,
+               :value($context.ensure-sc(self.meta-object))  # container
+             )
     }
 }
 
@@ -636,17 +622,13 @@ class RakuAST::VarDeclaration::Implicit::State
 
     # Whether the variable still holds its sentinel.
     method IMPL-SENTINEL-TEST-QAST(RakuAST::IMPL::QASTContext $context) {
-        if nqp::isconcrete($!sentinel-value) {
-            $context.ensure-sc($!sentinel-value);
-            QAST::Op.new(:op<eqaddr>,
-              QAST::Op.new(:op<decont>,
-                QAST::Var.new(:name(self.name), :scope<lexical>)),
-              QAST::WVal.new(:value($!sentinel-value))
-            )
-        }
-        else {
-            nqp::die('A state variable made without :sentinel has none to test');
-        }
+        nqp::isconcrete($!sentinel-value)
+          ?? QAST::Op.new(:op<eqaddr>,
+               QAST::Op.new(:op<decont>,
+                 QAST::Var.new(:name(self.name), :scope<lexical>)),
+               $context.WVal($!sentinel-value)
+             )
+          !! nqp::die('A state variable made without :sentinel has none to test');
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -673,10 +655,8 @@ class RakuAST::VarDeclaration::Implicit::State
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $container := self.meta-object;
-        $context.ensure-sc($container);
         QAST::Var.new(:name(self.name), :decl<statevar>, :scope<lexical>,
-          :value($container)
+          :value($context.ensure-sc(self.meta-object))
         )
     }
 }
@@ -696,11 +676,9 @@ class RakuAST::VarDeclaration::Implicit::Doc
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!value;
-        $context.ensure-sc($value);
         QAST::Op.new(:op<bind>,
           QAST::Var.new(:name(self.name), :decl<static>, :scope<lexical>),
-          QAST::WVal.new(:$value)
+          $context.WVal($!value)
         )
     }
 }

@@ -194,10 +194,9 @@ class RakuAST::VarDeclaration::Constant
           QAST::Var.new(:$name, :decl<static>, :scope<lexical>, :$value)
         );
         if self.scope eq 'our' {
-            $context.ensure-sc($!package);
             QAST::Op.new(:op<bindkey>,
               QAST::Op.new(:op<who>,
-                QAST::WVal.new(:value($!package))
+                $context.WVal($!package)
               ),
               QAST::SVal.new(:value($name)),
               $constant

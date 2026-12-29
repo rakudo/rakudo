@@ -829,9 +829,7 @@ class RakuAST::StatementPrefix::Phaser::Begin
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!value;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!value)
     }
 
     # `$!has-value` (vs `$!begin-performed`) avoids two false positives:
@@ -878,9 +876,7 @@ class RakuAST::StatementPrefix::Phaser::Check
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!value;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!value)
     }
 }
 
@@ -913,9 +909,6 @@ class RakuAST::StatementPrefix::Phaser::Init
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $container := $!container;
-        $context.ensure-sc($container);
-
         # The cached result lives in a Scalar; hand back its value, not the
         # container itself, so `my $x = INIT $y` sees the value like the
         # unphased expression does. A block that bound nothing (e.g. it read a
@@ -923,17 +916,15 @@ class RakuAST::StatementPrefix::Phaser::Init
         # rather than leak a raw VMNull.
         QAST::Op.new(:op<ifnull>,
           QAST::Op.new(:op<decont>,
-            QAST::WVal.new(:value($container))
+            $context.WVal($!container)
           ),
           QAST::WVal.new(:value(Mu))
         )
     }
 
     method IMPL-CALLISH-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $block := self.meta-object;
-        $context.ensure-sc($block);
         QAST::Op.new(:op<call>,
-          QAST::WVal.new(:value($block))
+          $context.WVal(self.meta-object)
         )
     }
 }
@@ -978,10 +969,8 @@ class RakuAST::StatementPrefix::Phaser::Enter
     # entries. The outer frame is resolved from the running enclosing frame,
     # so the body still sees the current entry's lexicals.
     method IMPL-CALLISH-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $block := self.meta-object;
-        $context.ensure-sc($block);
         QAST::Op.new(:op<call>,
-          QAST::WVal.new(:value($block)) 
+          $context.WVal(self.meta-object)
         )
     }
 

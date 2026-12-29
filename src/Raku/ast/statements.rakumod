@@ -971,19 +971,26 @@ class RakuAST::StatementList
     }
 
     method has-compile-time-value(--> Bool) {
-        self.IMPL-IS-SINGLE-EXPRESSION
-          && nqp::atpos($!statements,0).has-compile-time-value
+        nqp::elems($!statements) == 1
+          && nqp::istype(
+               (my $statement := nqp::atpos($!statements,0)),
+               RakuAST::Statement::Expression
+             )
+          && $statement.has-compile-time-value
     }
 
     method maybe-compile-time-value() {
         nqp::atpos($!statements,0).maybe-compile-time-value
     }
 
-    method IMPL-IS-SINGLE-EXPRESSION {
-        nqp::elems($!statements) == 1
+    method IMPL-SINGLE-EXPRESSION {
+        nqp::elems($!code-statements) == 1
           && nqp::istype(
-               nqp::atpos($!statements,0),RakuAST::Statement::Expression
+               (my $statement := nqp::atpos($!code-statements,0)),
+               RakuAST::Statement::Expression
              )
+          ?? $statement
+          !! nqp::null
     }
 
     # The expressions of the statements when each is an expression statement
@@ -1067,7 +1074,7 @@ class RakuAST::SemiList
     # Tries to get a literal value for a quoted string. If that is not
     # possible, returns Nil.
     method literal-value() {
-        self.IMPL-IS-SINGLE-EXPRESSION
+        self.IMPL-SINGLE-EXPRESSION
           && self.IMPL-CAN-INTERPRET
           ?? self.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
           !! Nil

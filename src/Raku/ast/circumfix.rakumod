@@ -85,17 +85,11 @@ class RakuAST::Circumfix::Parentheses
     }
 
     method IMPL-FORWARDED-EXPRESSION() {
-        if nqp::istype($!semilist, RakuAST::SemiList)
-          && $!semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement := $!semilist.first-statement;
-            nqp::isconcrete($statement.condition-modifier)
-              || nqp::isconcrete($statement.loop-modifier)
-              ?? Nil
-              !! $statement.expression
-        }
-        else {
-            Nil
-        }
+        nqp::istype($!semilist,RakuAST::SemiList)
+          && (my $statement := $!semilist.IMPL-SINGLE-EXPRESSION)
+          && $statement.is-plain
+          ?? $statement.expression
+          !! Nil
     }
 
     method IMPL-CAN-INTERPRET() { $!semilist.IMPL-CAN-INTERPRET }

@@ -619,23 +619,23 @@ class RakuAST::Term::Reduce
     ) {
         my $args := $!arglist.ARGS;
         if nqp::elems($args) == 1
-            && nqp::istype((my $arg := $args[0]), RakuAST::Circumfix::Parentheses)
-        {
+          && nqp::istype(
+               (my $arg := nqp::atpos($args,0)),
+               RakuAST::Circumfix::Parentheses
+             ) {
             my $semilist   := $arg.semilist;
             my $statements := $semilist.STATEMENTS;
-            if nqp::elems($statements) == 0 {
-                return;
-            }
-            if $semilist.IMPL-IS-SINGLE-EXPRESSION {
-                if nqp::istype($statements[0].expression, RakuAST::ApplyListInfix) && $statements[0].expression.IMPL-IS-LIST-LITERAL {
-                    $args := self.IMPL-UNWRAP-LIST($statements[0].expression.operands);
-                }
-                else {
-                    return; # No use in thunking a single argument. We'd have to evaluate it anyway.
-                }
-            }
+            $args := nqp::elems($statements)
+              && (my $statement := $semilist.IMPL-SINGLE-EXPRESSION)
+              && nqp::istype((my $expression := $statement.expression),RakuAST::ApplyListInfix)
+              && $expression.IMPL-IS-LIST-LITERAL
+              ?? self.IMPL-UNWRAP-LIST($expression.operands)
+              # No use in thunking single argument, need to evaluate it anyway
+              !! nqp::null
         }
-        $!infix.IMPL-THUNK-ARGUMENTS($resolver, $context, |$args, :meta);
+
+        $!infix.IMPL-THUNK-ARGUMENTS($resolver, $context, |$args, :meta)
+          unless nqp::isnull($args);
     }
 
     method IMPL-HOP-INFIX() {

@@ -2635,12 +2635,13 @@ class RakuAST::MetaInfix::CrossZip
         #         Infix 【,】  ⎡,⎤
         if nqp::istype($expression, RakuAST::Circumfix::Parentheses) {
             my $semilist := $expression.semilist;
-            if $semilist.IMPL-IS-SINGLE-EXPRESSION {
-                my $expr := $semilist.code-statements[0].expression;
+            if (my $statement := $semilist.IMPL-SINGLE-EXPRESSION) {
+                my $expr := $statement.expression;
                 if nqp::istype($expr,RakuAST::ApplyListInfix)
                   && $expr.IMPL-IS-LIST-LITERAL {
+                    my $infix := self.infix;
                     for $expr.IMPL-UNWRAP-LIST($expr.operands) {
-                        self.infix.IMPL-THUNK-ARGUMENT($resolver, $context, $_, $type);
+                        $infix.IMPL-THUNK-ARGUMENT($resolver, $context, $_, $type);
                     }
                 }
             }

@@ -301,12 +301,8 @@ class RakuAST::ArgList
                 && nqp::istype(
                      (my $semilist := $expr.semilist),RakuAST::SemiList
                    )
-                && $semilist.IMPL-IS-SINGLE-EXPRESSION
-                && nqp::isconcrete(my $first := $semilist.first-statement)
-                && nqp::not_i(
-                     nqp::isconcrete($first.condition-modifier)
-                       || nqp::isconcrete($first.loop-modifier)
-                   ),
+                && (my $first := $semilist.IMPL-SINGLE-EXPRESSION)
+                && $first.is-plain,
               ($expr := $first.expression)
             );
         }

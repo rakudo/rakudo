@@ -3111,8 +3111,8 @@ class RakuAST::Block
                            Bool :$tested
     ) {
         my $stmts := self.body.statement-list;
-        if $stmts.IMPL-IS-SINGLE-EXPRESSION {
-            my $expression := nqp::atpos($stmts.code-statements,0).expression;
+        if (my $stmt := $stmts.IMPL-SINGLE-EXPRESSION) {
+            my $expression := $stmt.expression;
             if self.IMPL-WHATEVERCODE-IN($expression, $tested ?? 1 !! 0) {
 
                 # This sorry takes the place of the worry about a WhateverCode

@@ -1487,11 +1487,11 @@ class RakuAST::Node {
     # immutability as an assignment does.
     method IMPL-SCALAR-METAOP-LHS-OK(Mu $lhs) {
         my $node := $lhs;
-        while nqp::istype($node, RakuAST::Circumfix::Parentheses)
-          && $node.semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $stmt := self.IMPL-UNWRAP-LIST($node.semilist.code-statements)[0];
-            return False if $stmt.condition-modifier || $stmt.loop-modifier;
-            $node := $stmt.expression;
+        while nqp::istype($node,RakuAST::Circumfix::Parentheses)
+          && (my $stmt := $node.semilist.IMPL-SINGLE-EXPRESSION) {
+            $stmt.is-plain
+              ?? ($node := $stmt.expression)
+              !! (return False)
         }
         (nqp::istype($node, RakuAST::Var::Lexical) && $node.is-resolved
           && nqp::eqat($node.name, '$', 0) && nqp::objprimspec($node.return-type) == 0
@@ -4492,8 +4492,8 @@ class RakuAST::Node {
 
         my $semilist := $postfix.index;
         return $expr unless nqp::istype($semilist, RakuAST::SemiList)
-            && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-        my $statement := $semilist.first-statement;
+            && (my $statement := $semilist.IMPL-SINGLE-EXPRESSION);
+
         return $expr if nqp::isconcrete($statement.condition-modifier)
             || nqp::isconcrete($statement.loop-modifier);
         my $list := $statement.expression;
@@ -4975,18 +4975,13 @@ class RakuAST::Node {
     # The expression inside any grouping parentheses around a single
     # statement without a modifier, or the node itself.
     method IMPL-UNWRAP-PARENS(Mu $node) {
-        while nqp::istype($node,RakuAST::Circumfix::Parentheses) {
-            my $semilist := $node.semilist;
-            return $node
-              unless nqp::istype($semilist, RakuAST::SemiList)
-              && $semilist.IMPL-IS-SINGLE-EXPRESSION;
-
-            my $statement := $semilist.first-statement;
-            nqp::isconcrete($statement.condition-modifier)
-              || nqp::isconcrete($statement.loop-modifier)
-              ?? (return $node)
-              !! ($node := $statement.expression);
-        }
+        nqp::while(
+          nqp::istype($node,RakuAST::Circumfix::Parentheses)
+            && nqp::istype((my $semilist := $node.semilist),RakuAST::SemiList)
+            && (my $statement := $semilist.IMPL-SINGLE-EXPRESSION)
+            && $statement.is-plain,
+          ($node := $statement.expression)
+        );
         $node
     }
 
@@ -5199,25 +5194,17 @@ class RakuAST::Node {
     # parenthesized constant expression has already folded by the time this
     # runs.
     method IMPL-FOLD-PARENS(Mu $expr) {
+
         # Some constructs build grouping parentheses around a bare expression
         # rather than a semilist, such as a regex assertion's argument, so the
         # payload's shape is checked rather than assumed.
-        if nqp::istype($expr,RakuAST::Circumfix::Parentheses) {
-            my $semilist := $expr.semilist;
-
-            if nqp::istype($semilist, RakuAST::SemiList)
-              && $semilist.IMPL-IS-SINGLE-EXPRESSION {
-                my $statement := $semilist.first-statement;
-
-                unless nqp::isconcrete($statement.condition-modifier)
-                  || nqp::isconcrete($statement.loop-modifier) {
-                    my $inner := $statement.expression;
-                    $expr := $inner
-                      if self.IMPL-FOLDABLE-OPERAND($inner);
-                }
-            }
-        }
-        $expr
+        nqp::istype($expr,RakuAST::Circumfix::Parentheses)
+          && nqp::istype((my $semilist := $expr.semilist),RakuAST::SemiList)
+          && (my $statement := $semilist.IMPL-SINGLE-EXPRESSION)
+          && $statement.is-plain
+          && self.IMPL-FOLDABLE-OPERAND(my $inner := $statement.expression)
+          ?? $inner
+          !! $expr
     }
 
     # What a pseudo-stash lookup asks once the context chain it walks runs

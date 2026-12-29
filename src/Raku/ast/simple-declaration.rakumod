@@ -725,10 +725,10 @@ class RakuAST::VarDeclaration::Simple
             if self.scope eq 'HAS' && $meta-object.type.REPR eq 'CArray' && $!shape {
                 # The shape is evaluated as an expression, so it may be compiled.
                 # One that fails to evaluate has added a sorry and gives no size.
-                my int $sorries := nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries));
+                my int $sorries := self.nr-sorries;
                 my $shape := self.IMPL-BEGIN-TIME-EVALUATE(
                     RakuAST::Circumfix::Parentheses.new($!shape), $resolver, $context);
-                if nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries)) == $sorries {
+                if self.nr-sorries == $sorries {
                     my @dimensions := nqp::list_i();
                     nqp::push_i(@dimensions, nqp::unbox_i($shape));
                     nqp::bindattr($meta-object, $meta-object.WHAT, '$!dimensions', @dimensions);

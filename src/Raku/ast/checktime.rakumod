@@ -12,9 +12,19 @@ role RakuAST::CheckTime {
         $!sorries || $!worries ?? True !! False
     }
 
+    # Return number of sorries
+    method nr-sorries() {
+        nqp::isconcrete($!sorries) && nqp::elems($!sorries)
+    }
+
     # Get a list of any sorry-level check-time problems.
     method sorries() {
         self.IMPL-WRAP-LIST($!sorries // [])
+    }
+
+    # Return number of worries
+    method nr-worries() {
+        nqp::isconcrete($!worries) && nqp::elems($!worries)
     }
 
     # Get a list of any worry-level check-time problems.

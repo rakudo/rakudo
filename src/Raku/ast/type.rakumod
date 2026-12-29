@@ -730,7 +730,7 @@ class RakuAST::Type::Parameterized
             my @pos;
             my %named;
             my int $usable := 1;
-            my int $sorries-before := nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries));
+            my int $sorries-before := self.nr-sorries;
             for $!arglist.ARGS -> $arg {
                 my $expr := nqp::istype($arg,RakuAST::NamedArg)
                   ?? $arg.named-arg-value
@@ -772,13 +772,15 @@ class RakuAST::Type::Parameterized
 
             # IMPL-BEGIN-TIME-EVALUATE on a CheckTime traps errors as
             # add-sorry on self. A sorry delta means the loop failed.
-            my int $sorries-after := nqp::elems(self.IMPL-UNWRAP-LIST(self.sorries));
-            if $usable && $sorries-after == $sorries-before {
+            if $usable
+              && self.nr-sorries == $sorries-before {
                 my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
                 $ptype.HOW.parameterize($ptype, |@pos, |%named)
             }
             else {
-                nqp::die('Cannot do compile time parameterization with these args');
+                nqp::die(
+                  'Cannot do compile time parameterization with these args'
+                );
             }
         }
         else {

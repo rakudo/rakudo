@@ -1104,18 +1104,14 @@ class RakuAST::ApplyPostfix
         nqp::bindattr($obj,RakuAST::ApplyPostfix,'$!postfix',$postfix);
 
         if nqp::istype($operand,RakuAST::Circumfix::Parentheses)
-            && $operand.semilist.IMPL-IS-SINGLE-EXPRESSION {
-            my $statement :=
-              self.IMPL-UNWRAP-LIST($operand.semilist.code-statements)[0];
-            $operand := $statement.expression
-              unless $statement.condition-modifier
-                  || $statement.loop-modifier;
+            && (my $statement := $operand.semilist.IMPL-SINGLE-EXPRESSION) {
+            $operand := $statement.expression if $statement.is-plain;
 
             # Double parentheses act as a priming border.
             $obj.IMPL-MUST-NOT-PRIME
               if nqp::istype($operand,RakuAST::Circumfix::Parentheses);
         }
-        nqp::bindattr($obj, RakuAST::ApplyPostfix, '$!operand', $operand);
+        nqp::bindattr($obj,RakuAST::ApplyPostfix,'$!operand',$operand);
         $obj
     }
 

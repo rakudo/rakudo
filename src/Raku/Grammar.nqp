@@ -3583,10 +3583,10 @@ grammar Raku::Grammar is HLL::Grammar does Raku::Common {
                 my $desigilname := $<longname>.ast;
                 if nqp::elems($desigilname.IMPL-UNWRAP-LIST($desigilname.colonpairs)) == 1 {
                     my $colonpair := $desigilname.IMPL-UNWRAP-LIST($desigilname.colonpairs)[0];
-                    if nqp::istype($colonpair, self.Nodify('QuotedString'))
-                        || nqp::istype($colonpair, self.Nodify('Circumfix::ArrayComposer'))
-                            && $colonpair.semilist.IMPL-IS-SINGLE-EXPRESSION
-                            && nqp::istype($colonpair.semilist.code-statements[0].expression, self.Nodify('QuotedString'))
+                    if nqp::istype($colonpair,self.Nodify('QuotedString'))
+                        || nqp::istype($colonpair,self.Nodify('Circumfix::ArrayComposer'))
+                            && (my $stmt := $colonpair.semilist.IMPL-SINGLE-EXPRESSION)
+                            && nqp::istype($stmt.expression,self.Nodify('QuotedString'))
                     {
                         my $meta-op-name := self.meta-op-name($desigilname);
                         if nqp::isconcrete($meta-op-name) {

@@ -208,9 +208,7 @@ role RakuAST::ForLoopImplementation {
         nqp::while(
           nqp::istype($expr,RakuAST::Circumfix::Parentheses)
             && nqp::iseq_i(
-                 nqp::elems((my @statements :=
-                     self.IMPL-UNWRAP-LIST($expr.semilist.statements)
-                 )),
+                 nqp::elems(my @statements := $expr.semilist.STATEMENTS),
                  1
                )
             && nqp::istype(
@@ -737,6 +735,8 @@ class RakuAST::StatementList
     }
     method statements() { self.IMPL-WRAP-LIST($!statements) }
 
+    method first-statement() { nqp::atpos($!statements,0) }
+
     # Return whether there are any whenevers
     method any-whenevers(--> Bool) {
         my $statements := $!statements;
@@ -778,6 +778,11 @@ class RakuAST::StatementList
         }
         False
     }
+
+    method set-STATEMENTS($statements) {
+        nqp::bindattr(self,RakuAST::StatementList,'$!statements',$statements);
+    }
+    method STATEMENTS() { $!statements }
 
     method PERFORM-CHECK(
                RakuAST::Resolver $resolver,
@@ -966,19 +971,49 @@ class RakuAST::StatementList
     }
 
     method has-compile-time-value(--> Bool) {
-        self.IMPL-IS-SINGLE-EXPRESSION
-          && nqp::atpos($!statements,0).has-compile-time-value
+        nqp::elems($!statements) == 1
+          && nqp::istype(
+               (my $statement := nqp::atpos($!statements,0)),
+               RakuAST::Statement::Expression
+             )
+          && $statement.has-compile-time-value
     }
 
     method maybe-compile-time-value() {
         nqp::atpos($!statements,0).maybe-compile-time-value
     }
 
-    method IMPL-IS-SINGLE-EXPRESSION {
-        nqp::elems($!statements) == 1
+    method IMPL-SINGLE-EXPRESSION {
+        nqp::elems($!code-statements) == 1
           && nqp::istype(
-               nqp::atpos($!statements,0),RakuAST::Statement::Expression
+               (my $statement := nqp::atpos($!code-statements,0)),
+               RakuAST::Statement::Expression
              )
+          ?? $statement
+          !! nqp::null
+    }
+
+    # The expressions of the statements when each is an expression statement
+    # without a modifier, or null.
+    method IMPL-PLAIN-EXPRESSIONS() {
+        my @expressions;
+
+        my $statements := $!statements;
+        my int $n := nqp::elems($statements);
+        my int $i := -1;
+        nqp::while(
+          nqp::islt_i(++$i,$n)
+            && nqp::istype(
+                 (my $stmt := nqp::atpos($statements,$i)),
+                 RakuAST::Statement::Expression
+               )
+            && $stmt.is-plain,
+          nqp::push(@expressions,$stmt.expression)
+        );
+
+        nqp::iseq_i($i,$n)
+          ?? @expressions    # completed ok
+          !! nqp::null       # alas, something not right type or not plain
     }
 
     method IMPL-CAN-INTERPRET() {
@@ -1039,7 +1074,7 @@ class RakuAST::SemiList
     # Tries to get a literal value for a quoted string. If that is not
     # possible, returns Nil.
     method literal-value() {
-        self.IMPL-IS-SINGLE-EXPRESSION
+        self.IMPL-SINGLE-EXPRESSION
           && self.IMPL-CAN-INTERPRET
           ?? self.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new)
           !! Nil
@@ -1380,6 +1415,7 @@ class RakuAST::Statement::Expression
         Nil
     }
 
+
     method set-condition-modifier(
       RakuAST::StatementModifier::Condition $condition-modifier
     ) {
@@ -1396,6 +1432,13 @@ class RakuAST::Statement::Expression
           '$!loop-modifier',$loop-modifier
         );
         Nil
+    }
+
+    method is-plain() {
+        nqp::not_i(
+          nqp::isconcrete($!condition-modifier)
+            || nqp::isconcrete($!loop-modifier)
+        )
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context) {

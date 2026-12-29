@@ -1035,99 +1035,130 @@ class RakuAST::Type::Enum
             :scope(self.scope);
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $how := $resolver.resolve-exporthow('enum');
-        nqp::bindattr(self, RakuAST::Type::Enum, '$!how', $how[0]) if $how;
-        nqp::bindattr(self, RakuAST::Type::Enum, '$!current-package', $resolver.current-package);
+        nqp::bindattr(self,RakuAST::Type::Enum,'$!how',nqp::atpos($how,0))
+          if $how;
+        nqp::bindattr(self,RakuAST::Type::Enum,
+          '$!current-package',$resolver.current-package
+        );
 
         my $lookups := self.get-implicit-lookups;
-        my $Pair    := $lookups[0].resolved-value;
-        my $Stringy := $lookups[1].resolved-value;
-        my $Numeric := $lookups[2].resolved-value;
+        my $Pair    := nqp::atpos($lookups,0).resolved-value;
+        my $Stringy := nqp::atpos($lookups,1).resolved-value;
+        my $Numeric := nqp::atpos($lookups,2).resolved-value;
 
         my $base-type;
-        my $has-base-type := False;
+        my int $has-base-type;
         if $!of {
-            $base-type := $!of.compile-time-value;
-            $has-base-type := True;
+            $base-type     := $!of.compile-time-value;
+            $has-base-type := 1;
         }
         my @values;
-        my $cur-val := nqp::box_i(-1, Int); # Boxed to support .succ
+        my $cur-val := nqp::box_i(-1,Int); # Boxed to support .succ
+
+        # Must handle bootstrapping enums here
         if $*COMPILING_CORE_SETTING
-            && $!term.semilist.IMPL-IS-SINGLE-EXPRESSION
-            && nqp::istype((my $expression := $!term.IMPL-UNWRAP-LIST($!term.semilist.statements)[0].expression), RakuAST::ApplyListInfix)
-            && $expression.infix.operator eq ','
-        {
-            # must handle bootstrapping enums here
-            my $operands := $expression.IMPL-UNWRAP-LIST($expression.operands);
-            for $operands {
-                if nqp::istype($_, RakuAST::ColonPair::Value) {
-                    nqp::die('Can only declare simple enums in setting ' ~ $_.dump) unless $_.IMPL-CAN-INTERPRET;
-                    my $value := $_.value.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new(:$resolver, :$context));
+          && (my $stmt := $!term.semilist.IMPL-SINGLE-EXPRESSION)
+          && nqp::istype(
+               (my $expression := $stmt.expression),
+               RakuAST::ApplyListInfix
+             )
+          && $expression.infix.operator eq ',' {
+            for $expression.IMPL-UNWRAP-LIST($expression.operands) {
+                if nqp::istype($_,RakuAST::ColonPair::Value) {
+                    nqp::die('Can only declare simple enums in setting '
+                      ~ $_.dump
+                    ) unless $_.IMPL-CAN-INTERPRET;
+
+                    my $value := $_.value.IMPL-INTERPRET(
+                      RakuAST::IMPL::InterpContext.new(:$resolver, :$context)
+                    );
                     if $has-base-type {
-                        unless nqp::objprimspec($base-type) || nqp::istype($value, $base-type) {
-                            nqp::die("Type error in enum. Got '" ~ $value.HOW.name($value) ~ "'"
-                                    ~ " Expected: '" ~ $base-type.HOW.name($base-type) ~ "'"
-                            );
-                        }
+                        nqp::die("Type error in enum. Got '"
+                          ~ $value.HOW.name($value) ~ "'"
+                          ~ " Expected: '"
+                          ~ $base-type.HOW.name($base-type)
+                          ~ "'"
+                        ) if nqp::not_i(
+                               nqp::objprimspec($base-type)
+                                 || nqp::istype($value,$base-type)
+                             );
                     }
                     else {
-                        $base-type := $value.WHAT;
+                        $base-type     := $value.WHAT;
                         $has-base-type := 1;
                     }
-                    nqp::push(@values, [$_.key, $value]);
+                    nqp::push(@values,[$_.key, $value]);
                 }
-                elsif nqp::istype($_, RakuAST::FatArrow) {
-                    my $value := self.IMPL-BEGIN-TIME-EVALUATE($_.value, $resolver, $context);
+
+                elsif nqp::istype($_,RakuAST::FatArrow) {
+                    my $value := self.IMPL-BEGIN-TIME-EVALUATE(
+                      $_.value, $resolver, $context
+                    );
                     if $has-base-type {
-                        unless nqp::istype($value, $base-type) {
-                            nqp::die("Type error in enum. Got '" ~ $value.HOW.name($value) ~ "'"
-                                    ~ " Expected: '" ~ $base-type.HOW.name($base-type) ~ "'"
-                            );
-                        }
+                        nqp::die("Type error in enum. Got '"
+                          ~ $value.HOW.name($value) ~ "'"
+                          ~ " Expected: '"
+                          ~ $base-type.HOW.name($base-type)
+                          ~ "'"
+                        ) unless nqp::istype($value,$base-type);
                     }
                     else {
-                        $base-type := $value.WHAT;
+                        $base-type     := $value.WHAT;
                         $has-base-type := 1;
                     }
-                    nqp::push(@values, [$_.key, $value]);
+                    nqp::push(@values,[$_.key, $value]);
                 }
                 else {
                     nqp::die('NYI ' ~ $_.HOW.name($_));
                 }
             }
         }
+
+        # Not bootstrapping
         else {
-            my $evaluated := self.IMPL-BEGIN-TIME-EVALUATE($!term, $resolver, $context);
+            my $evaluated := self.IMPL-BEGIN-TIME-EVALUATE(
+              $!term, $resolver, $context
+            );
             $evaluated := $evaluated.List if nqp::isconcrete($evaluated);
-            if nqp::istype($evaluated, List) {
+            if nqp::istype($evaluated,List) {
                 my @items := self.IMPL-UNWRAP-LIST($evaluated);
                 if nqp::elems(@items) == 0 {
                     # For empty enums, just default to Int
                     $base-type := Int;
-                } else {
+                }
+                else {
                     for @items {
                         if nqp::istype($_, $Pair) {
                             $cur-val := $_.value;
                             if $has-base-type {
                                 # Should be a panic or a throw, right?
-                                unless nqp::istype($cur-val, $!base-type) {
-                                    nqp::die("Incorrect value type provided. Expected '" ~ $!base-type.raku ~ "' but got '" ~ $cur-val.WHAT.raku ~ "'");
-                                }
+                                nqp::die(
+                                  "Incorrect value type provided. Expected '"
+                                  ~ $!base-type.raku
+                                  ~ "' but got '"
+                                  ~ $cur-val.WHAT.raku
+                                  ~ "'"
+                                ) unless nqp::istype($cur-val,$!base-type);
                             }
                             else {
-                                $base-type := $cur-val.WHAT;
-                                $has-base-type := True;
+                                $base-type     := $cur-val.WHAT;
+                                $has-base-type := 1;
                             }
-                            nqp::push(@values, [$_.key, $_.value]);
+                            nqp::push(@values,[$_.key, $_.value]);
                         }
+
                         else {
                             # Any other item is a key, made a Str below, that
                             # takes the next value. Without a declared base
                             # type this is an Int enum, like the legacy frontend.
                             unless $has-base-type {
-                                $base-type := Int;
-                                $has-base-type := True;
+                                $base-type     := Int;
+                                $has-base-type := 1;
                             }
                             nqp::push(@values, [$_, ($cur-val := $cur-val.succ)]);
                         }
@@ -1139,78 +1170,77 @@ class RakuAST::Type::Enum
             }
         }
 
-        # Make $!base-type available, then we can produce the meta-object and add and apply traits
-        nqp::bindattr(self, RakuAST::Type::Enum, '$!base-type', $base-type);
-        my $meta := self.meta-object;
-        my $enumeration-kind;
-        if nqp::istype($meta, $Numeric) {
-            $enumeration-kind := nqp::istype($meta, $Stringy)
-                ?? 'NumericStringyEnumeration' # allomorphs
-                !! 'NumericEnumeration';
-        } elsif nqp::istype($meta, $Stringy) {
-            $enumeration-kind := 'StringyEnumeration';
-        }
-        self.add-trait(RakuAST::Trait::Does.new(
-          RakuAST::Type::Simple.from-identifier(
-            'Enumeration'
+        # Make $!base-type available, then we can produce the meta-object
+        # and add and apply traits
+        nqp::bindattr(self,RakuAST::Type::Enum,'$!base-type',$base-type);
+        my $meta      := self.meta-object;
+        my $metaHOW   := $meta.HOW;
+        my str $scope := self.scope;
+
+        my str $enumeration-kind := nqp::istype($meta,$Numeric)
+          ?? nqp::istype($meta,$Stringy)
+            ?? 'NumericStringyEnumeration' # allomorphs
+            !! 'NumericEnumeration'
+          !! nqp::istype($meta,$Stringy)
+            ?? 'StringyEnumeration'
+            !! '';
+
+        self.add-trait(
+          RakuAST::Trait::Does.new(
+            RakuAST::Type::Simple.from-identifier(
+              'Enumeration'
+            ).to-begin-time($resolver, $context)
           ).to-begin-time($resolver, $context)
-        ).to-begin-time($resolver, $context));
-        if $enumeration-kind {
-            self.add-trait(RakuAST::Trait::Does.new(
-                RakuAST::Type::Simple.from-identifier(
-                  $enumeration-kind
-                ).to-begin-time($resolver, $context)
-            ).to-begin-time($resolver, $context));
-        }
+        );
+
+        self.add-trait(
+          RakuAST::Trait::Does.new(
+            RakuAST::Type::Simple.from-identifier(
+              $enumeration-kind
+            ).to-begin-time($resolver, $context)
+          ).to-begin-time($resolver, $context)
+        ) if $enumeration-kind;
+
         self.IMPL-DOCUMENT-AT-BEGIN;
         self.apply-traits($resolver, $context, self);
-        $meta.HOW.compose($meta);
+        $metaHOW.compose($meta);
 
-        if $!name.is-installable {
-            self.IMPL-INSTALL-PACKAGE(
-                $resolver, self.scope, $!name, $!current-package, :meta-object(Mu)
-            );
-        }
+        self.IMPL-INSTALL-PACKAGE(
+          $resolver, $scope, $!name, $!current-package, :meta-object(Mu)
+        ) if $!name.is-installable;
 
         # Create type objects for each value and install into proper scop
-        my %meta-stash := $resolver.IMPL-STASH-HASH($meta);
+        my %meta-stash    := $resolver.IMPL-STASH-HASH($meta);
         my %package-stash := $resolver.IMPL-STASH-HASH($!current-package);
         my int $index;
         my $last-type := Mu;
         my @redeclared;
+
         for @values -> $pair {
-            my $key   := $pair[0];
-            my $value := $pair[1];
+            $resolver.build-exception('X::NYI',
+              feature => "Using a type object as a value for an enum"
+            ).throw unless nqp::defined(my $value := nqp::atpos($pair,1));
 
             # An enum value's name is a string, so coerce a non-Str key.
-            unless nqp::isstr($key) || nqp::istype($key, Str) {
-                $key := $key.Str;
-            }
+            my $key := nqp::atpos($pair,0);
+            $key := $key.Str
+              unless nqp::isstr($key) || nqp::istype($key,Str);
 
-            unless nqp::defined($value) {
-                $resolver.build-exception('X::NYI',
-                  feature => "Using a type object as a value for an enum"
-                ).throw;
-            }
+            nqp::istype($value,$last-type)
+              ?? ($last-type := $value.WHAT)
+              !! $resolver.build-exception('X::Comp::TypeCheck',
+                   :expected($last-type),
+                   :got($value),
+                   :operation(
+                     'enum ' ~ $meta.HOW.name($meta) ~ "::$key definition"
+                   )
+                 ).throw;
 
-            if nqp::istype($value, $last-type) {
-                $last-type := $value.WHAT;
-            }
-            else {
-                $resolver.build-exception('X::Comp::TypeCheck',
-                  expected  => $last-type,
-                  got       => $value,
-                  operation =>
-                    'enum ' ~ $meta.HOW.name($meta) ~ "::$key definition"
-                ).throw;
-            }
-
-            my $val-meta := nqp::rebless(nqp::clone($value), $meta);
-            nqp::bindattr($val-meta, $meta, '$!key', $key);
-            nqp::bindattr($val-meta, $meta, '$!value', $value);
-            nqp::bindattr_i($val-meta, $meta, '$!index', $index++);
-            $context.ensure-sc($val-meta);
-            $meta.HOW.add_enum_value($meta, $val-meta);
+            my $val-meta := nqp::rebless(nqp::clone($value),$meta);
+            nqp::bindattr($val-meta,$meta,'$!key',$key);
+            nqp::bindattr($val-meta,$meta,'$!value',$value);
+            nqp::bindattr_i($val-meta,$meta,'$!index',$index++);
+            $metaHOW.add_enum_value($meta, $context.ensure-sc($val-meta));
 
             # A value name that already names a different generated lexical in
             # this scope is a redeclaration, e.g. `enum Day <Mon Mon>` or
@@ -1219,32 +1249,43 @@ class RakuAST::Type::Enum
             # as well. A name that only clashes with a nested package (e.g.
             # `class Day::Foo {}; enum Day <Mon Foo>`) is not a lexical here, so
             # it stays silent, matching the legacy frontend.
-            my $existing := $resolver.current-scope.find-generated-lexical($key);
-            if nqp::isconcrete($existing)
-              && nqp::can($existing, 'compile-time-value')
-              && !(nqp::decont($existing.compile-time-value) =:= nqp::decont($val-meta)) {
-                nqp::push(@redeclared, $key);
-            }
-            %meta-stash{$key} := $val-meta;
-            unless self.scope eq 'my' {
-                %package-stash{$key} := $val-meta;
-            }
+            my $existing :=
+              $resolver.current-scope.find-generated-lexical($key);
+
+            nqp::push(@redeclared,$key)
+              if nqp::isconcrete($existing)
+              && nqp::can($existing,'compile-time-value')
+              && nqp::not_i(nqp::eqaddr(
+                   nqp::decont($existing.compile-time-value),
+                   nqp::decont($val-meta)
+                 ));
+
+            nqp::bindkey(%meta-stash,$key,$val-meta);
+            nqp::bindkey(%package-stash,$key,$val-meta)
+              unless $scope eq 'my';
 
             # Declare these values into the lexical scope.
-            $resolver.current-scope.merge-generated-lexical-declaration:
-                :resolver($resolver),
-                RakuAST::VarDeclaration::Implicit::EnumValue.new(
-                    :name($key),
-                    :scope(self.scope),
-                    :value($val-meta)
-                );
+            $resolver.current-scope.merge-generated-lexical-declaration(
+              RakuAST::VarDeclaration::Implicit::EnumValue.new(
+                scope => $scope,
+                name  => $key,
+                value => $val-meta
+              ),
+              :$resolver
+            );
         }
-        nqp::bindattr(self, RakuAST::Type::Enum, '$!redeclared-values', @redeclared)
-          if nqp::elems(@redeclared);
-        $meta.HOW.compose_values($meta);
+
+        nqp::bindattr(self,RakuAST::Type::Enum,
+          '$!redeclared-values',@redeclared
+        ) if nqp::elems(@redeclared);
+
+        $metaHOW.compose_values($meta);
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.add-trait-sorries;
         self.add-install-worries;
 

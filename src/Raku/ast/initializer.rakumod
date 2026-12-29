@@ -7,31 +7,38 @@ class RakuAST::Initializer
 
     method is-binding() { False }
 
-    method IMPL-COMPILE-TIME-VALUE(RakuAST::Resolver $resolver,
-        RakuAST::IMPL::QASTContext $context, Mu :$invocant-compiler)
-    {
-        RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(self.expression, $resolver, $context);
+    method IMPL-COMPILE-TIME-VALUE(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu :$invocant-compiler
+    ) {
+        RakuAST::Node.IMPL-BEGIN-TIME-EVALUATE(
+          self.expression, $resolver, $context
+        );
     }
 
-    method IMPL-THUNK-EXPRESSION(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-THUNK-EXPRESSION(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $expression := self.expression;
         my $thunk := Nil;
-        unless (nqp::istype($expression, RakuAST::Code)) {
+        unless nqp::istype($expression,RakuAST::Code) {
             $thunk := $expression.outer-most-thunk;
-            unless ($thunk) {
+            unless $thunk {
                 $thunk := RakuAST::ExpressionThunk.new;
                 $expression.wrap-with-thunk($thunk);
                 $thunk.IMPL-STUB-CODE($resolver, $context);
             }
-            nqp::bindattr(self, RakuAST::Initializer, '$!thunk', $thunk);
+            nqp::bindattr(self,RakuAST::Initializer,'$!thunk',$thunk);
         }
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         my $expression := self.expression;
         nqp::istype($expression, RakuAST::Code)
-            ?? $expression.IMPL-TO-QAST($context)
-            !! $!thunk.IMPL-QAST-BLOCK($context, :expression($expression))
+          ?? $expression.IMPL-TO-QAST($context)
+          !! $!thunk.IMPL-QAST-BLOCK($context, :$expression)
     }
 }
 
@@ -48,16 +55,16 @@ class RakuAST::Initializer::Expression
     }
 
     method set-expression(RakuAST::Expression $expression) {
-        nqp::bindattr(self, RakuAST::Initializer::Expression, '$!expression',
-          $expression // RakuAST::Expression);
+        nqp::bindattr(self,RakuAST::Initializer::Expression,
+          '$!expression',$expression // RakuAST::Expression
+        );
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!expression);
-    }
+    method visit-children(Code $visitor) { $visitor($!expression) }
 
     method IMPL-TO-QAST(
-      RakuAST::IMPL::QASTContext $context, Mu :$invocant-qast
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu :$invocant-qast
     ) {
         $!expression.IMPL-TO-QAST($context)
     }
@@ -85,29 +92,40 @@ class RakuAST::Initializer::CallAssign
 
     method new(RakuAST::Postfixish $postfixish) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Initializer::CallAssign, '$!postfixish', $postfixish);
+        nqp::bindattr($obj,RakuAST::Initializer::CallAssign,
+          '$!postfixish',$postfixish
+        );
         $obj
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!postfixish);
-    }
+    method visit-children(Code $visitor) { $visitor($!postfixish) }
 
     method add-colonpair(RakuAST::ColonPair $pair) {
         $!postfixish.add-colonpair($pair);
     }
 
-    method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, Mu :$invocant-qast) {
+    method IMPL-TO-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu :$invocant-qast
+    ) {
         $!postfixish.IMPL-POSTFIX-QAST($context, $invocant-qast)
     }
 
-    method IMPL-COMPILE-TIME-VALUE(RakuAST::Resolver $resolver,
-        RakuAST::IMPL::QASTContext $context, Mu :$invocant-compiler)
-    {
-        self.postfixish.IMPL-INTERPRET(RakuAST::IMPL::InterpContext.new(:$resolver, :$context), $invocant-compiler)
+    method IMPL-COMPILE-TIME-VALUE(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu :$invocant-compiler
+    ) {
+        self.postfixish.IMPL-INTERPRET(
+          RakuAST::IMPL::InterpContext.new(:$resolver, :$context),
+          $invocant-compiler
+        )
     }
 
-    method IMPL-THUNK-EXPRESSION(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-THUNK-EXPRESSION(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         Nil
     }
 

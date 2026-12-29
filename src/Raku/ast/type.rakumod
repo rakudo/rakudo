@@ -28,57 +28,53 @@ class RakuAST::Type
     }
 
     method dba() { 'type' }
+    method is-native() { False }
+    method is-coercive() { False }
 
-    method IMPL-BASE-TYPE() {
-        self
-    }
+    method IMPL-BASE-TYPE() { self }
+    method IMPL-TARGET-TYPE() { self }
 
-    method IMPL-TARGET-TYPE() {
-        self
-    }
+    # The type to use for e.g. default values, i.e. Int on a Int:D
+    # constrainted variable.  Or Foo[Int] on Foo:D[Int](Bar)
+    method IMPL-VALUE-TYPE() { self }
 
-    # The type to use for e.g. default values, i.e. Int on a Int:D constrainted variable.
-    # Or Foo[Int] on Foo:D[Int](Bar)
-    method IMPL-VALUE-TYPE() {
-        self
-    }
-
+    # Returns the value itself, unless it's a DefiniteHOW, in which case,
+    # it returns its base type. Behaviour available in 6.d and later only.
     method IMPL-MAYBE-DEFINITE-HOW-BASE($v) {
-        # returns the value itself, unless it's a DefiniteHOW, in which case,
-        # it returns its base type. Behaviour available in 6.d and later only.
         self.IMPL-LANGUAGE-REVISION >= 2
-            && nqp::eqaddr($v.HOW, Metamodel::DefiniteHOW)
-            ?? $v.HOW.base_type: $v
+          && nqp::eqaddr($v.HOW,Metamodel::DefiniteHOW)
+          ?? $v.HOW.base_type: $v
+          !! $v
+    }
+
+    # If type does LanguageRevision then check what language it was created
+    # with. Otherwise base decision on the current compiler.
+    method IMPL-MAYBE-NOMINALIZE($v) {
+        my $HOW := $v.HOW;
+        (nqp::can($HOW,'language_revision')
+          ?? $HOW.language_revision($v) < 3
+          !! self.IMPL-LANGUAGE-REVISION < 3
+        )
+          ?? self.IMPL-MAYBE-DEFINITE-HOW-BASE($v)
+          !! $HOW.archetypes($v).nominalizable
+            ?? $HOW.nominalize($v)
             !! $v
     }
 
-    method IMPL-MAYBE-NOMINALIZE($v) {
-        # If type does LanguageRevision then check what language it was created with. Otherwise base decision on the
-        # current compiler.
-        my $v-how := $v.HOW;
-        (nqp::can($v-how, 'language_revision')
-                ?? $v-how.language_revision($v) < 3
-                !! self.IMPL-LANGUAGE-REVISION < 3)
-            ?? self.IMPL-MAYBE-DEFINITE-HOW-BASE($v)
-            !! $v-how.archetypes($v).nominalizable ?? $v-how.nominalize($v) !! $v
-    }
-
-    # Like IMPL-MAYBE-NOMINALIZE, but always nominalizes coercive types so the
-    # value used for a Scalar's default is the coercion's nominal target rather
-    # than the coercion type itself. Mirrors legacy's `maybe-nominalize` in
-    # src/Perl6/World.nqp, which the descriptor-build path uses for default_value.
+    # Like IMPL-MAYBE-NOMINALIZE, but always nominalizes coercive types so
+    # the value used for a Scalar's default is the coercion's nominal target
+    # rather than the coercion type itself.
     method IMPL-NOMINALIZE-FOR-DEFAULT($v) {
-        my $v-how := $v.HOW;
-        !$v-how.archetypes($v).coercive
-            && (nqp::can($v-how, 'language_revision')
-                    ?? $v-how.language_revision($v) < 3
-                    !! self.IMPL-LANGUAGE-REVISION < 3)
-            ?? self.IMPL-MAYBE-DEFINITE-HOW-BASE($v)
-            !! $v-how.archetypes($v).nominalizable ?? $v-how.nominalize($v) !! $v
+        my $HOW := $v.HOW;
+        nqp::not_i($HOW.archetypes($v).coercive)
+          && (nqp::can($HOW,'language_revision')
+               ?? $HOW.language_revision($v) < 3
+               !! self.IMPL-LANGUAGE-REVISION < 3
+        ) ?? self.IMPL-MAYBE-DEFINITE-HOW-BASE($v)
+          !! $HOW.archetypes($v).nominalizable
+            ?? $HOW.nominalize($v)
+            !! $v
     }
-
-    method is-native() { False }
-    method is-coercive() { False }
 }
 
 # A simple type name, e.g. Int, Foo::Bar, etc.
@@ -89,13 +85,13 @@ class RakuAST::Type::Simple
   does RakuAST::ParseTime
 {
     has RakuAST::Name $.name;
-    has Mu $!package;
+    has Mu            $!package;
     has RakuAST::Node $!lexical;
-    has str $!ins-lexical-name;
+    has str           $!ins-lexical-name;
 
     method new(RakuAST::Name $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Type::Simple, '$!name', $name);
+        nqp::bindattr($obj,RakuAST::Type::Simple,'$!name',$name);
         $obj
     }
 
@@ -112,8 +108,9 @@ class RakuAST::Type::Simple
     }
 
     method build-bind-exception(RakuAST::Resolver $resolver) {
-        $resolver.build-exception: 'X::Bind::Rebind',
-            :target(self.meta-object.raku), :is-type(1)
+        $resolver.build-exception('X::Bind::Rebind',
+           :target(self.meta-object.raku), :is-type(1)
+        )
     }
 
     method undeclared-symbol-details() {
@@ -124,32 +121,47 @@ class RakuAST::Type::Simple
         self.is-resolved ?? self.resolved-value !! Mu
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Type::Simple, '$!package', $resolver.current-package);
-        my $resolved := $resolver.resolve-name-constant(self.name) unless self.name.is-empty;
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Type::Simple,
+          '$!package',$resolver.current-package
+        );
+        my $name := $!name;
+        my $resolved := $resolver.resolve-name-constant($name)
+          unless $name.is-empty;
+
         if $resolved {
             self.set-resolution($resolved);
 
             my $value := $resolved.compile-time-value;
+
             # Resolve the first-segment lexical whenever the name is multi-part
             # and the stash walk will be needed at emit time: for generic types
             # (role instantiation will replace them) and for package stubs
             # (could be replaced later).
-            if $!name.is-multi-part
+            if $name.is-multi-part
               && (RakuAST::IMPL::Archetypes.generic($value)
                   || nqp::istype($value.HOW, Metamodel::PackageHOW)) {
-                my $first-part := $resolver.resolve-lexical-constant($!name.IMPL-UNWRAP-LIST($!name.parts)[0].name);
-                if $first-part {
-                    nqp::bindattr(self, RakuAST::Type::Simple, '$!lexical', $first-part);
+                if (my $first-part := $resolver.resolve-lexical-constant(
+                     $name.first-part.name
+                  )) {
+                    nqp::bindattr(self,RakuAST::Type::Simple,
+                      '$!lexical',$first-part
+                    );
                 }
             }
         }
+
         # A ::? name is declared on entering the package it names, so one
         # missing here is not going to be declared later.
-        elsif nqp::eqat($!name.canonicalize, '::?', 0) {
+        elsif nqp::eqat($name.canonicalize,'::?',0) {
             my $exception := $resolver.build-exception('X::NoSuchSymbol',
-              :symbol($!name.canonicalize));
-            if nqp::can($exception, 'SET_FILE_LINE') && my $origin := self.origin {
+              :symbol($!name.canonicalize)
+            );
+            if nqp::can($exception, 'SET_FILE_LINE')
+              && (my $origin := self.origin) {
                 my $match := $origin.as-match;
                 $exception.SET_FILE_LINE($match.file, $match.line);
             }
@@ -158,20 +170,26 @@ class RakuAST::Type::Simple
     }
 
     # Second chance to resolve for compiling the setting.
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless self.is-resolved {
-            self.PERFORM-PARSE($resolver, $context);
-        }
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.PERFORM-PARSE($resolver, $context) unless self.is-resolved;
 
         if self.is-resolved {
-            self.add-sunk-worry($resolver, self.origin ?? self.origin.Str !! self.DEPARSE)
-                if self.sunk && !(self.resolved-value =:= Nil);
-
             my $value := self.resolved-value;
-            if nqp::can($value.HOW, 'archetypes') && $value.HOW.archetypes.generic {
+
+            self.add-sunk-worry(
+              $resolver, self.origin ?? self.origin.Str !! self.DEPARSE
+            ) if self.sunk
+              && nqp::not_i(nqp::eqaddr($value,Nil));
+
+            if nqp::can($value.HOW,'archetypes')
+              && $value.HOW.archetypes.generic {
                 my str $candidate := '!INS_OF_' ~ $value.HOW.name($value);
-                my $found := $resolver.resolve-lexical-constant($candidate);
-                nqp::bindattr_s(self, RakuAST::Type::Simple, '$!ins-lexical-name', $candidate) if $found;
+                nqp::bindattr_s(self,RakuAST::Type::Simple,
+                  '$!ins-lexical-name',$candidate
+                ) if $resolver.resolve-lexical-constant($candidate);
             }
         }
     }
@@ -185,38 +203,44 @@ class RakuAST::Type::Simple
 
         if self.is-resolved {
             my $value := self.resolved-value;
+
             if RakuAST::IMPL::Archetypes.generic($value) {
+
                 # If the resolved type is a nested package inside a parametric
                 # role, prefer the `!INS_OF_<fullname>` instantiation lexical
                 # that its IMPL-COMPOSE registered with the role. The role's
                 # resolve_instantiations call rebinds that lexical to the
                 # concretization per specialization, so method bodies that
                 # reference the nested package see the specialization's copy.
-                if !nqp::isnull_s($!ins-lexical-name) && $!ins-lexical-name ne '' {
+                if nqp::not_i(nqp::isnull_s($!ins-lexical-name))
+                  && $!ins-lexical-name {
                     QAST::Var.new(:name($!ins-lexical-name), :scope<lexical>)
                 }
+
+                # Multi-part generic names whose Type::Simple.IMPL-EXPR-QAST
+                # fires before PERFORM-CHECK had a chance to stash the
+                # instantiation-lexical name (happens for attribute-type
+                # references that are emitted during early class/role
+                # composition). The matching `!INS_OF_<fullname>` lexical
+                # was declared on the enclosing role body by the time this
+                # QAST actually runs. Gated via the shared filter on
+                # RakuAST::Package; a parametric generic type was never
+                # queued so would not have a matching `!INS_OF_*` lexical.
                 elsif $name.is-multi-part
-                  && RakuAST::Package.IMPL-IS-INSTANTIATION-REGISTRABLE($value) {
-                    # Multi-part generic names whose Type::Simple.IMPL-EXPR-QAST
-                    # fires before PERFORM-CHECK had a chance to stash the
-                    # instantiation-lexical name (happens for attribute-type
-                    # references that are emitted during early class/role
-                    # composition). The matching `!INS_OF_<fullname>` lexical
-                    # was declared on the enclosing role body by the time this
-                    # QAST actually runs. Gated via the shared filter on
-                    # RakuAST::Package; a parametric generic type was never
-                    # queued so would not have a matching `!INS_OF_*` lexical.
-                    QAST::Var.new(
-                        :name('!INS_OF_' ~ $value.HOW.name($value)),
-                        :scope<lexical>
+                  && RakuAST::Package.IMPL-IS-INSTANTIATION-REGISTRABLE(
+                       $value
+                     ) {
+                    QAST::Var.new(:name('!INS_OF_' ~ $value.HOW.name($value)),
+                      :scope<lexical>
                     )
                 }
+
+                # For multi-part names, canonicalize is 'S::G' but only the
+                # first part is a real lexical; walk into its stash instead.
+                # Also serves as the fallback for parametric multi-part
+                # generics that the registrable-filter excluded above.
                 elsif $name.is-multi-part && $!lexical {
-                    # For multi-part names, canonicalize is 'S::G' but only the
-                    # first part is a real lexical; walk into its stash instead.
-                    # Also serves as the fallback for parametric multi-part
-                    # generics that the registrable-filter excluded above.
-                    $!name.IMPL-QAST-PACKAGE-LOOKUP(
+                    $name.IMPL-QAST-PACKAGE-LOOKUP(
                       $context, $!package, :lexical($!lexical), :global-fallback
                     )
                 }
@@ -224,20 +248,25 @@ class RakuAST::Type::Simple
                     QAST::Var.new(:name($name.canonicalize), :scope<lexical>)
                 }
             }
-            elsif $name.is-multi-part && nqp::istype($value.HOW, Metamodel::PackageHOW) {
-                # Package stub could be replaced later, thus we need to look it up at runtime.
+
+            # Package stub could be replaced later, thus we need to look
+            # it up at runtime.
+            elsif $name.is-multi-part
+              && nqp::istype($value.HOW,Metamodel::PackageHOW) {
                 $name.IMPL-QAST-PACKAGE-LOOKUP(
                   $context, $!package, :lexical($!lexical), :global-fallback
                 )
             }
+            # We must always look up GLOBAL at runtime. Otherwise we'd e.g.
+            # use the setting's GLOBAL in EVAL.
             elsif $name.canonicalize eq 'GLOBAL' {
-                # We must always look up GLOBAL at runtime. Otherwise we'd e.g. use the setting's
-                # GLOBAL in EVAL.
-                QAST::Op.new(:op<getcurhllsym>, QAST::SVal.new(:value<GLOBAL>));
+                QAST::Op.new(:op<getcurhllsym>,
+                  QAST::SVal.new(:value<GLOBAL>)
+                );
             }
             else {
                 $context.ensure-sc($value);
-                QAST::WVal.new( :$value )
+                QAST::WVal.new(:$value)
             }
         }
 
@@ -264,7 +293,8 @@ class RakuAST::Type::Simple
     }
 
     method IMPL-CAN-INTERPRET() {
-        self.is-resolved && nqp::istype(self.resolution, RakuAST::CompileTimeValue)
+        self.is-resolved
+          && nqp::istype(self.resolution,RakuAST::CompileTimeValue)
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
@@ -282,9 +312,7 @@ class RakuAST::Type::Simple
         ?$type.HOW.archetypes($type).coercive
     }
 
-    method visit-children(Code $visitor) {
-        $visitor($!name);
-    }
+    method visit-children(Code $visitor) { $visitor($!name) }
 }
 
 # A simple type name, e.g. Int, IO::Path, etc. that should be looked up in the
@@ -292,11 +320,12 @@ class RakuAST::Type::Simple
 class RakuAST::Type::Setting
   is RakuAST::Type::Simple
 {
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $resolved := $resolver.resolve-name-constant-in-setting(self.name);
-        if $resolved {
-            self.set-resolution($resolved);
-        }
+        self.set-resolution($resolved) if $resolved;
     }
 }
 
@@ -305,12 +334,12 @@ class RakuAST::Type::Derived
 {
     has RakuAST::Type $.base-type;
 
-    method is-coercive() {
-        self.base-type.is-coercive
-    }
+    method is-coercive() { self.base-type.is-coercive }
 
     method IMPL-BASE-TYPE() {
-        nqp::istype($!base-type, RakuAST::Type::Derived) ?? $!base-type.IMPL-BASE-TYPE !! $!base-type
+        nqp::istype((my $base-type := $!base-type),RakuAST::Type::Derived)
+          ?? $base-type.IMPL-BASE-TYPE
+          !! $base-type
     }
 }
 
@@ -323,14 +352,17 @@ class RakuAST::Type::Coercion
 
     method new(RakuAST::Type :$base-type!, Mu :$constraint) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Type::Derived, '$!base-type', $base-type);
-        nqp::bindattr($obj, RakuAST::Type::Coercion, '$!constraint',
+        nqp::bindattr($obj,RakuAST::Type::Derived,'$!base-type', $base-type);
+        nqp::bindattr($obj,RakuAST::Type::Coercion,'$!constraint',
           $constraint // RakuAST::Type::Setting.from-identifier("Any")
         );
         $obj
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         $!constraint.to-begin-time($resolver, $context);
     }
 
@@ -338,9 +370,9 @@ class RakuAST::Type::Coercion
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         Metamodel::CoercionHOW.new_type(
-            self.base-type.compile-time-value,
-            $!constraint.meta-object,
-        );
+          self.base-type.compile-time-value,
+          $!constraint.meta-object,
+        )
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
@@ -350,30 +382,33 @@ class RakuAST::Type::Coercion
         # role specialization sees the concrete type(s).
         my $base-type := self.base-type;
         if RakuAST::IMPL::Archetypes.generic($base-type.compile-time-value)
-         || RakuAST::IMPL::Archetypes.generic($!constraint.compile-time-value)
+          || RakuAST::IMPL::Archetypes.generic($!constraint.compile-time-value)
         {
             $context.ensure-sc(Metamodel::CoercionHOW);
-            QAST::Op.new(
-                :op('callmethod'), :name('new_type'),
-                QAST::WVal.new(:value(Metamodel::CoercionHOW)),
-                $base-type.IMPL-EXPR-QAST($context),
-                $!constraint.IMPL-EXPR-QAST($context),
+            QAST::Op.new(:op<callmethod>, :name<new_type>,
+              QAST::WVal.new(:value(Metamodel::CoercionHOW)),
+              $base-type.IMPL-EXPR-QAST($context),
+              $!constraint.IMPL-EXPR-QAST($context),
             )
         }
         else {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
-            QAST::WVal.new( :$value )
+            QAST::WVal.new(:value($context.ensure-sc(self.meta-object)))
         }
     }
 
     method IMPL-CAN-INTERPRET() {
+        my $base-type := self.base-type;
+
         # Generic base/constraint must go through IMPL-EXPR-QAST's runtime
         # branch; interpreting would bake the un-substituted meta-object.
-        nqp::istype(self.base-type, RakuAST::CompileTimeValue)
-        && nqp::istype($!constraint, RakuAST::CompileTimeValue)
-        && !RakuAST::IMPL::Archetypes.generic(self.base-type.compile-time-value)
-        && !RakuAST::IMPL::Archetypes.generic($!constraint.compile-time-value)
+        nqp::istype($base-type,RakuAST::CompileTimeValue)
+          && !RakuAST::IMPL::Archetypes.generic(
+                $base-type.compile-time-value
+             )
+          && nqp::istype($!constraint,RakuAST::CompileTimeValue)
+          && !RakuAST::IMPL::Archetypes.generic(
+                $!constraint.compile-time-value
+             )
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
@@ -385,13 +420,13 @@ class RakuAST::Type::Coercion
         $visitor($!constraint);
     }
 
-    method is-simple-lexical-declaration() {
-        False
-    }
+    method is-simple-lexical-declaration() { False }
 
     method IMPL-TARGET-TYPE() {
         my $base-type := self.base-type;
-        nqp::istype($base-type, RakuAST::Type::Coercion) ?? $base-type.IMPL-TARGET-TYPE !! $base-type
+        nqp::istype($base-type,RakuAST::Type::Coercion)
+          ?? $base-type.IMPL-TARGET-TYPE
+          !! $base-type
     }
 
     method IMPL-VALUE-TYPE() {
@@ -440,28 +475,28 @@ class RakuAST::Type::Definedness
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
+        my $base-type := self.base-type;
+
         # If the base type is generic (e.g. `T:D` inside a parametric role),
         # the pre-composed DefiniteHOW wraps the un-substituted generic. Emit
         # a runtime DefiniteHOW.new_type call that consumes the base-type's
         # lexical lookup so role specialization sees the concrete base.
-        my $base-type := self.base-type;
         if RakuAST::IMPL::Archetypes.generic($base-type.compile-time-value) {
             $context.ensure-sc(Metamodel::DefiniteHOW);
             my $base-qast := $base-type.IMPL-EXPR-QAST($context);
             $base-qast.named('base_type');
-            my $definite-qast := QAST::WVal.new(:value($!definite ?? True !! False));
+            my $definite-qast := QAST::WVal.new(
+              :value($!definite ?? True !! False)
+            );
             $definite-qast.named('definite');
-            QAST::Op.new(
-                :op('callmethod'), :name('new_type'),
-                QAST::WVal.new(:value(Metamodel::DefiniteHOW)),
-                $base-qast,
-                $definite-qast,
+            QAST::Op.new(:op<callmethod>, :name<new_type>,
+              QAST::WVal.new(:value(Metamodel::DefiniteHOW)),
+              $base-qast,
+              $definite-qast,
             )
         }
         else {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
-            QAST::WVal.new( :$value )
+            QAST::WVal.new(:value($context.ensure-sc(self.meta-object)))
         }
     }
 
@@ -481,13 +516,9 @@ class RakuAST::Type::Definedness
         self.meta-object
     }
 
-    method IMPL-VALUE-TYPE() {
-        self.base-type
-    }
+    method IMPL-VALUE-TYPE() { self.base-type }
 
-    method is-simple-lexical-declaration() {
-        False
-    }
+    method is-simple-lexical-declaration() { False }
 
     method visit-children(Code $visitor) {
         $visitor(self.base-type.IMPL-VALUE-TYPE);
@@ -502,13 +533,12 @@ class RakuAST::Type::AnyDefinedness
 {
     method new(RakuAST::Type :$base-type!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Type::Derived, '$!base-type', $base-type);
+        nqp::bindattr($obj,RakuAST::Type::Derived,'$!base-type',$base-type);
         $obj
     }
 
     method name() {
-        RakuAST::Name.from-identifier:
-          self.base-type.name.canonicalize ~ ':_'
+        RakuAST::Name.from-identifier(self.base-type.name.canonicalize ~ ':_')
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
@@ -527,17 +557,9 @@ class RakuAST::Type::AnyDefinedness
         self.base-type.IMPL-INTERPRET($ctx)
     }
 
-    method IMPL-VALUE-TYPE() {
-        self.base-type
-    }
-
-    method is-native() {
-        self.base-type.is-native
-    }
-
-    method is-simple-lexical-declaration() {
-        False
-    }
+    method IMPL-VALUE-TYPE() { self.base-type }
+    method is-native() { self.base-type.is-native }
+    method is-simple-lexical-declaration() { False }
 
     method visit-children(Code $visitor) {
         $visitor(self.base-type.IMPL-VALUE-TYPE);

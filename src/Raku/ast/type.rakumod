@@ -693,124 +693,136 @@ class RakuAST::Type::Parameterized
 
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Force parameterization now
         self.meta-object
           if $!arglist.IMPL-HAS-ONLY-COMPILE-TIME-VALUES
           && !$resolver.have-check-time-problems;
     }
 
+    # Parameterize a set of values
+    method IMPL-PARAMETERIZE($values) {
+        my @pos   := nqp::atpos($values,0);
+        my %named := nqp::atpos($values,1);
+        my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
+        $ptype.HOW.parameterize($ptype, |@pos, |%named)
+    }
+
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         # An argument that needs a heredoc awaiting its body has no value yet.
         my $heredoc := RakuAST::Heredoc.IMPL-AWAITING-IN($!arglist);
         $heredoc.IMPL-PREMATURE if nqp::isconcrete($heredoc);
-        if !$!arglist.args {
+
+        my $arglist := $!arglist;
+        my $args    := $arglist.ARGS;
+
+        if nqp::not_i(nqp::elems($args)) {
             self.base-type.compile-time-value
         }
-        elsif $!arglist.IMPL-HAS-ONLY-COMPILE-TIME-VALUES(:allow-generic, :allow-variable) {
-            my $args  := $!arglist.IMPL-COMPILE-TIME-VALUES;
-            my @pos   := nqp::atpos($args,0);
-            my %named := nqp::atpos($args,1);
-            my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
-            $ptype.HOW.parameterize($ptype, |@pos, |%named)
+
+        elsif $arglist.IMPL-HAS-ONLY-COMPILE-TIME-VALUES(
+          :allow-generic, :allow-variable
+        ) {
+            self.IMPL-PARAMETERIZE($arglist.IMPL-COMPILE-TIME-VALUES);
         }
-        elsif nqp::isconcrete(self.IMPL-ARG-VALUES-NOW) {
-            my $values := self.IMPL-ARG-VALUES-NOW;
-            my @pos    := nqp::atpos($values,0);
-            my %named  := nqp::atpos($values,1);
-            my $ptype  := self.IMPL-BASE-TYPE.compile-time-value;
-            $ptype.HOW.parameterize($ptype, |@pos, |%named)
+        elsif nqp::isconcrete(my $values := self.IMPL-ARG-VALUES-NOW) {
+            self.IMPL-PARAMETERIZE($values);
         }
-        elsif nqp::isconcrete($resolver) && nqp::isconcrete($context)
-          && ($*COMPILING_CORE_SETTING // 0) != 1
-          && nqp::can(self.IMPL-BASE-TYPE.compile-time-value.HOW, 'parameterize') {
-            # Mirror legacy World.compile_time_evaluate. For arguments
-            # without a compile-time value, evaluate the expression via
-            # IMPL-BEGIN-TIME-EVALUATE.
+        elsif nqp::isconcrete($resolver)
+          && nqp::isconcrete($context)
+          && !$*COMPILING_CORE_SETTING
+          && nqp::can(
+               self.IMPL-BASE-TYPE.compile-time-value.HOW, 'parameterize'
+             ) {
+            # For arguments without a compile-time value, evaluate the
+            # expression via IMPL-BEGIN-TIME-EVALUATE.
             my @pos;
             my %named;
-            my int $usable := 1;
+            my int $unusable;
             my int $sorries-before := self.nr-sorries;
-            for $!arglist.ARGS -> $arg {
+            for $args -> $arg {
                 my $expr := nqp::istype($arg,RakuAST::NamedArg)
                   ?? $arg.named-arg-value
                   !! $arg;
+
                 my $value;
                 if $expr.has-compile-time-value {
                     $value := $expr.maybe-compile-time-value;
                 }
-                elsif nqp::istype($expr, RakuAST::Expression) && $expr.IMPL-PRIMED {
-                    # A WhateverCode argument. Compile the prime as a static
-                    # block so it is one code object with an outer frame the
-                    # compunit can serialize, rather than one built by running a
-                    # throwaway BEGIN-time thunk. Mirrors the subset `where` path.
-                    $expr.IMPL-PRIMED.IMPL-QAST-BLOCK-AHEAD-OF-UNIT($resolver,
-                      $context, :blocktype<declaration_static>, :expression($expr));
+
+                # A WhateverCode argument. Compile the prime as a static
+                # block so it is one code object with an outer frame the
+                # compunit can serialize, rather than one built by running a
+                # throwaway BEGIN-time thunk. Mirrors the subset `where` path.
+                elsif nqp::istype($expr,RakuAST::Expression)
+                  && $expr.IMPL-PRIMED {
+                    $expr.IMPL-PRIMED.IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+                      $resolver, $context,
+                      :blocktype<declaration_static>, :expression($expr)
+                    );
                     $value := $expr.IMPL-PRIMED.meta-object;
                 }
-                elsif nqp::istype($expr, RakuAST::Expression) {
-                    # IMPL-BEGIN-TIME-EVALUATE attaches a thunk to the
-                    # expression by mutating its `$!thunks` attribute.
-                    # Save and restore so this evaluation does not change
-                    # later runtime emission for the same node.
-                    my $saved := nqp::getattr($expr, RakuAST::Expression, '$!thunks');
-                    $value := self.IMPL-BEGIN-TIME-EVALUATE($expr, $resolver, $context);
-                    nqp::bindattr($expr, RakuAST::Expression, '$!thunks', $saved);
+
+                # IMPL-BEGIN-TIME-EVALUATE attaches a thunk to the
+                # expression by mutating its `$!thunks` attribute.
+                # Save and restore so this evaluation does not change
+                # later runtime emission for the same node.
+                elsif nqp::istype($expr,RakuAST::Expression) {
+                    my $saved :=
+                      nqp::getattr($expr,RakuAST::Expression,'$!thunks');
+                    $value := self.IMPL-BEGIN-TIME-EVALUATE(
+                      $expr, $resolver, $context
+                    );
+                    nqp::bindattr($expr,RakuAST::Expression,
+                      '$!thunks',$saved
+                    );
                 }
                 else {
-                    $usable := 0;
+                    $unusable := 1;
                     last;
                 }
 
-                if nqp::istype($arg, RakuAST::NamedArg) {
-                    %named{$arg.named-arg-name} := $value;
-                }
-                else {
-                    nqp::push(@pos, $value);
-                }
+                nqp::istype($arg,RakuAST::NamedArg)
+                  ?? nqp::bindkey(%named,$arg.named-arg-name,$value)
+                  !! nqp::push(@pos, $value);
             }
 
             # IMPL-BEGIN-TIME-EVALUATE on a CheckTime traps errors as
             # add-sorry on self. A sorry delta means the loop failed.
-            if $usable
-              && self.nr-sorries == $sorries-before {
-                my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
-                $ptype.HOW.parameterize($ptype, |@pos, |%named)
-            }
-            else {
+            $unusable
+              || self.nr-sorries != $sorries-before
+              ?? nqp::die(
+                   'Cannot do compile time parameterization with these args'
+                 )
+              !! self.IMPL-PARAMETERIZE([@pos,%named]);
+        }
+
+        elsif nqp::istype(nqp::atpos($args,0),RakuAST::QuotedString) {
+            my @literals;
+
+            my int $n := nqp::elems($args);
+            my int $i := -1;
+            nqp::while(
+              nqp::islt_i(++$i,$n)
+                && nqp::istype(
+                     (my $arg := nqp::atpos($args,$i)),RakuAST::QuotedString
+                   ),
+              nqp::if(
+                nqp::isconcrete(my $literal := $arg.literal-value),
+                nqp::push(@literals,$literal),
                 nqp::die(
-                  'Cannot do compile time parameterization with these args'
-                );
-            }
+                  'Not all RakuAST::QuotedString objects have literal values'
+                )
+              )
+            );
+
+            self.IMPL-PARAMETERIZE([@literals,nqp::hash]);
         }
         else {
-            my $args := $!arglist.ARGS;
-            if nqp::istype(nqp::atpos($args,0),RakuAST::QuotedString) {
-                my int $is-only-quoted-string;
-                my int $arg-count;
-                for $args {
-                    $is-only-quoted-string := nqp::istype($_, RakuAST::QuotedString);
-                    ++$arg-count;
-                    last unless $is-only-quoted-string;
-                }
-                if $is-only-quoted-string {
-                    my @literals;
-                    for $args {
-                        my $literal := $_.literal-value;
-                        if nqp::isconcrete($literal) {
-                            @literals.push: $literal;
-                        }
-                    }
-                    unless nqp::elems(@literals) == $arg-count {
-                        nqp::die('Not all RakuAST::QuotedString objects have literal values');
-                    }
-                    my $ptype := self.IMPL-BASE-TYPE.compile-time-value;
-                    $ptype.HOW.parameterize($ptype, |@literals);
-                }
-            }
-            else {
-                nqp::die('Cannot do compile time parameterization with these args');
-            }
+            nqp::die('Cannot do compile time parameterization with these args');
         }
     }
 

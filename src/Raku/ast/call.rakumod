@@ -1594,12 +1594,13 @@ class RakuAST::Call::PrivateMethod
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
                 if nqp::defined($meth) && $meth {
-                    $context.ensure-sc($meth);
-                    my $qast := QAST::Op.new(:op<call>,
-                      QAST::WVal.new(:value($meth)),
-                      $invocant-qast
+                    return self.arglist.IMPL-ADD-QAST-ARGS(
+                      $context,
+                      QAST::Op.new(:op<call>,
+                        $context.WVal($meth),
+                        $invocant-qast
+                      )
                     );
-                    return self.arglist.IMPL-ADD-QAST-ARGS($context, $qast);
                 }
                 else {
                     nqp::die( "Private method $name not found on "
@@ -1654,7 +1655,7 @@ class RakuAST::Call::PrivateMethod
               ?? nqp::atpos(
                    self.get-implicit-lookups,0
                  ).IMPL-EXPR-QAST($context)
-              !! QAST::WVal.new(:value($context.ensure-sc($package)))
+              !! $context.WVal($package)
         );
 
         self.arglist.IMPL-ADD-QAST-ARGS($context, $qast)

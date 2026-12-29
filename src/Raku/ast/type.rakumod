@@ -383,9 +383,8 @@ class RakuAST::Type::Coercion
         if RakuAST::IMPL::Archetypes.generic($base-type.compile-time-value)
           || RakuAST::IMPL::Archetypes.generic($!constraint.compile-time-value)
         {
-            $context.ensure-sc(Metamodel::CoercionHOW);
             QAST::Op.new(:op<callmethod>, :name<new_type>,
-              QAST::WVal.new(:value(Metamodel::CoercionHOW)),
+              $context.WVal(Metamodel::CoercionHOW),
               $base-type.IMPL-EXPR-QAST($context),
               $!constraint.IMPL-EXPR-QAST($context),
             )
@@ -481,21 +480,21 @@ class RakuAST::Type::Definedness
         # a runtime DefiniteHOW.new_type call that consumes the base-type's
         # lexical lookup so role specialization sees the concrete base.
         if RakuAST::IMPL::Archetypes.generic($base-type.compile-time-value) {
-            $context.ensure-sc(Metamodel::DefiniteHOW);
             my $base-qast := $base-type.IMPL-EXPR-QAST($context);
             $base-qast.named('base_type');
             my $definite-qast := QAST::WVal.new(
               :value($!definite ?? True !! False)
             );
             $definite-qast.named('definite');
+
             QAST::Op.new(:op<callmethod>, :name<new_type>,
-              QAST::WVal.new(:value(Metamodel::DefiniteHOW)),
+              $context.WVal(Metamodel::DefiniteHOW),
               $base-qast,
               $definite-qast,
             )
         }
         else {
-            QAST::WVal.new(:value($context.ensure-sc(self.meta-object)))
+            $context.WVal(self.meta-object)
         }
     }
 

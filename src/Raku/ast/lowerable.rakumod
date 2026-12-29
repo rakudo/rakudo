@@ -47,9 +47,6 @@ role RakuAST::IMPL::Lowerable {
     ) {
         # Haz been lowered
         if self.IMPL-LOWERED-LOCAL-NAME {
-            my $sentinel := $!sentinel;
-            $context.ensure-sc($sentinel);
-
             my %args := nqp::hash(
               "name",  $!local-name,
               "scope", "local",
@@ -65,7 +62,8 @@ role RakuAST::IMPL::Lowerable {
             # paid for it.
             QAST::Stmts.new(
               QAST::Var.new(
-                :$name, :scope<lexical>, :decl<static>, :value($sentinel)
+                :$name, :scope<lexical>, :decl<static>,
+                :value($context.ensure-sc($!sentinel))
               ),
               QAST::Var.new(|%args)
             )

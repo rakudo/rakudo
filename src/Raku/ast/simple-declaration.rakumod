@@ -332,8 +332,6 @@ class RakuAST::VarDeclaration::Simple
             $decl
         }
         else {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
             my $qast := QAST::Stmts.new(
               $decl,
               QAST::Op.new(:op<bind>,
@@ -341,7 +339,7 @@ class RakuAST::VarDeclaration::Simple
                 # clone_nd, since a plain clone would decontainerize
                 # and clone the prototype's default value instead of
                 # the container.
-                QAST::Op.new(:op<clone_nd>, QAST::WVal.new(:$value))
+                QAST::Op.new(:op<clone_nd>, $context.WVal(self.meta-object))
               )
             );
             $qast.push(self.IMPL-GENERIC-REBIND-QAST($context))
@@ -1207,8 +1205,8 @@ class RakuAST::VarDeclaration::Simple
 
         if self.scope eq 'state' {
             my $holder := nqp::create(Scalar);
-            nqp::bindattr($holder, Scalar, '$!value', Mu);
-            $context.ensure-sc($holder);
+            nqp::bindattr($holder,Scalar,'$!value',Mu);
+
             my str $name := self.IMPL-GENERIC-STATE-HOLDER-NAME;
             my $held := QAST::Op.new(:op<getattr>,
               QAST::Var.new(:$name, :scope<lexical>),
@@ -1218,7 +1216,8 @@ class RakuAST::VarDeclaration::Simple
 
             QAST::Stmts.new(
               QAST::Var.new(:$name,
-                :scope<lexical>, :decl<statevar>, :value($holder)
+                :scope<lexical>, :decl<statevar>,
+                :value($context.ensure-sc($holder))
               ),
               QAST::Op.new(:op<bind>,
                 $var,
@@ -1282,14 +1281,14 @@ class RakuAST::VarDeclaration::Simple
       RakuAST::IMPL::QASTContext $context,
                               Mu $type
     ) {
-        $context.ensure-sc($type);
+        my $wval := $context.WVal($type);
         $type.HOW.archetypes($type).generic
           ?? QAST::Op.new(:op<callmethod>, :name<instantiate_generic>,
                QAST::Op.new(:op<how>, QAST::WVal.new(:value($type))),
-               QAST::WVal.new(:value($type)),
+               $wval,
                QAST::Op.new(:op<ctx>)
              )
-          !! QAST::WVal.new(:value($type))
+          !! $wval
     }
 
     # QAST that produces the base type of an array or hash container. A
@@ -1299,7 +1298,7 @@ class RakuAST::VarDeclaration::Simple
         my $base := self.IMPL-HAS-EXPLICIT-CONTAINER-BASE-TYPE
           ?? self.IMPL-EXPLICIT-CONTAINER-BASE-TYPE
           !! self.container-base-type;
-        $context.ensure-sc($base);
+
         if $base.HOW.archetypes($base).generic {
             my $ast := self.IMPL-EXPLICIT-CONTAINER-BASE-TYPE-AST;
             $ast := $ast.base-type
@@ -1309,7 +1308,7 @@ class RakuAST::VarDeclaration::Simple
               !! self.IMPL-INSTANTIATE-TYPE-QAST($context, $base)
         }
         else {
-            QAST::WVal.new(:value($base))
+            $context.WVal($base)
         }
     }
 

@@ -4556,12 +4556,11 @@ class RakuAST::Routine
         # closure, keeping a clone in a lexical of its own for a value it gives.
         elsif $multiness eq 'multi' {
             my $stmts := QAST::Stmts.new($block);
-            my $value := self.meta-object;
             if $!outer {
-                $context.ensure-sc($value);
                 $stmts.push(
                   QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
-                    :scope<lexical>, :decl<static>, :$value
+                    :scope<lexical>, :decl<static>,
+                    :value($context.ensure-sc(self.meta-object))
                   )
                 ) if self.IMPL-CANDIDATE-VALUE-USED;
                 $stmts.push(self.IMPL-QAST-ENTRY-CLOSURE($context));
@@ -4595,8 +4594,7 @@ class RakuAST::Routine
       RakuAST::IMPL::QASTContext  $context,
                             Bool :$callers) {
         if self.multiness eq 'multi' {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
+            my $wval  := $context.WVal(self.meta-object);
             my $stmts := QAST::Stmts.new;
             $stmts.push(self.IMPL-DYNAMIC-DO-REBIND-QAST($context))
               if self.IMPL-DYNAMICALLY-COMPILED
@@ -4605,7 +4603,7 @@ class RakuAST::Routine
             $stmts.push(
               QAST::Op.new(
                 :op($callers ?? 'p6capturelexwhere' !! 'p6capturelex'),
-                QAST::WVal.new(:$value)
+                $wval
               )
             );
 
@@ -4615,7 +4613,7 @@ class RakuAST::Routine
                   :scope<lexical>
                 ),
                 QAST::Op.new(:op<callmethod>, :name<clone>,
-                  QAST::WVal.new(:$value)
+                  $wval
                 )
               )
             ) if self.IMPL-CANDIDATE-VALUE-USED;
@@ -4669,9 +4667,9 @@ class RakuAST::Routine
             # The comp unit's frame runs once per load, so the
             # serialized routine works as the lexical's value as is.
             else {
-                $context.ensure-sc($value);
                 my $decl := QAST::Var.new(:$name,
-                  :scope<lexical>, :decl<static>, :$value
+                  :scope<lexical>, :decl<static>,
+                  :value($context.ensure-sc($value))
                 );
 
                 self.IMPL-DYNAMICALLY-COMPILED
@@ -4698,19 +4696,15 @@ class RakuAST::Routine
                 )
             }
             else {
-                my $value := self.meta-object;
-                $context.ensure-sc($value);
-                my $candidate := QAST::WVal.new(:$value);
-
                 self.IMPL-CANDIDATE-VALUE-USED
                   ?? QAST::Op.new(:op<callmethod>, :name<clone>,
                        $!outer
                          ?? QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
                               :scope<lexical>
                             )
-                         !! $candidate
+                         !! $context.WVal(self.meta-object)
                      )
-                  !! $candidate
+                  !! $context.WVal(self.meta-object);
             }
         }
         else {
@@ -4731,16 +4725,13 @@ class RakuAST::Routine
     # A compilation at BEGIN time that its scope is outside of declares the
     # candidate's lexical holding the candidate itself.
     method IMPL-CANDIDATE-BEGIN-TIME-DECL(RakuAST::IMPL::QASTContext $context) {
-        if $!outer && self.IMPL-CANDIDATE-VALUE-USED {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
-            QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
-              :scope<lexical>, :decl<static>, :$value
-            )
-        }
-        else {
-            Mu
-        }
+        $!outer
+          && self.IMPL-CANDIDATE-VALUE-USED
+          ?? QAST::Var.new(:name(self.IMPL-CANDIDATE-LEXICAL),
+               :scope<lexical>, :decl<static>,
+               :value($context.ensure-sc(self.meta-object))
+             )
+          !! Mu
     }
 
     method IMPL-CANDIDATE-LEXICAL() {
@@ -5544,7 +5535,6 @@ class RakuAST::Method::AttributeAccessor
 
     method IMPL-COMPILE-BODY(RakuAST::IMPL::QASTContext $context) {
         my int $native := nqp::objprimspec($!type);
-        $context.ensure-sc($!package-type);
 
         # Set up the actual statements, starting with "self"
         # nqp::attribute(self, $package_type, $attr_name)
@@ -5555,7 +5545,7 @@ class RakuAST::Method::AttributeAccessor
           QAST::Op.new(:op<decont>,
             QAST::Var.new(:name('self'), :scope<local>)
           ),
-          QAST::WVal.new(:value($!package-type))
+          $context.WVal($!package-type)
         );
 
         # Opaque and read-only accessors need a decont
@@ -5690,13 +5680,12 @@ class RakuAST::Submethod::BuildPlanExecutor
         if (my int $count := nqp::elems($build-plan)) {
             # my $init := nqp::getattr(%init,Map,'$!storage')
             my $init := QAST::Var.new(:name<init>,   :scope<local>);
-            $context.ensure-sc(Map);
             $stmts.push(
               QAST::Op.new(:op<bind>,
                 $init,
                 QAST::Op.new(:op<getattr>,
                   QAST::Var.new(:name<%init>, :scope<local>),
-                  QAST::WVal.new(:value(Map)),
+                  $context.WVal(Map),
                   QAST::SVal.new(:value('$!storage'))
                 )
               )
@@ -5705,8 +5694,7 @@ class RakuAST::Submethod::BuildPlanExecutor
             my int $i := -1;
             while nqp::islt_i(++$i,$count) {
                 if nqp::islist(my $task := nqp::atpos($build-plan,$i)) {
-                    my $meta := nqp::atpos($task,1);
-                    $context.ensure-sc($meta);
+                    my $meta := $context.ensure-sc(nqp::atpos($task,1));
 
                     my int $code := nqp::atpos($task,0);
                     my $class    := QAST::WVal.new(:value($meta));
@@ -5741,18 +5729,17 @@ class RakuAST::Submethod::BuildPlanExecutor
 
                         my str $sigil := nqp::substr($name,0,1);
 
-                        # nqp::getattr(self,Foo,'$!a').STORE(tmp, :INITIALIZE)
                         if $sigil eq '@' || $sigil eq '%' {
-                            $context.ensure-sc($!True);
+                            # nqp::getattr(self,Foo,'$!a').STORE(tmp, :INITIALIZE)
                             $if.push(
                               QAST::Op.new(:op<callmethod>, :name<STORE>,
                                 $getattr,
                                 QAST::Var.new(:name($tmp), :scope<local>),
-                                QAST::WVal.new(:value($!True),
+                                QAST::WVal.new(:value($context.ensure-sc($!True)),
                                   :named('INITIALIZE')
                                 )
                               )
-                            );
+                            )
                         }
 
                         # nqp::bindattr(self,Foo,'$!a',tmp)
@@ -5760,14 +5747,11 @@ class RakuAST::Submethod::BuildPlanExecutor
                             my $arg := QAST::Var.new(:name($tmp),
                               :scope<local>
                             );
-                            if nqp::elems($task) == 5 {
-                                my $value := nqp::atpos($task,4);
-                                $context.ensure-sc($value);
-                                $arg := QAST::Op.new(:op<p6bindassert>,
-                                  $arg,
-                                  QAST::WVal.new(:$value)
-                                );
-                            }
+                            $arg := QAST::Op.new(:op<p6bindassert>,
+                              $arg,
+                              $context.WVal(nqp::atpos($task,4))
+                            ) if nqp::elems($task) == 5;
+
                             $if.push(
                               QAST::Op.new(:op<bindattr>,
                                 $self, $class, $attr, $arg
@@ -5841,8 +5825,7 @@ class RakuAST::Submethod::BuildPlanExecutor
                           QAST::Op.new(:op<p6attrinited>, $getattr)
                         );
 
-                        my $value := nqp::atpos($task,3);
-                        $context.ensure-sc($value);
+                        my $value := $context.ensure-sc(nqp::atpos($task,3));
                         my $initializer := nqp::istype($value,Block)
                           ?? QAST::Op.new(:op<call>, QAST::WVal.new(:$value),
                                $self, $getattr
@@ -5851,25 +5834,21 @@ class RakuAST::Submethod::BuildPlanExecutor
 
                         my str $sigil := nqp::substr($name,0,1);
                         if $sigil eq '@' || $sigil eq '%' {
-                            $context.ensure-sc($!True);
                             $unless.push(
                               QAST::Op.new(:op<callmethod>, :name<STORE>,
                                 $getattr, $initializer,
-                                QAST::WVal.new(:value($!True),
+                                QAST::WVal.new(:value($context.ensure-sc($!True)),
                                   :named('INITIALIZE')
                                 )
                               )
                             );
                         }
                         elsif $code == 1400 {
-                            if nqp::elems($task) == 5 {
-                                my $value := nqp::atpos($task,4);
-                                $context.ensure-sc($value);
-                                $initializer := QAST::Op.new(:op<p6bindassert>,
-                                  $initializer,
-                                  QAST::WVal.new(:$value)
-                                );
-                            }
+                            $initializer := QAST::Op.new(:op<p6bindassert>,
+                              $initializer,
+                              $context.WVal(nqp::atpos($task,4))
+                            ) if nqp::elems($task) == 5;
+
                             $unless.push(
                               QAST::Op.new(:op<bindattr>,
                                 $self, $class, $attr, $initializer
@@ -5897,8 +5876,7 @@ class RakuAST::Submethod::BuildPlanExecutor
                           :op(nqp::atpos_s(GETATTRS,$code - 400)),
                           $self, $class, $attr
                         );
-                        my $value := nqp::atpos($task,3);
-                        $context.ensure-sc($value);
+                        my $value := $context.ensure-sc(nqp::atpos($task,3));
                         my $XVal  := $code == 402 ?? QAST::NVal !! QAST::IVal;
                         $stmts.push(
                           QAST::Op.new(:op<if>,
@@ -5924,8 +5902,7 @@ class RakuAST::Submethod::BuildPlanExecutor
                         my $getattr := QAST::Op.new(:op<getattr_s>,
                           $self, $class, $attr
                         );
-                        my $value := nqp::atpos($task,3);
-                        $context.ensure-sc($value);
+                        my $value := $context.ensure-sc(nqp::atpos($task,3));
                         $stmts.push(
                           QAST::Op.new(:op<if>,
                             QAST::Op.new(:op<isnull_s>, $getattr),
@@ -5966,19 +5943,18 @@ class RakuAST::Submethod::BuildPlanExecutor
                                  )
                                );
 
-                        $context.ensure-sc($!X-Attribute-Required);
-                        my $value := nqp::atpos($task,3);
-                        $context.ensure-sc($value);
                         $stmts.push(
                           QAST::Op.new(:op<unless>,
                             $check,
                             QAST::Op.new(:op<callmethod>, :name<throw>,
                               QAST::Op.new(:op<callmethod>, :name<new>,
-                                QAST::WVal.new(:value($!X-Attribute-Required)),
-                                QAST::SVal.new(:value(nqp::atpos($task,2)),
-                                  :named<name>
+                                $context.WVal($!X-Attribute-Required),
+                                QAST::SVal.new(:named<name>,
+                                  :value(nqp::atpos($task,2))
                                 ),
-                                QAST::WVal.new(:$value, :named<why>)
+                                QAST::WVal.new(:named<why>,
+                                  :value($context.ensure-sc(nqp::atpos($task,3)))
+                                )
                               )
                             )
                           )
@@ -5987,12 +5963,12 @@ class RakuAST::Submethod::BuildPlanExecutor
 
                     # 900 = run attribute container initializer
                     elsif $code == 900 {
-                        my $value := nqp::atpos($task,3);
-                        $context.ensure-sc($value);
                         $stmts.push(
                           QAST::Op.new( :op<bindattr>,
                             $self, $class, $attr,
-                            QAST::Op.new(:op<call>, QAST::WVal.new(:$value))
+                            QAST::Op.new(:op<call>,
+                              $context.WVal(nqp::atpos($task,3))
+                            )
                           )
                         );
                     }
@@ -6016,9 +5992,7 @@ class RakuAST::Submethod::BuildPlanExecutor
                 # and return any Failure it produces
                 else {
                     $needs-wrapping := 1;
-                    $context.ensure-sc($task);
-                    $context.ensure-sc($!Failure);
-                    $context.ensure-sc($!return-routine);
+                    my $task-qast := $context.WVal($task);
                     my $return := QAST::Var.new(:name<return>, :scope<local>);
                     $stmts.push(
                       QAST::Op.new(:op<if>,
@@ -6027,22 +6001,19 @@ class RakuAST::Submethod::BuildPlanExecutor
                             $return,
                             QAST::Op.new(:op<if>,
                               QAST::Op.new(:op<elems>, $init),
-                              QAST::Op.new(:op<call>,
-                                QAST::WVal.new(:value($task)),
+                              QAST::Op.new(:op<call>, $task-qast,
                                 $self,
                                 QAST::Var.new(:name<init>, :scope<local>,
                                   :flat(1), :named(1)
                                 )
                               ),
-                              QAST::Op.new(:op<call>,
-                                QAST::WVal.new(:value($task)), $self
-                              )
+                              QAST::Op.new(:op<call>, $task-qast, $self)
                             )
                           ),
-                          QAST::WVal.new(:value($!Failure))
+                          $context.WVal($!Failure)
                         ),
                         QAST::Op.new(:op<call>,
-                          QAST::WVal.new(:value($!return-routine)),
+                          $context.WVal($!return-routine),
                           $return
                         )
                       )

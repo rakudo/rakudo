@@ -59,7 +59,6 @@ class RakuAST::VarDeclaration::AttributeAlias
         my str $name := self.attribute-name;
         if $package.HOW.has_attribute($package, $name) {
             my $attr-type := $package.HOW.get_attribute_for_usage($package, $name).type;
-            $context.ensure-sc($package);
             QAST::Var.new(
               :$name, :returns($attr-type),
               :scope(nqp::objprimspec($attr-type)
@@ -67,7 +66,7 @@ class RakuAST::VarDeclaration::AttributeAlias
                 !! 'attribute'
               ),
               QAST::Var.new(:name('self'), :scope<lexical>),
-              QAST::WVal.new(:value($package))
+              $context.WVal($package)
             )
         }
         else {
@@ -84,13 +83,11 @@ class RakuAST::VarDeclaration::AttributeAlias
         if $package.HOW.has_attribute($package, $name) {
             my $attr-type :=
               $package.HOW.get_attribute_for_usage($package, $name).type;
-            unless nqp::eqaddr($attr-type, Mu) {
-                $context.ensure-sc($attr-type);
-                $qast := QAST::Op.new(:op<p6bindassert>,
-                  $qast,
-                  QAST::WVal.new(:value($attr-type))
-                );
-            }
+            $qast := QAST::Op.new(:op<p6bindassert>,
+              $qast,
+              $context.WVal($attr-type)
+            ) unless nqp::eqaddr($attr-type,Mu);
+
             QAST::Op.new(:op<bind>,
               QAST::Var.new(
                 :$name, :scope<attribute>, :returns($attr-type),

@@ -928,7 +928,9 @@ class RakuAST::Type::Parameterized
 
     method IMPL-CAN-INTERPRET() {
         nqp::istype(self.base-type, RakuAST::CompileTimeValue)
-        && ($!arglist.IMPL-CAN-INTERPRET || self.IMPL-ARGS-COMPILE-TIME-OR-PRIMED)
+          && ($!arglist.IMPL-CAN-INTERPRET
+               || self.IMPL-ARGS-COMPILE-TIME-OR-PRIMED
+             )
     }
 
     # Whether every argument either has a compile-time value or is a primeable
@@ -940,15 +942,22 @@ class RakuAST::Type::Parameterized
     # branch, so the whole parameterization falls back to the thunk path
     # unchanged. Kept next to the PRODUCE-META-OBJECT loop it must agree with.
     method IMPL-ARGS-COMPILE-TIME-OR-PRIMED() {
-        for $!arglist.ARGS -> $arg {
-            my $expr := nqp::istype($arg, RakuAST::NamedArg)
-              ?? $arg.named-arg-value
-              !! $arg;
-            return False
-              unless $expr.has-compile-time-value
-              || (nqp::istype($expr,RakuAST::Expression) && $expr.IMPL-PRIMED);
-        }
-        True
+        my @args  := $!arglist.ARGS;
+        my int $n := nqp::elems(@args);
+        my int $i := -1;
+
+        nqp::while(
+          nqp::islt_i(++$i,$n)
+            && (my $expr := nqp::istype(
+                 (my $arg := nqp::atpos(@args,$i)),RakuAST::NamedArg
+               ) ?? $arg.named-arg-value
+                 !! $arg
+               ).has-compile-time-value
+            || (nqp::istype($expr,RakuAST::Expression) && $expr.IMPL-PRIMED),
+          nqp::null
+        );
+
+        nqp::iseq_i($i,$n)
     }
 
     method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) {
@@ -1002,22 +1011,24 @@ class RakuAST::Type::Enum
     RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
+
+        nqp::bindattr($obj,RakuAST::Type::Enum,
+          '$!name',$name // RakuAST::Name.from-identifier(''));
+        nqp::bindattr($obj,RakuAST::Type::Enum,'$!of',$of);
+        nqp::bindattr($obj,RakuAST::Type::Enum,'$!term',$term);
+        nqp::bindattr($obj,RakuAST::Type::Enum,'$!how',Metamodel::EnumHOW);
+
         $obj.set-scope($scope);
-        nqp::bindattr($obj, RakuAST::Type::Enum, '$!name',
-          $name // RakuAST::Name.from-identifier(''));
-        nqp::bindattr($obj, RakuAST::Type::Enum, '$!of', $of);
         $obj.set-traits($traits);
-        nqp::bindattr($obj, RakuAST::Type::Enum, '$!term', $term);
-        nqp::bindattr($obj, RakuAST::Type::Enum, '$!how', Metamodel::EnumHOW);
         $obj.set-WHY($WHY);
         $obj
     }
 
     method default-scope() { 'our' }
-
     method dba() { 'enum' }
-
     method lexical-name() { $!name.canonicalize }
+    method is-lexical() { True }
+    method is-simple-lexical-declaration() { False }
 
     method generate-lookup() {
         my $lookup := RakuAST::Term::Name.new($!name);
@@ -1033,9 +1044,6 @@ class RakuAST::Type::Enum
         self.visit-traits($visitor);
     }
 
-    method is-lexical() { True }
-    method is-simple-lexical-declaration() { False }
-
     method ALLOWED-SCOPES() { <anon my our> }
 
     # An enum installs its enumerated values into the enclosing scope even
@@ -1047,11 +1055,13 @@ class RakuAST::Type::Enum
     method needs-sink-call() { False }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $qast := QAST::Op.new(:op('call'), :name('&ENUM_VALUES'), $!term.IMPL-EXPR-QAST($context));
+        my $qast := QAST::Op.new(:op<call>, :name<&ENUM_VALUES>,
+          $!term.IMPL-EXPR-QAST($context)
+        );
         QAST::Want.new(
             $qast,
             'v',
-            QAST::Op.new(:op('null'))
+            QAST::Op.new(:op<null>)
         )
     }
 
@@ -1064,10 +1074,13 @@ class RakuAST::Type::Enum
     }
 
     method IMPL-GENERATE-LEXICAL-DECLARATION(str $name, Mu $type-object) {
-        RakuAST::VarDeclaration::Implicit::Constant.new:
-            :name($name),
-            :value(nqp::eqaddr($type-object, Mu) ?? self.stubbed-meta-object !! $type-object),
-            :scope(self.scope);
+        RakuAST::VarDeclaration::Implicit::Constant.new(
+          :$name, :scope(self.scope),
+          :value(nqp::eqaddr($type-object, Mu)
+             ?? self.stubbed-meta-object
+             !! $type-object
+          )
+        );
     }
 
     method PERFORM-BEGIN(
@@ -1329,10 +1342,11 @@ class RakuAST::Type::Enum
         unless self.meta-object.HOW.enum_value_list(self.meta-object) {
             for $!term.find-nodes(RakuAST::Var::Lexical, :dontwrap) {
                 my $var := $_.origin.Str;
-                self.add-worry:
-                    $resolver.build-exception: 'X::AdHoc', :payload(
-                        "No values supplied to enum (does $var need to be declared constant?)"
-                    );
+                self.add-worry(
+                  $resolver.build-exception('X::AdHoc', 
+                    :payload("No values supplied to enum (does $var need to be declared constant?)")
+                  )
+                );
             }
         }
 
@@ -1350,14 +1364,16 @@ class RakuAST::Type::Enum
             else {
                 $symbol := @redeclared[0];
             }
-            self.add-worry: $resolver.build-exception: 'X::Redeclaration', :$symbol;
+            self.add-worry(
+              $resolver.build-exception('X::Redeclaration', :$symbol)
+            )
         }
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         $!how.new_type(
-            :name($!name.canonicalize(:colonpairs(0))),
-            :base_type($!base-type)
+          :name($!name.canonicalize(:colonpairs(0))),
+          :base_type($!base-type)
         )
     }
 }
@@ -1383,24 +1399,27 @@ class RakuAST::Type::Subset
     # anything asks for the meta-object, which is made once.
     has Mu $!how;
 
-    method new(          str :$scope,
-               RakuAST::Name :$name!,
-               RakuAST::Type :$of,
-         RakuAST::Expression :$where,
-                        List :$traits,
-    RakuAST::Doc::Declarator :$WHY
+    method new(
+                           str :$scope,
+                 RakuAST::Name :$name!,
+                 RakuAST::Type :$of,
+           RakuAST::Expression :$where,
+                          List :$traits,
+      RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        $obj.set-scope($scope);
-        nqp::bindattr($obj, RakuAST::Type::Subset, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::Type::Subset, '$!of', $of) if $of;
+        nqp::bindattr($obj,RakuAST::Type::Subset,'$!name',$name);
+        nqp::bindattr($obj,RakuAST::Type::Subset,'$!of',$of) if $of;
+
+        # The $!where attribute is for deparsing, the $!block attribute
+        # is for the actual action.
         if $where {
-            # The $!where attribute is for deparsing, the $!block attribute
-            # is for the actual action.
-            nqp::bindattr($obj, RakuAST::Type::Subset, '$!where', $where);
-            nqp::bindattr($obj, RakuAST::Type::Subset, '$!block', $where);
+            nqp::bindattr($obj,RakuAST::Type::Subset,'$!where',$where);
+            nqp::bindattr($obj,RakuAST::Type::Subset,'$!block',$where);
         }
-        nqp::bindattr($obj, RakuAST::Type::Subset, '$!how', Metamodel::SubsetHOW);
+        nqp::bindattr($obj,RakuAST::Type::Subset,'$!how',Metamodel::SubsetHOW);
+
+        $obj.set-scope($scope);
         $obj.set-traits($traits) if $traits;
         $obj.set-WHY($WHY);
         $obj.set-resolution($obj);
@@ -1413,7 +1432,7 @@ class RakuAST::Type::Subset
     method set-traits($traits) {
         my int $has-of := $!of ?? 1 !! 0;
         for self.IMPL-UNWRAP-LIST($traits) {
-            if nqp::istype($_, RakuAST::Trait::Of) {
+            if nqp::istype($_,RakuAST::Trait::Of) {
                 nqp::die("Cannot declare more than one 'of' trait per subset")
                   if $has-of;
                 $has-of := 1;
@@ -1423,9 +1442,7 @@ class RakuAST::Type::Subset
     }
 
     method default-scope() { 'our' }
-
     method dba() { 'subset' }
-
     method lexical-name() { $!name.canonicalize }
 
     method generate-lookup() {
@@ -1437,12 +1454,15 @@ class RakuAST::Type::Subset
     method visit-children(Code $visitor) {
         $visitor($!name);
         $visitor($!block) if $!block;
+
         # External constants break if visited with missing IMPL-QAST-DECL.
         # Adding a sensible IMPL-QAST-DECL results in lexical declarations
         # for things like Int, which will break if added more than once.
         $visitor($!of)
           if nqp::isconcrete($!of)
-          && !nqp::istype($!of, RakuAST::Declaration::External::Constant);
+          && nqp::not_i(nqp::istype(
+               $!of,RakuAST::Declaration::External::Constant
+             ));
         $visitor(self.WHY) if nqp::isconcrete(self.WHY);
         self.visit-traits($visitor);
     }
@@ -1451,28 +1471,33 @@ class RakuAST::Type::Subset
     method is-simple-lexical-declaration() { False }
 
     method is-coercive() {
-        $!of
-            ?? $!of.is-coercive
-            !! False
+        $!of ?? $!of.is-coercive !! False
     }
 
     method ALLOWED-SCOPES() { <anon my our> }
-
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         $context.WVal(self.meta-object)
     }
 
     method IMPL-GENERATE-LEXICAL-DECLARATION(str $name, Mu $type-object) {
-        RakuAST::VarDeclaration::Implicit::Constant.new:
-            :name($name),
-            :value(nqp::eqaddr($type-object, Mu) ?? self.stubbed-meta-object !! $type-object),
-            :scope(self.scope);
+        RakuAST::VarDeclaration::Implicit::Constant.new(
+          :$name, :scope(self.scope),
+          :value(nqp::eqaddr($type-object, Mu)
+                  ?? self.stubbed-meta-object
+                  !! $type-object
+          )
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+) {
+        my $package := $resolver.current-package;
         my $how := $resolver.resolve-exporthow('subset');
-        nqp::bindattr(self, RakuAST::Type::Subset, '$!how', $how[0]) if $how;
-        nqp::bindattr(self, RakuAST::Type::Subset, '$!current-package', $resolver.current-package);
+        nqp::bindattr(self,RakuAST::Type::Subset,'$!how',nqp::atpos($how,0))
+          if $how;
+        nqp::bindattr(self,RakuAST::Type::Subset,'$!current-package',$package);
 
         self.IMPL-DOCUMENT-AT-BEGIN;
         self.apply-traits($resolver, $context, self);
@@ -1485,8 +1510,7 @@ class RakuAST::Type::Subset
         $block.IMPL-THUNK-WHERE($resolver, $context) if $block;
 
         # set up the meta object
-        my $package := $!current-package;
-        my $type    := self.stubbed-meta-object;
+        my $type := self.stubbed-meta-object;
         if $!name.is-installable {
             $type.HOW.set_name(
               $type,
@@ -1495,25 +1519,36 @@ class RakuAST::Type::Subset
                   nqp::split('::', $package.HOW.name($package))
                 )
               ).canonicalize(:colonpairs(0))
-            ) unless nqp::eqaddr($package, $resolver.get-global);
+            ) unless nqp::eqaddr($package,$resolver.get-global);
+
             # Update the Stash's name, too.
-            nqp::bindattr_s($type.WHO, Stash, '$!longname', $type.HOW.name($type));
+            nqp::bindattr_s($type.WHO, Stash,'$!longname',
+              $type.HOW.name($type)
+            );
         }
         self.IMPL-INSTALL-PACKAGE(
           $resolver, self.scope, $!name, $package, :meta-object(Mu)
         );
 
-        self.meta-object; # Finish meta-object setup so compile time type-checks will be correct
+        # Finish meta-object setup so compile time type-checks will be correct
+        self.meta-object;
+
         if $block && $block.IMPL-PRIMED {
             $block.IMPL-CHECK($resolver, $context);
             $resolver.panic(Any) if $resolver.all-sorries.elems;
-            # Cache QAST with expression as the BEGIN time stub wont know how to get that
-            $block.IMPL-PRIMED.IMPL-QAST-BLOCK-AHEAD-OF-UNIT($resolver, $context,
-                :blocktype<declaration_static>, :expression($block));
+            # Cache QAST with expression as the BEGIN time stub wont know
+            # how to get that
+            $block.IMPL-PRIMED.IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+              $resolver, $context,
+              :blocktype<declaration_static>, :expression($block)
+            );
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         self.add-trait-sorries;
         self.add-install-worries;
 
@@ -1521,15 +1556,14 @@ class RakuAST::Type::Subset
 
         # A declared subset's where is only tested. A variable or parameter
         # checks its own where, as its unnamed subset has no place to report.
-        self.IMPL-CHECK-FOR-DOUBLE-CLOSURE($!where, $resolver, $context, :tested)
-          if $!where && !$!name.is-empty;
+        self.IMPL-CHECK-FOR-DOUBLE-CLOSURE(
+          $!where, $resolver, $context, :tested
+        ) if $!where && !$!name.is-empty;
     }
 
     method PRODUCE-STUBBED-META-OBJECT(:$resolver, :$context) {
-        my %options;
-        %options<refinee>    := Any;
-        %options<refinement> := nqp::null;
-        %options<name> := $!name.canonicalize(:colonpairs(0))
+        my %options := nqp::hash('refinee', Any, 'refinement', nqp::null);
+        nqp::bindkey(%options,'name',$!name.canonicalize(:colonpairs(0)))
           if $!name.is-installable;
         $!how.new_type(|%options)
     }
@@ -1540,8 +1574,8 @@ class RakuAST::Type::Subset
 
         $type.HOW.set_of($type, $!of.meta-object) if $!of;
         $type.HOW.set_where($type, $block.IMPL-WHERE-THUNK
-            ?? $block.IMPL-WHERE-THUNK.meta-object
-            !! $block.compile-time-value
+          ?? $block.IMPL-WHERE-THUNK.meta-object
+          !! $block.compile-time-value
         ) if $block;
 
         $type

@@ -1742,25 +1742,25 @@ class RakuAST::Regex::Assertion::Named
             )
         }
         else {
-            my @parts := $!name.IMPL-UNWRAP-LIST($!name.parts);
-            my @pairs := $!name.IMPL-UNWRAP-LIST($!name.colonpairs);
+            my $name  := $!name;
+            my @parts := $name.IMPL-UNWRAP-LIST($name.parts);
+            my @pairs := $name.IMPL-UNWRAP-LIST($name.colonpairs);
             my $sub      := nqp::atpos(@parts,-1);
             my $sub-name := RakuAST::Name.new($sub);
             $sub-name.set-colonpairs(@pairs);
 
-            my $lookups := self.get-implicit-lookups;
-            my $package := nqp::atpos($lookups,0).meta-object;
-            $context.ensure-sc($package);
             my $qast := QAST::Regex.new(:rxtype<subrule>,:subtype<method>,
               QAST::NodeList.new(
                 QAST::SVal.new(:value<OTHERGRAMMAR>),
-                QAST::WVal.new(:value($package)),
+                $context.WVal(nqp::atpos(
+                  self.get-implicit-lookups,0  # package
+                ).meta-object),
                 QAST::SVal.new(:value($sub-name.canonicalize))
               )
             );
             if $!capturing {
                 $qast.subtype('capture');
-                $qast.name($!name.canonicalize);
+                $qast.name($name.canonicalize);
             }
             $qast
         }

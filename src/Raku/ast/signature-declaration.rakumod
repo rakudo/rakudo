@@ -556,16 +556,13 @@ class RakuAST::VarDeclaration::Signature
             }
         }
 
-        elsif nqp::istype($initializer, RakuAST::Initializer::Bind) {
+        elsif nqp::istype($initializer,RakuAST::Initializer::Bind) {
             $!signature.IMPL-BIND-LITERAL-DEFAULTS;
 
-            my $signature := $!signature.meta-object;
-            $context.ensure-sc($signature);
-            my $init-qast := $initializer.IMPL-TO-QAST($context);
             $perform-init-qast := QAST::Op.new(:op<p6bindcaptosig>,
-              QAST::WVal.new(:value($signature)),
+              $context.WVal($!signature.meta-object),
               QAST::Op.new(:op<callmethod>, :name<Capture>,
-                $init-qast
+                $initializer.IMPL-TO-QAST($context)
               )
             );
         }

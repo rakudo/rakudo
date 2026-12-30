@@ -213,8 +213,7 @@ role RakuAST::Code
     ) {
         my $carrier := self.IMPL-CODE-CARRIER;
         if nqp::eqaddr($carrier, self) {
-            my $code-obj := self.meta-object;
-            $context.ensure-sc($code-obj);
+            my $code-obj := $context.ensure-sc(self.meta-object);
             self.IMPL-QAST-BLOCK($context, :blocktype<declaration_static>);
 
             my $clone := QAST::Op.new(:op<callmethod>, :name<clone>,
@@ -281,7 +280,7 @@ role RakuAST::Code
               nqp::atkey($context.sub-id-to-cloned-code-objects,$!cuid)
             ) {
                 for $clones -> $clone {
-                    $context.ensure-sc($clone);
+                    my $wval := $context.WVal($clone);
                     my str $name := $stmts.unique('dynamic_do');
                     $stmts.push(QAST::Stmt.new(
                       QAST::Op.new(:op<bind>,
@@ -293,10 +292,10 @@ role RakuAST::Code
                       # do that answers for the original.
                       QAST::Op.new(:op<setcodeobj>,
                         QAST::Var.new(:$name, :scope<local>),
-                        QAST::WVal.new(:value($clone))
+                        $wval
                       ),
                       QAST::Op.new(:op<bindattr>,
-                        QAST::WVal.new(:value($clone)),
+                        $wval,
                         QAST::WVal.new(:value(Code)),
                         QAST::SVal.new(:value('$!do')),
                         QAST::Var.new(:$name, :scope<local>)
@@ -603,8 +602,7 @@ role RakuAST::Code
                               Mu $block
     ) {
         # Obtain the meta-object and connect it to the code block.
-        my $code-obj := self.meta-object;
-        $context.ensure-sc($code-obj);
+        my $code-obj := $context.ensure-sc(self.meta-object);
 
         # Associate QAST block with code object, which will ensure it is
         # fixed up as needed.
@@ -691,8 +689,7 @@ role RakuAST::Code
             my %clones := $context.sub-id-to-cloned-code-objects;
             if nqp::existskey(%clones,$cuid) {
                 for nqp::atkey(%clones,$cuid) -> $clone {
-                    $context.ensure-sc($clone);
-                    $push-clone-fixup($clone);
+                    $push-clone-fixup($context.ensure-sc($clone));
                 }
             }
             nqp::bindpos(@compstuff,3,$fixups);
@@ -989,10 +986,10 @@ role RakuAST::Code
                           $parse-time-resolver.resolve-lexical-constant($name);
 
                         if $routine {
-                            my $value := $routine.compile-time-value;
-                            $context.ensure-sc($value);
                             $visit.name(nqp::null);
-                            $visit.unshift(QAST::WVal.new(:$value));
+                            $visit.unshift(
+                              $context.WVal($routine.compile-time-value)
+                            );
                         }
                         elsif nqp::elems(@blocks) == 2 && !$flattened {
                             # we're in top level block (excluding wrapper)
@@ -1113,8 +1110,8 @@ role RakuAST::Code
         # Parse-time resolver if still cached; else call-site resolver.
         my $parse-time-resolver :=
           $context.parse-time-resolver($!cuid) || $resolver;
-        my $package := $parse-time-resolver.current-package;
-        $context.ensure-sc($package);
+        my $package :=
+          $context.ensure-sc($parse-time-resolver.current-package);
 
         my $comp-unit := $resolver.find-attach-target("compunit");
         # When $comp-unit.is-eval, all required declarations will be
@@ -1161,22 +1158,19 @@ role RakuAST::Code
             # enclosing unit's implicit one holds once a package reuses it.
             my $export  := $resolver.export-package;
             my $visible := $resolver.resolve-lexical-in-scopes('EXPORT');
-            unless nqp::eqaddr($export, Mu)
+            $first.push(
+              QAST::Var.new(:name<EXPORT>, :scope<lexical>, :decl<static>,
+                :value($context.ensure-sc($export))
+              )
+            ) unless nqp::eqaddr($export, Mu)
               || nqp::isconcrete($visible)
-              && (!nqp::istype(
+              && (nqp::not_i(nqp::istype(
                      $visible, RakuAST::VarDeclaration::Implicit::Constant
-                   ) || !nqp::eqaddr(
+                   )) || nqp::not_i(nqp::eqaddr(
                            $visible.compile-time-value,
                            $resolver.enclosing-export-package
-                         )
-                 ) {
-                $context.ensure-sc($export);
-                $first.push(
-                  QAST::Var.new(:name<EXPORT>,
-                    :scope<lexical>, :decl<static>, :value($export)
-                  )
-                );
-            }
+                         ))
+                 );
         }
 
         # Mark the frame as code of the unit being compiled, so a begin-time
@@ -1184,11 +1178,10 @@ role RakuAST::Code
         # marker is this compilation's identity token: foreign code run
         # during a begin-time effect has no frame carrying it, and a frame
         # from another compilation carries a different one.
-        my $marker := $context.begin-time-marker;
-        $context.ensure-sc($marker);
         $first.push(
           QAST::Var.new(:name<!BEGIN_TIME_MARKER>,
-            :scope<lexical>, :decl<static>, :value($marker)
+            :scope<lexical>, :decl<static>,
+            :value($context.ensure-sc($context.begin-time-marker)) # marker
           )
         );
 
@@ -1215,11 +1208,10 @@ role RakuAST::Code
                 $code.push($_.IMPL-QAST-DECL-CODE($context));
             }
             elsif nqp::istype($_,RakuAST::CompileTimeValue) {
-                my $value := $_.compile-time-value;
-                $context.ensure-sc($value);
                 $variables.push(
                   QAST::Var.new(:name($_.lexical-name),
-                    :scope<lexical>, :decl<static>, :$value
+                    :scope<lexical>, :decl<static>,
+                    :value($context.ensure-sc($_.compile-time-value))
                   )
                 );
             }
@@ -1305,12 +1297,14 @@ role RakuAST::Code
             $throwaway_block_qast.annotate('outer', $block);
             nqp::atpos($block,1).push($throwaway_block_qast);
 
-            my $throwaway_block := $throwaway_block_ast.meta-object;
-            $context.ensure-sc($throwaway_block);
+            my $throwaway_block := $context.ensure-sc(
+              $throwaway_block_ast.meta-object
+            );
 
             # Create a list and put it in the SC.
-            my $fixup_list := RakuAST::IMPL::FixupList.new($context.sc-handle);
-            $context.ensure-sc($fixup_list);
+            my $fixup_list := $context.ensure-sc(
+              RakuAST::IMPL::FixupList.new($context.sc-handle)
+            );
 
             # Set up capturing code.
             my $c_block_ast := RakuAST::Block.new(:!implicit-topic);
@@ -2233,17 +2227,17 @@ role RakuAST::ScopePhaser {
                 my $pre-phasers := $block.phasers('PRE');
                 if nqp::isconcrete($pre-phasers) {
                     for $pre-phasers.FLATTENABLE_LIST {
-                        unless %seen{nqp::objectid($_)} {
-                            $context.ensure-sc($_);
-                            $pre-setup.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
-                        }
+                        $pre-setup.push(
+                          QAST::Op.new(:op<call>, $context.WVal($_))
+                        ) unless %seen{nqp::objectid($_)};
                     }
                 }
             }
 
-            $qast[0].push(QAST::Op.new( :op('p6setpre') ));
-            $qast[0].push($pre-setup);
-            $qast[0].push(QAST::Op.new( :op('p6clearpre') ));
+            my $first := nqp::atpos($qast,0);
+            $first.push(QAST::Op.new(:op<p6setpre>));
+            $first.push($pre-setup);
+            $first.push(QAST::Op.new(:op<p6clearpre>));
         }
 
         if $!FIRST || $phasers && nqp::ishash($phasers) && nqp::existskey($phasers, 'FIRST') {
@@ -2262,15 +2256,16 @@ role RakuAST::ScopePhaser {
                 nqp::bindattr($container, Scalar, '$!value', False);
                 nqp::bindattr(self, RakuAST::ScopePhaser, '$!first-trigger-container', $container);
             }
-            $context.ensure-sc($container);
             $first-setup.push(
-                QAST::Var.new(:scope<lexical>, :name<!phaser_first_triggered>, :decl<statevar>, :value($container))
+              QAST::Var.new(:name<!phaser_first_triggered>, :scope<lexical>,
+                :decl<statevar>, :value($context.ensure-sc($container))
+              )
             );
             $first-setup.push(
-                QAST::Op.new(:op<unless>,
-                    QAST::Var.new(:scope<lexical>, :name<!phaser_first_triggered>),
-                    $calls
-                )
+              QAST::Op.new(:op<unless>,
+                QAST::Var.new(:scope<lexical>, :name<!phaser_first_triggered>),
+                $calls
+              )
             );
             my %seen;
             if $!FIRST {
@@ -2283,14 +2278,13 @@ role RakuAST::ScopePhaser {
             my $first-phasers := $block.phasers('FIRST');
                 if nqp::isconcrete($first-phasers) {
                     for $first-phasers.FLATTENABLE_LIST {
-                        unless %seen{nqp::objectid($_)} {
-                            $context.ensure-sc($_);
-                            $calls.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
-                        }
+                        $calls.push(
+                          QAST::Op.new(:op<call>, $context.WVal($_))
+                        ) unless %seen{nqp::objectid($_)};
                     }
                 }
             }
-            $qast[0].push: $first-setup;
+            nqp::atpos($qast,0).push($first-setup);
         }
 
         if $!ENTER || $phasers && nqp::ishash($phasers) && nqp::existskey($phasers, 'ENTER') {
@@ -2312,15 +2306,13 @@ role RakuAST::ScopePhaser {
             if nqp::isconcrete($block) && nqp::ishash($phasers) && nqp::existskey($phasers, 'ENTER') {
                 my $enter-phasers := nqp::atkey($phasers, 'ENTER');
                 if nqp::isconcrete($enter-phasers) {
-                    my int $i;
                     my int $n := nqp::elems($enter-phasers);
-                    while $i < $n {
+                    my int $i := -1;
+                    while nqp::islt_i(++$i,$n) {
                         my $p := nqp::atpos($enter-phasers, $i);
-                        unless %seen{nqp::objectid($p)} {
-                            $context.ensure-sc($p);
-                            $enter-setup.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($p))));
-                        }
-                        $i := $i + 1;
+                        $enter-setup.push(
+                          QAST::Op.new(:op<call>, $context.WVal($p))
+                        ) unless %seen{nqp::objectid($p)};
                     }
                 }
             }
@@ -2793,31 +2785,24 @@ class RakuAST::Block
             # PositionalBindFailover binds as its cached List, which is
             # how a Seq binds to an '@' parameter.
             my $lookups := $param.get-implicit-lookups;
-            if nqp::eqaddr(
-                 $nominal,
-                 nqp::atpos($lookups,0).resolved-value
-               ) {
-                my $failover :=
-                  nqp::atpos($lookups,1).resolved-value;
-                $context.ensure-sc($failover);
-                $dispatch := QAST::Stmts.new(
-                  QAST::Op.new(:op<if>,
-                    QAST::Op.new(:op<istype>,
-                      QAST::Var.new(:name($val-name), :scope<local>),
-                      QAST::WVal.new(:value($failover))
-                    ),
-                    QAST::Op.new(:op<bind>,
-                      QAST::Var.new(:name($val-name), :scope<local>),
-                      QAST::Op.new(:op<decont>,
-                        QAST::Op.new(:op<callmethod>, :name<cache>,
-                          QAST::Var.new(:name($val-name), :scope<local>)
-                        )
-                      )
+            $dispatch := QAST::Stmts.new(
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<istype>,
+                  QAST::Var.new(:name($val-name), :scope<local>),
+                  # failover
+                  $context.WVal(nqp::atpos($lookups,1).resolved-value)
+                ),
+                QAST::Op.new(:op<bind>,
+                  QAST::Var.new(:name($val-name), :scope<local>),
+                  QAST::Op.new(:op<decont>,
+                    QAST::Op.new(:op<callmethod>, :name<cache>,
+                      QAST::Var.new(:name($val-name), :scope<local>)
                     )
-                  ),
-                  $dispatch
-                );
-            }
+                  )
+                )
+              ),
+              $dispatch
+            ) if nqp::eqaddr($nominal,nqp::atpos($lookups,0).resolved-value);
 
             my $advance := QAST::Op.new(:op<if>,
               QAST::Op.new(:op<if>,
@@ -3483,17 +3468,16 @@ class RakuAST::PointyBlock
         my $result    := $body;
         my $block     := self.compile-time-value;
         my $signature := nqp::getattr($block,Code,'$!signature');
-        $context.ensure-sc($block);
 
         # Add return type check if needed.
         my $returns := nqp::ifnull($signature.returns,Mu);
         unless nqp::isconcrete($returns)
           || nqp::eqaddr($returns,Mu)
           || nqp::eqaddr($returns,Nil) {
-            $context.ensure-sc($returns);
+            $context.ensure-sc($returns);  # XXX is this needed??
             $result := QAST::Op.new(:op<p6typecheckrv>,
               $result,
-              QAST::WVal.new(:value($block)),
+              QAST::WVal.new(:value($context.ensure-sc($block))),
               QAST::WVal.new(:value(Nil))
             );
         }
@@ -4319,9 +4303,8 @@ class RakuAST::Routine
                       QAST::Node $body
     ) {
         my $result    := $body;
-        my $routine   := self.compile-time-value;
+        my $routine   := $context.ensure-sc(self.compile-time-value);
         my $signature := nqp::getattr($routine,Code,'$!signature');
-        $context.ensure-sc($routine);
 
         # Add return exception and decont handler if needed.
         my str $decont-rv-op := $context.lang-version lt 'd'
@@ -4378,7 +4361,7 @@ class RakuAST::Routine
         unless nqp::eqaddr($returns,Mu)
           || nqp::eqaddr($returns,Nil)
           || nqp::isconcrete($returns) {
-            $context.ensure-sc($returns);
+            $context.ensure-sc($returns); # XXX is this needed?
             $result := QAST::Op.new(:op<p6typecheckrv>,
               $result,
               QAST::WVal.new(:value($routine)),
@@ -4513,8 +4496,6 @@ class RakuAST::Routine
           QAST::WVal.new(:value(Int))
         ) if $primspec == 10;
 
-        my $returns := nqp::getattr($routine,Code,'$!signature').returns;
-        $context.ensure-sc($returns);
         QAST::Stmts.new(
           QAST::Op.new(:op<bind>,
             QAST::Var.new(:$name, :scope<local>, :decl<var>),
@@ -4534,7 +4515,9 @@ class RakuAST::Routine
             QAST::Op.new(:op<dispatch>,
               QAST::SVal.new(:value<raku-rv-native>),
               QAST::Var.new(:$name, :scope<local>),
-              QAST::WVal.new(:value($returns))
+              $context.WVal(
+                nqp::getattr($routine,Code,'$!signature').returns
+              )
             )
           )
         )

@@ -204,21 +204,16 @@ class RakuAST::Infixish
       RakuAST::IMPL::QASTContext $context,
                               Mu $infix
     ) {
-        if nqp::istype($infix, RakuAST::Infix)
+        nqp::istype($infix, RakuAST::Infix)
           && $infix.is-resolved
           && nqp::istype(
                $infix.resolution,
                RakuAST::Declaration::External::Setting
              )
           && $infix.IMPL-HOP-CONSTANT
-          && !$*COMPILING_CORE_SETTING {
-            my $meta-op := self.IMPL-HOP-INFIX;
-            $context.ensure-sc($meta-op);
-            QAST::WVal.new( :value($meta-op) )
-        }
-        else {
-            nqp::null()
-        }
+          && !$*COMPILING_CORE_SETTING
+          ?? $context.WVal(self.IMPL-HOP-INFIX)
+          !! nqp::null
     }
 
     method IMPL-APPLY-SINK-TO-OPERANDS(List $operands, Bool $is-sunk) {
@@ -703,31 +698,27 @@ class RakuAST::Infix
         my int $negated := $!operator eq '!~~';
         my str $name := QAST::Node.unique('typematch_topic');
 
-        $context.ensure-sc($!typematch-type);
         my $topic  := QAST::Var.new(:$name, :scope<local> );
         my $istype := QAST::Op.new(:op<istype>,
           $topic,
-          QAST::WVal.new(:value($!typematch-type))
+          $context.WVal($!typematch-type)
         );
         $istype := QAST::Op.new(:op<not_i>, $istype) if $negated;
         my $check := QAST::Op.new(:op<hllbool>, $istype);
 
         unless nqp::isnull($!typematch-junction) {
-            $context.ensure-sc($!typematch-junction);
-            my $negate-value := nqp::hllboolfor($negated, 'Raku');
-            $context.ensure-sc($negate-value);
             $check := QAST::Op.new(:op<if>,
               QAST::Op.new(:op<if>,
                 QAST::Op.new(:op<istype>,
                   $topic,
-                  QAST::WVal.new(:value($!typematch-junction))
+                  $context.WVal($!typematch-junction)
                 ),
                 QAST::Op.new(:op<isconcrete>, $topic)
               ),
               QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
                 $topic,
                 QAST::WVal.new(:value($!typematch-type)),
-                QAST::WVal.new(:value($negate-value))
+                $context.WVal(nqp::hllboolfor($negated, 'Raku'))
               ),
               $check
             );
@@ -746,18 +737,21 @@ class RakuAST::Infix
                               Mu $left-qast,
                               Mu $right-qast
     ) {
-        if $!smartmatch-folded {
-            $context.ensure-sc($!smartmatch-fold-value);
-            return QAST::WVal.new( :value($!smartmatch-fold-value) );
-        }
+        return $context.WVal($!smartmatch-fold-value) if $!smartmatch-folded;
         return self.IMPL-TYPEMATCH-QAST($context, $left-qast) if $!typematch;
-        return self.IMPL-LITMATCH-QAST($context, $left-qast, $!litmatch-data,
-            $!operator eq '!~~' ?? 1 !! 0) if $!litmatch;
-        return self.IMPL-PAIRMATCH-QAST($context, $left-qast, $!pairmatch-data,
-            $!operator eq '!~~' ?? 1 !! 0) if $!pairmatch;
-        return self.IMPL-JUNCTION-TYPEMATCH-QAST($context, $left-qast,
-            $!juncmatch-data, $!juncmatch-junction,
-            $!operator eq '!~~' ?? 1 !! 0) if $!juncmatch;
+
+        my str $operator := $!operator;
+        my int $negss    := nqp::iseq_s($operator,'!~~');
+
+        return self.IMPL-LITMATCH-QAST(
+          $context, $left-qast, $!litmatch-data, $negss
+        ) if $!litmatch;
+        return self.IMPL-PAIRMATCH-QAST(
+          $context, $left-qast, $!pairmatch-data, $negss
+        ) if $!pairmatch;
+        return self.IMPL-JUNCTION-TYPEMATCH-QAST(
+          $context, $left-qast, $!juncmatch-data, $!juncmatch-junction, $negss
+        ) if $!juncmatch;
 
         # Operators that map directly into a QAST op, by short-circuit kind
         my constant QAST-OP := nqp::hash(
@@ -769,9 +763,7 @@ class RakuAST::Infix
 
         # Directly mapping
         my str $op := nqp::atkey(QAST-OP,self.IMPL-SHORT-CIRCUIT-KIND);
-        if $op {
-            return QAST::Op.new(:$op, $left-qast, $right-qast);
-        }
+        return QAST::Op.new(:$op, $left-qast, $right-qast) if $op;
 
         # A compile-time-decided dispatch to a routine with inline info
         # stands in for the call. A single-link chain compiles the same as
@@ -1383,56 +1375,63 @@ class RakuAST::FlipFlop
                               Mu $rhs
     ) {
         # Need various constants.
-        my $Int   := self.get-implicit-lookups[3].compile-time-value;
-        my $Int-zero := $Int.new(0);
-        my $Int-one  := $Int.new(1);
-        $context.ensure-sc($Int-zero);
-        $context.ensure-sc($Int-one);
+        my @lookups  := self.get-implicit-lookups;
+        my $Int      := nqp::atpos(@lookups,3).compile-time-value;
+        my $Int-zero := $context.ensure-sc($Int.new);
+        my $Int-one  := $context.ensure-sc($Int.new(1));
 
-        my $zero  := QAST::Want.new( QAST::WVal.new(:value($Int-zero), :returns($Int-zero.WHAT)), 'Ii', QAST::IVal.new(:value(0)) );
-        my $one   := QAST::Want.new( QAST::WVal.new(:value($Int-one), :returns($Int-one.WHAT)), 'Ii', QAST::IVal.new(:value(1)) );
-        my $nil   := QAST::WVal.new( :value(self.get-implicit-lookups[0].compile-time-value) );
-        my $true  := QAST::WVal.new( :value(self.get-implicit-lookups[1].compile-time-value) );
-        my $false := QAST::WVal.new( :value(self.get-implicit-lookups[2].compile-time-value) );
-        my $topic := QAST::Var.new( :name<$_>, :scope<lexical> );
+        my $zero := QAST::Want.new(
+          QAST::WVal.new(:value($Int-zero), :returns($Int-zero.WHAT)),
+          'Ii',
+          QAST::IVal.new
+        );
+        my $one := QAST::Want.new(
+          QAST::WVal.new(:value($Int-one), :returns($Int-one.WHAT)),
+          'Ii',
+          QAST::IVal.new(:value(1))
+        );
+        my $nil := QAST::WVal.new(
+          :value(nqp::atpos(@lookups,0).compile-time-value)
+        );
+        my $true := QAST::WVal.new(
+          :value(nqp::atpos(@lookups,1).compile-time-value)
+        );
+        my $false := QAST::WVal.new(
+          :value(nqp::atpos(@lookups,2).compile-time-value)
+        );
+        my $topic := QAST::Var.new(:name<$_>, :scope<lexical>);
 
         # Twiddle to make special-case RHS * work.
-        my $Whatever := self.get-implicit-lookups[4].compile-time-value;
-        if nqp::istype($rhs.returns, $Whatever) {
-            $rhs := $false;
-        }
+        my $Whatever := nqp::atpos(@lookups,4).compile-time-value;
+        $rhs := $false if nqp::istype($rhs.returns,$Whatever);
 
         my $id := $!state-id;
         my $state := '!' ~ $id;
         # Evaluate LHS and RHS. Note that in one-only mode, we use
         # the state bit to decide which side to evaluate.
         my $ff-code := QAST::Stmts.new(
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($id ~ '_lhs'), :scope('local'), :decl('var') ),
-                ($!one-only ??
-                    QAST::Op.new(
-                        :op('if'),
-                        QAST::Var.new( :name($state), :scope('lexical') ),
-                        $false,
-                        QAST::Op.new( :op('call'), :name('&infix:<~~>'), $topic, $lhs )
-                    ) !!
-                    QAST::Op.new( :op('call'), :name('&infix:<~~>'), $topic, $lhs )
-                ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($id ~ '_lhs'), :scope<local>, :decl<var>),
+            ($!one-only
+              ?? QAST::Op.new(:op<if>,
+                   QAST::Var.new(:name($state), :scope<lexical>),
+                   $false,
+                   QAST::Op.new(:op<call>, :name('&infix:<~~>'), $topic, $lhs)
+                 )
+              !!  QAST::Op.new(:op<call>, :name('&infix:<~~>'), $topic, $lhs)
             ),
-            QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new( :name($id ~ '_rhs'), :scope('local'), :decl('var') ),
-                ($!one-only ??
-                    QAST::Op.new(
-                        :op('if'),
-                        QAST::Var.new( :name($state), :scope('lexical') ),
-                        QAST::Op.new( :op('call'), :name('&infix:<~~>'), $topic, $rhs ),
-                        $false
-                    ) !!
-                    QAST::Op.new( :op('call'), :name('&infix:<~~>'), $topic, $rhs )
-                )
+          ),
+          QAST::Op.new(:op<bind>,
+            QAST::Var.new(:name($id ~ '_rhs'), :scope<local>, :decl<var>),
+            ($!one-only
+              ?? QAST::Op.new(:op<if>,
+                   QAST::Var.new(:name($state), :scope<lexical>),
+                   QAST::Op.new(:op<call>, :name('&infix:<~~>'), $topic, $rhs),
+                   $false
+                 )
+              !! QAST::Op.new(:op<call>, :name('&infix:<~~>'), $topic, $rhs)
             )
+          )
         );
 
         # Now decide what to do based on current state and current
@@ -2308,9 +2307,8 @@ class RakuAST::MetaInfix::Negate
         my int $own-lookup := nqp::istype($infix,RakuAST::Infix);
 
         if $!negate-not {
-            $context.ensure-sc($!negate-not-op);
             QAST::Op.new(:op<call>,
-              QAST::WVal.new(:value($!negate-not-op)),
+              $context.WVal($!negate-not-op),
               $own-lookup
                 ?? $infix.IMPL-SIMPLIFY-REF-ARGS(
                      QAST::Op.new(:op<call>,

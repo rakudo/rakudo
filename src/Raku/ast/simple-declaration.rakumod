@@ -1284,7 +1284,7 @@ class RakuAST::VarDeclaration::Simple
         my $wval := $context.WVal($type);
         $type.HOW.archetypes($type).generic
           ?? QAST::Op.new(:op<callmethod>, :name<instantiate_generic>,
-               QAST::Op.new(:op<how>, QAST::WVal.new(:value($type))),
+               QAST::Op.new(:op<how>, $wval),
                $wval,
                QAST::Op.new(:op<ctx>)
              )
@@ -1319,8 +1319,7 @@ class RakuAST::VarDeclaration::Simple
       RakuAST::IMPL::QASTContext $context,
                               Mu $of
     ) {
-        my $type := self.IMPL-CONTAINER-TYPE($of);
-        $context.ensure-sc($type);
+        my $type := $context.ensure-sc(self.IMPL-CONTAINER-TYPE($of));
         if $type.HOW.archetypes($type).generic {
             my $key-type := self.IMPL-CONTAINER-KEY-TYPE;
             if self.type || !($key-type =:= NQPMu) {
@@ -1639,46 +1638,43 @@ class RakuAST::VarDeclaration::Simple
             elsif $!initializer && $!initializer.is-binding {
                 # Will be bound on first use, so just a declaration.
                 my str $local-name := self.IMPL-LOWERED-LOCAL-NAME;
-                if $local-name {
-                    my $value := self.IMPL-LOWERED-AWAY-SENTINEL;
-                    $context.ensure-sc($value);
-                    QAST::Stmts.new(
-                      QAST::Var.new(:$name,
-                        :scope<lexical>, :decl<static>, :$value
-                      ),
-                      QAST::Var.new(:name($local-name),
-                        :scope<local>, :decl<var>
-                      )
-                    )
-                }
-                else {
-                    QAST::Var.new(:$name, :scope<lexical>, :decl<var>)
-                }
+                $local-name
+                  ?? QAST::Stmts.new(
+                       QAST::Var.new(:$name,
+                         :scope<lexical>, :decl<static>,
+                         :value(
+                           $context.ensure-sc(self.IMPL-LOWERED-AWAY-SENTINEL)
+                         )
+                       ),
+                       QAST::Var.new(:name($local-name),
+                         :scope<local>, :decl<var>
+                       )
+                     )
+                  !! QAST::Var.new(:$name, :scope<lexical>, :decl<var>);
             }
             elsif $!is-parameter && !$!list-declared
               && (my str $local-name := self.IMPL-LOWERED-LOCAL-NAME) {
                 # Signature binding stores into the local before anything
                 # reads it, so it needs no container.
-                my $value := self.IMPL-LOWERED-AWAY-SENTINEL;
-                $context.ensure-sc($value);
                 QAST::Stmts.new(
                   QAST::Var.new(:$name,
-                    :scope<lexical>, :decl<static>, :$value
+                    :scope<lexical>, :decl<static>,
+                    :value($context.ensure-sc(self.IMPL-LOWERED-AWAY-SENTINEL))
                   ),
                   QAST::Var.new(:name($local-name), :scope<local>, :decl<var>)
                 )
             }
             else {
                 # Need to vivify the object.
-                my $container := self.meta-object;
-                $context.ensure-sc($container);
+                my $container := $context.ensure-sc(self.meta-object);
                 my str $local-name := self.IMPL-LOWERED-LOCAL-NAME;
                 if $local-name {
-                    my $value := self.IMPL-LOWERED-AWAY-SENTINEL;
-                    $context.ensure-sc($value);
                     QAST::Stmts.new(
                       QAST::Var.new(:$name,
-                        :scope<lexical>, :decl<static>, :$value
+                        :scope<lexical>, :decl<static>,
+                        :value(
+                          $context.ensure-sc(self.IMPL-LOWERED-AWAY-SENTINEL)
+                        )
                       ),
                       QAST::Var.new(:name($local-name),
                         :scope<local>, :decl<contvar>, :value($container)
@@ -1719,8 +1715,8 @@ class RakuAST::VarDeclaration::Simple
         elsif $scope eq 'our' || $!desigilname.is-multi-part {
             # Package scoped lexical alias. We want to bind the lexical to
             # a lookup in the package.
-            my $container := self.meta-object;
-            $context.ensure-sc($container);
+            my $container := $context.ensure-sc(self.meta-object);
+
             # Look the package slot up under the full name, sigil and twigil
             # both, as self.name and the meta-object installation use. Without
             # the twigil the lookup would miss the slot and global-fallback
@@ -1759,22 +1755,17 @@ class RakuAST::VarDeclaration::Simple
         }
         elsif $scope eq 'state' {
             # Lexically scoped state variable
-            my str $sigil := $!sigil;
-            if $sigil eq '$' && nqp::objprimspec($of) {
-                nqp::die("Natively typed state variables not yet implemented");
-            }
-            elsif nqp::isconcrete($!initializer) && $!initializer.is-binding {
-                # Will be bound on first use, so just a declaration.
-                QAST::Var.new(:$name, :scope<lexical>, :decl<var>)
-            }
-            else {
-                # Need to vivify the object.
-                my $container := self.meta-object;
-                $context.ensure-sc($container);
-                QAST::Var.new(:$name, :scope<lexical>, :decl<statevar>,
-                  :value($container)
-                )
-            }
+            $!sigil eq '$'
+              && nqp::objprimspec($of)
+              ?? nqp::die("Natively typed state variables not yet implemented")
+              !! nqp::isconcrete($!initializer)
+                   && $!initializer.is-binding
+                  # Will be bound on first use, so just a declaration.
+               ?? QAST::Var.new(:$name, :scope<lexical>, :decl<var>)
+                  # Need to vivify the object.
+               !! QAST::Var.new(:$name, :scope<lexical>, :decl<statevar>,
+                    :value($context.ensure-sc(self.meta-object))
+                  )
         }
         else {
             nqp::die("Don't know how to compile $scope scope variable");
@@ -2035,14 +2026,13 @@ class RakuAST::VarDeclaration::Simple
                 my $attr-type := $package.HOW.get_attribute_for_usage(
                   $package, $name
                 ).type;
-                $context.ensure-sc($package);
                 QAST::Var.new(:$name, :returns($attr-type),
                   :scope(nqp::objprimspec($attr-type)
                           ?? 'attributeref'
                           !! 'attribute'
                   ),
                   QAST::Var.new(:name('self'), :scope<lexical>),
-                  QAST::WVal.new(:value($package))
+                  QAST::WVal.new(:value($context.ensure-sc($package)))
                 )
             }
             else {
@@ -2059,7 +2049,6 @@ class RakuAST::VarDeclaration::Simple
                       QAST::Node $qast
     ) {
         my str $scope := self.scope;
-
         $scope eq 'my' || $scope eq 'state' || $scope eq 'our'
           ?? QAST::Op.new(:op<bind>,
                (my str $local-name := self.IMPL-LOWERED-LOCAL-NAME)
@@ -2084,8 +2073,7 @@ class RakuAST::VarDeclaration::Simple
                       QAST::Node $qast
     ) {
         my str $sigil := $!sigil;
-
-        $qast := QAST::Op.new(:op<decont>,$qast)
+        $qast := QAST::Op.new(:op<decont>, $qast)
           if $sigil eq '@' || $sigil eq '%';
 
         my $return-type := self.return-type;
@@ -2106,7 +2094,7 @@ class RakuAST::VarDeclaration::Simple
                 $context.ensure-sc($return-type);
                 $qast := QAST::Op.new(:op<p6bindassert>,
                   $qast,
-                  QAST::WVal.new(:value($return-type))
+                  $context.WVal($return-type)
                 );
             }
         }

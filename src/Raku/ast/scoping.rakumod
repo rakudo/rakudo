@@ -1321,9 +1321,7 @@ class RakuAST::Declaration::External::Constant
     method return-type() { $!compile-time-value.WHAT }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        my $value := $!compile-time-value;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!compile-time-value)
     }
 }
 
@@ -1365,10 +1363,8 @@ class RakuAST::Declaration::Import
     method meta-object() { self.compile-time-value }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $value := self.compile-time-value;
-        $context.ensure-sc($value);
         QAST::Var.new(:name(self.lexical-name), :scope<lexical>, :decl<static>,
-          :$value
+          :value($context.ensure-sc(self.compile-time-value))
         )
     }
 }
@@ -1420,17 +1416,13 @@ class RakuAST::Declaration::LexicalPackage
     method return-type() { $!compile-time-value.WHAT }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!compile-time-value;
-        $context.ensure-sc($value);
         QAST::Var.new(:name($!lexical-name), :scope<lexical>, :decl<static>,
-          :$value
+          :value($context.ensure-sc($!compile-time-value))
         )
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        my $value := $!compile-time-value;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!compile-time-value)
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, *%opts) {
@@ -1463,9 +1455,7 @@ class RakuAST::Declaration::ResolvedConstant
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        my $value := $!compile-time-value;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!compile-time-value)
     }
 
     method default-scope() { 'package' }

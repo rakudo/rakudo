@@ -55,17 +55,13 @@ class RakuAST::Label
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        my $label := self.meta-object;
-        $context.ensure-sc($label);
         QAST::Var.new(:name($!name), :scope<lexical>, :decl<static>,
-          :value($label)
+          :value($context.ensure-sc(self.meta-object))  # label
         )
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu :$rvalue) {
-        my $label := self.meta-object;
-        $context.ensure-sc($label);
-        QAST::WVal.new(:value($label))
+        $context.WVal(self.meta-object)  # label
     }
 }
 
@@ -460,11 +456,10 @@ role RakuAST::ForLoopImplementation {
           $body-run
         );
 
-        $context.ensure-sc($Nil);
         my $stmts := QAST::Stmts.new( $bind-it, $bind-last );
         $stmts.push($bind-callee) unless $flatten;
         $stmts.push($loop);
-        $stmts.push(QAST::WVal.new(:value($Nil)));
+        $stmts.push($context.WVal($Nil));
         self.IMPL-SET-NODE($stmts, :key)
     }
 
@@ -526,11 +521,10 @@ role RakuAST::ForLoopImplementation {
           )
         );
 
-        $context.ensure-sc($IterationEnd);
         my $iteration-end-name := QAST::Node.unique('for_iterationend');
         my $bind-iteration-end := QAST::Op.new(:op<bind>,
           QAST::Var.new(:name($iteration-end-name), :scope<local>, :decl<var>),
-          QAST::WVal.new(:value($IterationEnd))
+          $context.WVal($IterationEnd)
         );
 
         # Bind the underlying VM code ref of the body so each iteration
@@ -582,13 +576,12 @@ role RakuAST::ForLoopImplementation {
             $loop.push($label-qast);
         }
 
-        $context.ensure-sc($Nil);
         my $stmts := QAST::Stmts.new(
           $bind-target, $bind-iterator, $bind-iteration-end
         );
         $stmts.push($bind-block) unless $flatten;
         $stmts.push($loop);
-        $stmts.push(QAST::WVal.new(:value($Nil)));
+        $stmts.push($context.WVal($Nil));
         self.IMPL-SET-NODE($stmts, :key)
     }
 
@@ -1089,9 +1082,7 @@ class RakuAST::SemiList
         my int $n := nqp::elems(@code);
 
         if $n == 0 && $*COMPILING_CORE_SETTING {
-            my $list := nqp::create(List);
-            $context.ensure-sc($list);
-            QAST::WVal.new(:value($list));
+            $context.WVal(nqp::create(List))
         }
         elsif $n == 1 {
             nqp::atpos(@code,0).IMPL-TO-QAST($context)
@@ -2255,8 +2246,7 @@ class RakuAST::Statement::Loop
         else {
             my $qast := QAST::Stmts.new;
             for $next-phasers {
-                $context.ensure-sc($_);
-                $qast.push(QAST::Op.new(:op<call>, QAST::WVal.new(:value($_))));
+                $qast.push(QAST::Op.new(:op<call>, $context.WVal($_)));
             }
             $qast
         }
@@ -2268,10 +2258,8 @@ class RakuAST::Statement::Loop
     method IMPL-NEXT-PHASER-AFTERWARDS-QAST(
       RakuAST::IMPL::QASTContext $context
     ) {
-        my $body := $!body.meta-object;
-        $context.ensure-sc($body);
         QAST::Op.new(:op<callmethod>, :name<callable_for_phaser>,
-          QAST::WVal.new(:value($body)),
+          $context.WVal($!body.meta-object),
           QAST::SVal.new(:value<NEXT>)
         )
     }
@@ -2336,9 +2324,8 @@ class RakuAST::Statement::Loop
 
         my sub qast-phasers($qast, $phasers) {
             for $phasers {
-                $context.ensure-sc($_);
                 $qast.push(
-                  QAST::Op.new(:op<call>, QAST::WVal.new(:value($_)))
+                  QAST::Op.new(:op<call>, $context.WVal($_))
                 );
             }
         }
@@ -3638,12 +3625,10 @@ class RakuAST::Statement::Require
         nqp::bindattr(self,RakuAST::Statement::Require,'$!arglist',@arglist);
 
         my $target-scope := $resolver.current-scope;
-        my $stash := Stash.new;
-        $context.ensure-sc($stash);
         $target-scope.merge-generated-lexical-declaration(
           RakuAST::VarDeclaration::Implicit::RequireSymbols.new(
             :name<%?REQUIRE-SYMBOLS>,
-            :value($stash)
+            :value($context.ensure-sc(Stash.new))
           ),
           :$resolver
         );
@@ -3824,16 +3809,17 @@ class RakuAST::Statement::Require
         );
 
         if $module-name && $!module {
-            my $scalar := $!module.compile-time-value;
-            $context.ensure-sc($scalar);
-            $require-qast.push(QAST::WVal.new(:value($scalar)));
+            $require-qast.push(
+              $context.WVal($!module.compile-time-value)  # scalar
+            );
 
             my $name-parts := QAST::Op.new(:op<call>, :name('&infix:<,>'));
             for self.IMPL-UNWRAP-LIST($module-name.parts) {
                 $name-parts.push: QAST::SVal.new(:value($_.name));
             }
-            $context.ensure-sc($name-parts);
-            $require-qast.push($name-parts);
+            $require-qast.push(
+              $context.ensure-sc($name-parts)
+            );
         }
         else {
             $require-qast.push(QAST::WVal.new(:value(Any)));

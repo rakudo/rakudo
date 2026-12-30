@@ -327,9 +327,7 @@ class RakuAST::Signature
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $signature := self.meta-object;
-        $context.ensure-sc($signature);
-        QAST::WVal.new(:value($signature))
+        $context.WVal(self.meta-object)  # signature
     }
 
     # A sub-signature is bound only by the full binder, which reads the
@@ -1646,16 +1644,15 @@ class RakuAST::Parameter
 
         # Add type checks.
         if !$is-generic && $spec {
-            if $is-rw {
-                $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                    :op(nqp::atpos(OPS,$spec)),
-                    $temp-qast-var
-                )));
-            }
-            else {
-                $context.ensure-sc($param-type);
-                $param-qast.returns($param-type);
-            }
+            $is-rw
+              ?? $param-qast.push(
+                    QAST::ParamTypeCheck.new(
+                      QAST::Op.new(:op(nqp::atpos(OPS,$spec)),
+                      $temp-qast-var
+                    )
+                  )
+                )
+              !! $param-qast.returns($context.ensure-sc($param-type));
         }
         elsif !$was-slurpy {
             # Type-check, unless it's Mu, in which case skip it.
@@ -1702,12 +1699,14 @@ class RakuAST::Parameter
                 # whose HOW reports generic because a user-defined is-generic
                 # method returned truthy). Bind against the static type
                 # directly; typevar scope would resolve to nothing.
-                $context.ensure-sc($param-type);
-                $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                    :op('istype_nd'),
-                    $get-decont-var(),
-                    QAST::WVal.new( :value($param-type) )
-                )));
+                $param-qast.push(
+                  QAST::ParamTypeCheck.new(
+                    QAST::Op.new(:op<istype_nd>,
+                      $get-decont-var(),
+                      $context.WVal($param-type)
+                    )
+                  )
+                );
             }
             elsif !($param-type =:= Mu) {
                 unless $ptype-archetypes.generic {
@@ -1738,28 +1737,30 @@ class RakuAST::Parameter
                     # Try to be smarter with coercions. We don't have to do full typecheck on them, which results in
                     # additional call to a HOW method. Instead it's ok to check if value matches target or
                     # constraint types.
-                    if $is-coercive && nqp::can($param-type.HOW, 'target_type') {
-                        my $constraint-type := $param-type.HOW.constraint_type($param-type);
-                        $context.ensure-sc($constraint-type);
-                        $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                                :op('unless'),
-                                QAST::Op.new(
-                                    :op('istype_nd'),
-                                    $get-decont-var(),
-                                    QAST::WVal.new( :value($param-type.HOW.target_type($param-type) ))),
-                                QAST::Op.new(
-                                    :op('istype_nd'),
-                                    $get-decont-var(),
-                                    QAST::WVal.new( :value($constraint-type))))));
-                    }
-                    else {
-                        $context.ensure-sc($param-type);
-                        $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                            :op('istype_nd'),
-                            $get-decont-var(),
-                            QAST::WVal.new( :value($param-type) )
-                        )));
-                    }
+                    $param-qast.push($is-coercive && nqp::can($param-type.HOW,'target_type')
+                      ?? QAST::ParamTypeCheck.new(
+                           QAST::Op.new(:op<unless>,
+                             QAST::Op.new(:op<istype_nd>,
+                               $get-decont-var(),
+                               QAST::WVal.new(:value(
+                                 $param-type.HOW.target_type($param-type)
+                                ))
+                             ),
+                             QAST::Op.new(:op<istype_nd>,
+                               $get-decont-var(),
+                               $context.WVal(
+                                 $param-type.HOW.constraint_type($param-type)
+                               )
+                             )
+                           )
+                         )
+                      !! QAST::ParamTypeCheck.new(
+                           QAST::Op.new(:op<istype_nd>,
+                             $get-decont-var(),
+                             $context.WVal($param-type)
+                           )
+                         )
+                     );
                 }
             }
             my $definite := nqp::istype($!type.IMPL-TARGET-TYPE, RakuAST::Type::Definedness)
@@ -1868,90 +1869,80 @@ class RakuAST::Parameter
         elsif $is-coercive {
             $get-decont-var := -> { NQPMu }
             my $coercion-type := $param-type.HOW.wrappee($param-type, :coercion);
-            my $target-type := $coercion-type.HOW.target_type($coercion-type);
-            $context.ensure-sc($param-type);
-            $context.ensure-sc($target-type);
             $param-qast.push(
-                QAST::Op.new(
-                    :op('unless'),
-                    QAST::Op.new(
-                        :op('istype'),
-                        $temp-qast-var,
-                        QAST::WVal.new( :value($target-type) )
-                    ),
-                    QAST::Op.new(
-                        :op('bind'),
-                        $temp-qast-var,
-                        QAST::Op.new(
-                            :op<dispatch>,
-                            QAST::SVal.new(:value<raku-coercion>),
-                            QAST::WVal.new(:value($param-type)),
-                            $temp-qast-var))));
+              QAST::Op.new(:op<unless>,
+                QAST::Op.new(:op<istype>,
+                  $temp-qast-var,
+                  $context.WVal($coercion-type.HOW.target_type($coercion-type))
+                ),
+                QAST::Op.new(:op<bind>,
+                  $temp-qast-var,
+                  QAST::Op.new(:op<dispatch>,
+                    QAST::SVal.new(:value<raku-coercion>),
+                    $context.WVal($param-type),
+                    $temp-qast-var
+                  )
+                )
+              )
+            );
         }
 
         # If it's optional, do any default handling.
         if self.is-optional {
+            my $default := $!default;
+
+            # Literal default value, so just insert it. A default thunked
+            # at BEGIN time may have one by now, from a heredoc body or the
+            # optimizer, so its thunk goes unused.
             if self.IMPL-DEFAULT-IS-LITERAL {
-                # Literal default value, so just insert it. A default thunked
-                # at BEGIN time may have one by now, from a heredoc body or the
-                # optimizer, so its thunk goes unused.
-                if $!default.outer-most-thunk {
-                    my $value := $!default.maybe-compile-time-value;
-                    $context.ensure-sc($value);
-                    $param-qast.default(QAST::WVal.new(:$value));
-                }
-                else {
-                    $param-qast.default($!default.IMPL-TO-QAST($context));
-                }
+                $param-qast.default($default.outer-most-thunk
+                  ?? $context.WVal($default.maybe-compile-time-value)
+                  !! $!default.IMPL-TO-QAST($context)
+                );
             }
-            elsif $!default {
-                # Default has been thunked, so call the produced thunk.
-                $param-qast.default(QAST::Op.new(
-                    :op('call'),
-                    $!default.IMPL-TO-QAST($context)
-                ));
+
+            # Default has been thunked, so call the produced thunk.
+            elsif $default {
+                $param-qast.default(
+                  QAST::Op.new(:op<call>,
+                    $default.IMPL-TO-QAST($context)
+                  )
+                );
             }
             else {
                 my $sigil := $!target.sigil;
                 if (my $is-array := $sigil eq '@') || $sigil eq '%' {
                     my $role := self.get-implicit-lookups[$sigil eq '@' ?? 0 !! 3].resolved-value;
                     my $base-type := $is-array ?? Array !! Hash;
-                    my $value := nqp::istype($nominal-type, $role) && nqp::can($nominal-type.HOW, 'role_arguments')
-                        ?? $base-type.HOW.parameterize($base-type, |$nominal-type.HOW.role_arguments($nominal-type))
-                        !! $base-type;
-                    $context.ensure-sc($value);
+                    my $value := nqp::istype($nominal-type,$role)
+                      && nqp::can($nominal-type.HOW,'role_arguments')
+                      ?? $base-type.HOW.parameterize(
+                           $base-type,
+                           |$nominal-type.HOW.role_arguments($nominal-type)
+                         )
+                      !! $base-type;
+
                     $param-qast.default(
-                        QAST::Op.new(
-                            :op<create>,
-                            QAST::WVal.new(value => $value)
-                        )
+                      QAST::Op.new(:op<create>,
+                        $context.WVal($value)
+                      )
                     );
                 }
                 else {
-                    if $spec == 1 {
-                        $param-qast.default(QAST::IVal.new( :value(0) ));
-                    }
-                    elsif $spec == 2 {
-                        $param-qast.default(QAST::NVal.new( :value(0.0) ));
-                    }
-                    elsif $spec == 3 {
-                        $param-qast.default(QAST::SVal.new( :value('') ));
-                    }
-                    elsif $spec == 10 {
-                        $param-qast.default(QAST::IVal.new( :value(0) ));
-                    }
-                    else {
-                        $context.ensure-sc($nominal-type);
-                        $param-qast.default(QAST::WVal.new( :value($nominal-type) ));
-                    }
+                    $param-qast.default($spec == 1 || $spec == 10
+                      ?? QAST::IVal.new
+                      !! $spec == 2
+                        ?? QAST::NVal.new
+                        !! $spec == 3
+                          ?? QAST::SVal.new(:value(''))
+                          !! $context.WVal($nominal-type)
+                    );
                 }
             }
         }
 
         if nqp::defined($!value) {
-            my $value := $!value;
-            my $wval  := QAST::WVal.new: :value($value);
-            $context.ensure-sc($value);
+            my $wval := $context.WVal(my $value := $!value);
             my $type := $!type.name.canonicalize;
             $param-qast.push: QAST::ParamTypeCheck.new:
                 $!type.is-known-to-be-exactly(Int)
@@ -2165,16 +2156,16 @@ class RakuAST::Parameter
                 while --$i >= 0 {
                     my $type := nqp::atpos(@types, $i);
                     $context.ensure-sc($type);
-                    my $istype := QAST::Op.new(
-                        :op<istype>,
-                        $temp-qast-var,
-                        QAST::WVal.new( :value($type) ));
+                    my $istype := QAST::Op.new(:op<istype>,
+                      $temp-qast-var,
+                      $context.WVal(nqp::atpos(@types, $i))  # type
+                    );
                     $check := nqp::isnull($check)
-                        ?? $istype
-                        !! QAST::Op.new(
-                            :op($!where-junction-all ?? 'if' !! 'unless'),
-                            $istype,
-                            $check);
+                      ?? $istype
+                      !! QAST::Op.new(:op($!where-junction-all ?? 'if' !! 'unless'),
+                           $istype,
+                           $check
+                         );
                 }
                 $param-qast.push(QAST::ParamTypeCheck.new($check));
             }
@@ -2639,10 +2630,9 @@ class RakuAST::ParameterTarget::Term
         my $returns  := self.IMPL-OF-TYPE;
 
         if $!is-bindable {
-            my $value := self.meta-object;
-            $context.ensure-sc($value);
             QAST::Var.new(
-              :$name, :scope<lexical>, :decl<contvar>, :$returns, :$value
+              :$name, :scope<lexical>, :decl<contvar>, :$returns,
+              :value($context.ensure-sc(self.meta-object))
             )
         }
         else {

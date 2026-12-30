@@ -74,9 +74,7 @@ class RakuAST::Literal
 
     # default for non int/str/num/bool literals
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!value;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!value)
     }
 }
 
@@ -110,16 +108,15 @@ class RakuAST::IntLiteral
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := self.value;
-        $context.ensure-sc($value);
-        my $wval := QAST::WVal.new(:$value);
+        my $qast := $context.WVal($value);
 
         self.IMPL-PRIMSPEC
           ?? QAST::Want.new(
-               $wval,
+               $qast,
                'Ii',
                QAST::IVal.new(:value(nqp::unbox_i($value)))
              )
-          !! $wval
+          !! $qast
     }
 }
 
@@ -132,9 +129,12 @@ class RakuAST::NumLiteral
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := self.value;
-        $context.ensure-sc($value);
-        my $wval := QAST::WVal.new( :$value );
-        QAST::Want.new($wval,'Nn', QAST::NVal.new(:value(nqp::unbox_n($value))))
+
+        QAST::Want.new(
+          $context.WVal($value),
+          'Nn',
+          QAST::NVal.new(:value(nqp::unbox_n($value)))
+        )
     }
 }
 
@@ -160,9 +160,11 @@ class RakuAST::StrLiteral
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $value := self.value;
-        $context.ensure-sc($value);
-        my $wval := QAST::WVal.new( :$value );
-        QAST::Want.new($wval,'Ss', QAST::SVal.new(:value(nqp::unbox_s($value))))
+        QAST::Want.new(
+          $context.WVal($value),
+          'Ss',
+          QAST::SVal.new(:value(nqp::unbox_s($value)))
+        )
     }
 }
 
@@ -451,27 +453,19 @@ class RakuAST::QuotedString
         # If we can constant fold it, just produce the constant.
         my $literal-value := self.literal-value;
         if nqp::isconcrete($literal-value) {
-
-            # format string
-            if $!processors && $!processors[0] eq 'format' {
-                my $Format := self.get-implicit-lookups[0].resolved-value;
-                my $format := $Format.new($literal-value);
-                $context.ensure-sc($format);
-                QAST::WVal.new(:value($format));
-            }
-
-            # other literal string value
-            else {
-                $context.ensure-sc($literal-value);
-                my $wval := QAST::WVal.new( :value($literal-value) );
-                nqp::istype($literal-value, Str)
-                  ?? QAST::Want.new(
-                       $wval,
-                       'Ss',
-                       QAST::SVal.new( :value(nqp::unbox_s($literal-value)) )
-                     )
-                  !! $wval
-            }
+            $!processors && nqp::atpos($!processors,0) eq 'format'
+              ?? $context.WVal(
+                   nqp::atpos(self.get-implicit-lookups,0).resolved-value.new(
+                     $literal-value
+                   )
+                )
+              !! nqp::istype($literal-value,Str)
+                ?? QAST::Want.new(
+                     $context.WVal($literal-value),
+                     'Ss',
+                     QAST::SVal.new( :value(nqp::unbox_s($literal-value)) )
+                   )
+                !! $context.WVal($literal-value);
         }
 
         # Otherwise, needs compilation.

@@ -178,19 +178,19 @@ role RakuAST::Var::PackageHeaderLookup {
     }
 
     method IMPL-HEADER-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context, Mu $qast, Str $name) {
-        if nqp::isconcrete($!header-value) && nqp::istype($qast, QAST::Var)
-          && $qast.scope eq 'lexical' && $qast.name eq $name {
-            # Code run at BEGIN time, before the body binds the value, takes
-            # the value the name resolved to.
-            my $value := $!header-value.value;
-            $context.ensure-sc($value);
-            QAST::Op.new(:op<ifnull>,
-              QAST::Var.new(:name($!header-value.name), :scope<lexical>),
-              QAST::WVal.new(:$value))
-        }
-        else {
-            $qast
-        }
+        my $header-value := $!header-value;
+
+        # Code run at BEGIN time, before the body binds the value, takes
+        # the value the name resolved to.
+        nqp::isconcrete($header-value)
+          && nqp::istype($qast,QAST::Var)
+          && $qast.scope eq 'lexical'
+          && $qast.name eq $name
+          ?? QAST::Op.new(:op<ifnull>,
+               QAST::Var.new(:name($header-value.name), :scope<lexical>),
+               $context.WVal($header-value.value)
+             )
+          !! $qast
     }
 }
 
@@ -573,34 +573,30 @@ class RakuAST::Var::Attribute
         my $package := $!package.stubbed-meta-object;
         if $package.HOW.has_attribute($package, $!name) {
             my $attr-type := $package.HOW.get_attribute_for_usage($package, $!name).type;
-            unless nqp::eqaddr($attr-type, Mu) {
-                $context.ensure-sc($attr-type);
-                $source-qast := QAST::Op.new(
-                    :op('p6bindassert'),
-                    $source-qast,
-                    QAST::WVal.new( :value($attr-type) )
-                );
-            }
-            return QAST::Op.new(
-                :op('bind'),
-                QAST::Var.new(
-                    :scope('attribute'), :name($!name), :returns($attr-type),
-                    self.get-implicit-lookups[0].IMPL-TO-QAST($context),
-                    self.IMPL-QAST-PACKAGE-LOOKUP($context)
-                ),
-                $source-qast
+
+            $source-qast := QAST::Op.new(:op<p6bindassert>,
+              $source-qast,
+              $context.WVal($attr-type)
+            ) unless nqp::eqaddr($attr-type,Mu);
+
+            QAST::Op.new(:op<bind>,
+              QAST::Var.new(:name($!name), :scope<attribute>,
+                :returns($attr-type),
+                nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context),
+                self.IMPL-QAST-PACKAGE-LOOKUP($context)
+              ),
+              $source-qast
             )
         }
+
         # As in IMPL-EXPR-QAST: the attribute may be declared further down
         # the still-open class body, so bind untyped rather than emit null.
-        QAST::Op.new(
-            :op('bind'),
-            QAST::Var.new(
-                :scope('attribute'), :name($!name), :returns(Mu),
-                self.get-implicit-lookups[0].IMPL-TO-QAST($context),
-                self.IMPL-QAST-PACKAGE-LOOKUP($context)
-            ),
-            $source-qast
+        QAST::Op.new(:op<bind>,
+          QAST::Var.new(:name($!name), :scope<attribute>, :returns(Mu),
+            nqp::atpos(self.get-implicit-lookups,0).IMPL-TO-QAST($context),
+            self.IMPL-QAST-PACKAGE-LOOKUP($context)
+          ),
+          $source-qast
         )
     }
 }
@@ -720,9 +716,7 @@ class RakuAST::Var::Compiler::Lang
     method sigil() { '$' }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!cursor;
-        $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        $context.WVal($!cursor)
     }
 
     method IMPL-CAN-INTERPRET() { True }
@@ -744,16 +738,12 @@ class RakuAST::Var::Compiler::File
     }
 
     method sigil() { '$' }
+    method IMPL-CAN-INTERPRET() { True }
+    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) { $!file }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!file;
-        $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        $context.WVal($!file)
     }
-
-    method IMPL-CAN-INTERPRET() { True }
-
-    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) { $!file }
 }
 
 # The $?LINE variable, which is created pre-resolved to an integer value.
@@ -770,16 +760,12 @@ class RakuAST::Var::Compiler::Line
     }
 
     method sigil() { '$' }
+    method IMPL-CAN-INTERPRET() { True }
+    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) { $!line }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!line;
-        $context.ensure-sc($value);
-        QAST::WVal.new( :$value )
+        $context.WVal($!line)
     }
-
-    method IMPL-CAN-INTERPRET() { True }
-
-    method IMPL-INTERPRET(RakuAST::IMPL::InterpContext $ctx) { $!line }
 }
 
 class RakuAST::Var::Compiler::Block
@@ -847,9 +833,11 @@ class RakuAST::Var::Compiler::Resources
 {
     method new() {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Var::Lexical, '$!sigil', '%');
-        nqp::bindattr_s($obj, RakuAST::Var::Lexical, '$!twigil', '?');
-        nqp::bindattr($obj, RakuAST::Var::Lexical, '$!desigilname', RakuAST::Name.from-identifier('RESOURCES'));
+        nqp::bindattr_s($obj,RakuAST::Var::Lexical,'$!sigil','%');
+        nqp::bindattr_s($obj,RakuAST::Var::Lexical,'$!twigil','?');
+        nqp::bindattr($obj,RakuAST::Var::Lexical,
+          '$!desigilname',RakuAST::Name.from-identifier('RESOURCES')
+        );
         $obj
     }
 
@@ -862,18 +850,14 @@ class RakuAST::Var::Compiler::Resources
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $resources := nqp::getlexdyn('$*RESOURCES');
-        unless $resources {
-            my $Resources := self.get-implicit-lookups[0].resolved-value;
-            $resources := $Resources.from-precomp();
-        }
-        if $resources {
-            $context.ensure-sc($resources);
-            QAST::WVal.new( :value($resources) );
-        }
-        else {
-            QAST::WVal.new( :value(Nil) );
-        }
+        my $resources := nqp::getlexdyn('$*RESOURCES')
+          // nqp::atpos(
+               self.get-implicit-lookups,0
+             ).resolved-value.from-precomp;
+
+        $resources
+          ?? $context.WVal($resources)
+          !! QAST::WVal.new(:value(Nil))
     }
 }
 
@@ -884,9 +868,11 @@ class RakuAST::Var::Compiler::Distribution
 {
     method new() {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Var::Lexical, '$!sigil', '$');
-        nqp::bindattr_s($obj, RakuAST::Var::Lexical, '$!twigil', '?');
-        nqp::bindattr($obj, RakuAST::Var::Lexical, '$!desigilname', RakuAST::Name.from-identifier('DISTRIBUTION'));
+        nqp::bindattr_s($obj,RakuAST::Var::Lexical,'$!sigil', '$');
+        nqp::bindattr_s($obj,RakuAST::Var::Lexical,'$!twigil', '?');
+        nqp::bindattr($obj,RakuAST::Var::Lexical,
+          '$!desigilname',RakuAST::Name.from-identifier('DISTRIBUTION')
+        );
         $obj
     }
 
@@ -899,18 +885,14 @@ class RakuAST::Var::Compiler::Distribution
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $distribution := nqp::getlexdyn('$*DISTRIBUTION');
-        unless $distribution {
-            my $Distribution := self.get-implicit-lookups[0].resolved-value;
-            $distribution := $Distribution.from-precomp();
-        }
-        if $distribution {
-            $context.ensure-sc($distribution);
-            QAST::WVal.new( :value($distribution) );
-        }
-        else {
-            QAST::WVal.new( :value(Nil) );
-        }
+        my $distribution := nqp::getlexdyn('$*DISTRIBUTION')
+          // nqp::atpos(
+               self.get-implicit-lookups,0
+             ).resolved-value.from-precomp;
+
+        $distribution
+          ?? $context.WVal($distribution)
+          !! QAST::WVal.new(:value(Nil))
     }
 }
 
@@ -926,11 +908,11 @@ class RakuAST::Var::Compiler::Lookup
 
     method new(Str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::Var::Compiler::Lookup, '$!name', $name);
+        nqp::bindattr_s($obj,RakuAST::Var::Compiler::Lookup,'$!name',$name);
         $obj
     }
 
-    method sigil() { nqp::substr($!name, 0, 1) }
+    method sigil() { nqp::substr($!name,0,1) }
 
     method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $resolved := $resolver.resolve-lexical($!name);
@@ -1013,14 +995,16 @@ class RakuAST::Var::PositionalCapture
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
         my $lookups := self.get-implicit-lookups;
-        my $index := $!index;
-        $context.ensure-sc($index);
-        my $op := QAST::Op.new(
-            :op($lookups[0].IMPL-CALL-OP),
-            :name($lookups[0].is-resolved ?? $lookups[0].resolution.lexical-name !! '&postcircumfix:<[ ]>'),
-            $lookups[1].IMPL-TO-QAST($context),
-            QAST::WVal.new( :value($index) )
+
+        my $op := QAST::Op.new(:op($lookups[0].IMPL-CALL-OP),
+          :name(nqp::atpos($lookups,0).is-resolved
+                  ?? nqp::atpos($lookups,0).resolution.lexical-name
+                  !! '&postcircumfix:<[ ]>'
+          ),
+          nqp::atpos($lookups,1).IMPL-TO-QAST($context),
+          $context.WVal($!index)
         );
+
         # In list / hash context an adverb is dropped, matching legacy; only the
         # raw `$<foo>:adverb` form keeps its adverbs.
         unless $!sigil eq '@' || $!sigil eq '%' {
@@ -1174,24 +1158,25 @@ class RakuAST::Var::Package
                 if self.is-resolved {
                     my $name := self.resolution.lexical-name;
                     nqp::shift(@parts);
+
+                    # Each compilation unit has its own GLOBAL package,
+                    # and they merge into the process-wide one as units
+                    # load. A serialized reference to the compilation's
+                    # own GLOBAL would keep addressing that unit's copy,
+                    # whose stash nobody else sees, so the merged package
+                    # must be looked up at run time instead.
                     if $name eq 'GLOBAL' {
-                        # Each compilation unit has its own GLOBAL package,
-                        # and they merge into the process-wide one as units
-                        # load. A serialized reference to the compilation's
-                        # own GLOBAL would keep addressing that unit's copy,
-                        # whose stash nobody else sees, so the merged package
-                        # must be looked up at run time instead.
                         $result := QAST::Op.new(
                             :op<getcurhllsym>, QAST::SVal.new( :value<GLOBAL> ));
                     }
+
+                    # The leading package may be one we vivified for our own
+                    # name (`Foo` for a `unit class Foo::Bar`), which has no
+                    # serialization context yet, so make sure it gets one.
                     elsif nqp::istype(self.resolution, RakuAST::CompileTimeValue) {
-                        # The leading package may be one we vivified for our own
-                        # name (`Foo` for a `unit class Foo::Bar`), which has no
-                        # serialization context yet, so make sure it gets one.
-                        my $value := self.resolved-value;
-                        $context.ensure-sc($value);
-                        $result := QAST::WVal.new(:$value);
+                        $result := $context.WVal(self.resolved-value);
                     }
+
                     else {
                         $result := QAST::Var.new(:$name, :scope<lexical>);
                     }
@@ -1200,8 +1185,10 @@ class RakuAST::Var::Package
                     $result := QAST::Op.new(:op<getcurhllsym>, QAST::SVal.new(:value<GLOBAL>));
                 }
                 for @parts {
-                    $result := QAST::Op.new( :op('who'), $result );
-                    $result := $_.IMPL-QAST-PACKAGE-LOOKUP-PART($context, $result, $_ =:= $final, :$sigil, :$twigil);
+                    $result := QAST::Op.new(:op<who>, $result);
+                    $result := $_.IMPL-QAST-PACKAGE-LOOKUP-PART(
+                      $context, $result, $_ =:= $final, :$sigil, :$twigil
+                    );
                 }
                 $result
             }

@@ -237,9 +237,7 @@ class RakuAST::ColonPair::True
     }
 
     method IMPL-VALUE-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := True;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal(my $value := True)
     }
 
     method IMPL-CAN-INTERPRET() { True }
@@ -281,9 +279,7 @@ class RakuAST::ColonPair::False
     }
 
     method IMPL-VALUE-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := False;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal(my $value := False)
     }
 
     method IMPL-CAN-INTERPRET() { True }

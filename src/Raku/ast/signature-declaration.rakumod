@@ -452,15 +452,12 @@ class RakuAST::VarDeclaration::Signature
                     # short list leaves the sub-signature's variables at
                     # their defaults
                     my str $name := QAST::Node.unique('list_declaration_group');
-                    my $desc     := RakuAST::IMPL::Containers.create-descriptor(
-                      :name<anon>, :of(Mu), :default(Nil)  # NOT dynamic
-
-                    );
-                    $context.ensure-sc($desc);
                     $qast.push: QAST::Op.new(:op<bind>,
                       QAST::Var.new(:$name, :scope<local>, :decl<var>),
                       QAST::Op.new(:op<p6scalarfromdesc>,
-                        QAST::WVal.new(:value($desc))
+                        $context.WVal(RakuAST::IMPL::Containers.create-descriptor(
+                          :name<anon>, :of(Mu), :default(Nil)  # NOT dynamic
+                        ))
                       )
                     );
                     nqp::push(@groups,[
@@ -483,14 +480,12 @@ class RakuAST::VarDeclaration::Signature
                 # list declaration. Create a typed placeholder container
                 # so it consumes and type-checks the RHS value at this
                 # position.
-                my $of         := $_.type.meta-object;
-                my $descriptor := RakuAST::IMPL::Containers.create-descriptor(
-                  :name<anon>, :$of, :default($of)  # NOT dynamic
-                );
-                $context.ensure-sc($descriptor);
+                my $of := $_.type.meta-object;
                 $qast.push(
                   QAST::Op.new(:op<p6scalarfromdesc>,
-                    QAST::WVal.new(:value($descriptor))
+                    $context.WVal(RakuAST::IMPL::Containers.create-descriptor(
+                      :name<anon>, :$of, :default($of)  # NOT dynamic
+                    ))
                   )
                 );
             }
@@ -561,16 +556,13 @@ class RakuAST::VarDeclaration::Signature
             }
         }
 
-        elsif nqp::istype($initializer, RakuAST::Initializer::Bind) {
+        elsif nqp::istype($initializer,RakuAST::Initializer::Bind) {
             $!signature.IMPL-BIND-LITERAL-DEFAULTS;
 
-            my $signature := $!signature.meta-object;
-            $context.ensure-sc($signature);
-            my $init-qast := $initializer.IMPL-TO-QAST($context);
             $perform-init-qast := QAST::Op.new(:op<p6bindcaptosig>,
-              QAST::WVal.new(:value($signature)),
+              $context.WVal($!signature.meta-object),
               QAST::Op.new(:op<callmethod>, :name<Capture>,
-                $init-qast
+                $initializer.IMPL-TO-QAST($context)
               )
             );
         }

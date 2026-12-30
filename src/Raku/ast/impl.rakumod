@@ -157,6 +157,12 @@ class RakuAST::IMPL::QASTContext {
         $obj
     }
 
+    # Create a QAST::WVal object with the given value, ensuring it
+    # is in the serialization context on the fly
+    method WVal(Mu $obj is raw) {
+        QAST::WVal.new(:value(self.ensure-sc($obj)))
+    }
+
     method register-stubbed-code-object(Mu $code-obj) {
         my str $key := ~nqp::objectid($code-obj);
         $!stubbed-code-objects{$key} := $code-obj;
@@ -356,8 +362,7 @@ class RakuAST::IMPL::BeginTimeValue {
     method IMPL-COMPILED-ALONE() { False }
 
     method IMPL-THUNK-VALUE-QAST(RakuAST::IMPL::QASTContext $context) {
-        $context.ensure-sc($!value);
-        QAST::WVal.new(:value($!value))
+        $context.WVal($!value)
     }
 }
 

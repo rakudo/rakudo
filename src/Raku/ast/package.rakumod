@@ -793,13 +793,11 @@ class RakuAST::Package
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $type-object := self.meta-object;
-        $context.ensure-sc($type-object);
         QAST::Stmts.new(
           QAST::Op.new(:op<call>,
             self.IMPL-QAST-FRAME-VARIABLE
           ),
-          QAST::WVal.new(:value($type-object))
+          $context.WVal(self.meta-object)  # type
         )
     }
 
@@ -1023,9 +1021,7 @@ class RakuAST::Role
     # The lexical fixup declares the body in the scope the role is declared
     # in, so evaluating the role gives just its type object.
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $type-object := self.meta-object;
-        $context.ensure-sc($type-object);
-        QAST::WVal.new(:value($type-object))
+        $context.WVal(self.meta-object)  # type
     }
 
     # Called twice: once from Package.new with no real body, then again
@@ -1352,7 +1348,7 @@ class RakuAST::Role::ResolveInstantiations
             for $!instantiation-lexicals {
                 nqp::push(@names,$_.lexical-name);
             }
-            $context.ensure-sc(@names);
+
             QAST::Op.new(:op<bind>,
               QAST::Var.new(:name($!type-env-var), :scope<local>, :decl<var>),
               QAST::Op.new(:op<callmethod>, :name<resolve_instantiations>,
@@ -1361,7 +1357,7 @@ class RakuAST::Role::ResolveInstantiations
                 ),
                 QAST::Var.new(:name<::?ROLE>, :scope<lexical>),
                 QAST::Op.new(:op<curlexpad> ),
-                QAST::WVal.new(:value(@names))
+                $context.WVal(@names)
               )
             )
         }
@@ -1386,9 +1382,7 @@ class RakuAST::Role::MetaObject
     }
 
     method IMPL-EXPR-QAST(RakuAST::IMPL::QASTContext $context) {
-        my $value := $!role.stubbed-meta-object;
-        $context.ensure-sc($value);
-        QAST::WVal.new(:$value)
+        $context.WVal($!role.stubbed-meta-object)
     }
 }
 
@@ -1560,17 +1554,16 @@ class RakuAST::CompilerServices
             nqp::bindattr($code,Code,'$!signature',$!acc-sig);
         }
         else {
-            my $sig      := nqp::getattr($code,Code,'$!signature');
-            my $definite := Metamodel::DefiniteHOW.new_type(
-              :base_type($package_type), :definite
-            );
-            $context.ensure-sc($definite);
-
+            my $sig := nqp::getattr($code,Code,'$!signature');
             nqp::bindattr(
               nqp::atpos(nqp::getattr($sig,Signature,'@!params'),0),
               Parameter,
               '$!type',
-              $definite
+              $context.ensure-sc(
+                Metamodel::DefiniteHOW.new_type(
+                  :base_type($package_type), :definite
+                )
+              )
             );
             nqp::bindattr(self,RakuAST::CompilerServices,'$!acc-sig',$sig);
         }
@@ -1707,10 +1700,6 @@ class RakuAST::CompilerServices
         # The block binds the invocant raw, so the definite type on
         # the signature informs introspection and derivation, not a
         # run time check. Mirrors what the legacy frontend installs.
-        my $definite := Metamodel::DefiniteHOW.new_type(
-          :base_type($invocant-base), :definite
-        );
-        $!context.ensure-sc($definite);
         nqp::bindattr(
           nqp::atpos(
             nqp::getattr(
@@ -1719,7 +1708,13 @@ class RakuAST::CompilerServices
             ),
             0
           ),
-          Parameter,'$!type',$definite
+          Parameter,
+          '$!type',
+          $context.ensure-sc(
+            Metamodel::DefiniteHOW.new_type(
+              :base_type($invocant-base), :definite
+            )
+          )
         );
 
         # Keep the generated frames out of user backtraces, as the

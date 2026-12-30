@@ -2807,21 +2807,18 @@ class RakuAST::Node {
                               Mu @data,
                              int $negated
     ) {
-        $context.ensure-sc(my $value    := nqp::atpos(@data,0));
-        $context.ensure-sc(my $eq       := nqp::atpos(@data,1));
-        $context.ensure-sc(my $junction := nqp::atpos(@data,2));
-
-        my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
-        $context.ensure-sc($neg-bool);
+        my $value-qast := $context.WVal(nqp::atpos(@data,0));
+        my $neg-bool-qast :=
+          $context.WVal(nqp::hllboolfor($negated ?? 1 !! 0, 'Raku'));
 
         my str $name := QAST::Node.unique('litmatch_topic');
         my $topic    := QAST::Var.new(:$name, :scope<local>);
         my $cmp := QAST::Op.new(:op<call>,
-          QAST::WVal.new(:value($eq) ),
+          $context.WVal(nqp::atpos(@data,1)),  # infix:<eq>
           $topic,
-          QAST::WVal.new(:$value)
+          $value-qast
         );
-        $cmp := QAST::Op.new(:op<callmethod>, :name<not>,$cmp)
+        $cmp := QAST::Op.new(:op<callmethod>, :name<not>, $cmp)
           if $negated;
 
         QAST::Stmts.new(
@@ -2833,19 +2830,19 @@ class RakuAST::Node {
             QAST::Op.new(:op<if>,
               QAST::Op.new(:op<istype>,
                 $topic,
-                QAST::WVal.new(:value($junction))
+                $context.WVal(nqp::atpos(@data,2))  # Junction
               ),
               QAST::Op.new(:op<isconcrete>, $topic)
             ),
             QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
               $topic,
-              QAST::WVal.new(:$value),
-              QAST::WVal.new(:value($neg-bool))
+              $value-qast,
+              $neg-bool-qast
             ),
             QAST::Op.new( :op<if>,
               QAST::Op.new(:op<isconcrete>, $topic),
               $cmp,
-              QAST::WVal.new(:value($neg-bool))
+              $neg-bool-qast
             )
           )
         )
@@ -2996,14 +2993,8 @@ class RakuAST::Node {
                               Mu $Junction,
                              int $negated
     ) {
-        my $matcher  := nqp::atpos(@data,0);
         my str $op   := nqp::atpos(@data,1) ?? 'if' !! 'unless';
         my @types    := nqp::atpos(@data,2);
-        my $neg-bool := nqp::hllboolfor($negated ?? 1 !! 0, 'Raku');
-
-        $context.ensure-sc($matcher);
-        $context.ensure-sc($Junction);
-        $context.ensure-sc($neg-bool);
 
         my str $name := QAST::Node.unique('juncmatch_topic');
         my $topic    := QAST::Var.new(:$name, :scope<local>);
@@ -3011,11 +3002,9 @@ class RakuAST::Node {
 
         my int $i := nqp::elems(@types);
         while --$i >= 0 {
-            $context.ensure-sc(my $type := nqp::atpos(@types,$i));
-
             my $istype := QAST::Op.new(:op<istype>,
               $topic,
-              QAST::WVal.new(:value($type))
+              $context.WVal(nqp::atpos(@types,$i))
             );
             $check := nqp::isnull($check)
               ?? $istype
@@ -3033,14 +3022,14 @@ class RakuAST::Node {
             QAST::Op.new(:op<if>,
               QAST::Op.new(:op<istype>,
                 $topic,
-                QAST::WVal.new(:value($Junction))
+                $context.WVal($Junction)
               ),
               QAST::Op.new(:op<isconcrete>, $topic)
             ),
             QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
               $topic,
-              QAST::WVal.new(:value($matcher)),
-              QAST::WVal.new(:value($neg-bool))
+              $context.WVal(nqp::atpos(@data,0)), # matcher
+              $context.WVal(nqp::hllboolfor($negated ?? 1 !! 0, 'Raku'))
             ),
             QAST::Op.new(:op<hllbool>, $check)
           )
@@ -3386,12 +3375,12 @@ class RakuAST::Node {
             my $states := nqp::getattr($value,$Junction,'$!eigenstates');
             my int $n := nqp::elems($states);
             return nqp::null() if $n < 2;
+
             my int $i := -1;
             while ++$i < $n {
-                my $state := nqp::atpos($states, $i);
-                return nqp::null() unless $constant($state);
-                $context.ensure-sc($state);
-                nqp::push(@eigen, QAST::WVal.new( :value($state) ));
+                $constant(my $state := nqp::atpos($states, $i))
+                  ?? nqp::push(@eigen,$context.WVal($state))
+                  !! (return nqp::null)
             }
         }
         elsif nqp::istype($junction-qast, QAST::Op)
@@ -3913,11 +3902,6 @@ class RakuAST::Node {
                               Mu @data,
                              int $negated
     ) {
-        $context.ensure-sc(my $pair     := nqp::atpos(@data,0));
-        $context.ensure-sc(my $expected := nqp::atpos(@data,2));
-        $context.ensure-sc(my $Pair     := nqp::atpos(@data,3));
-        $context.ensure-sc(my $Assoc    := nqp::atpos(@data,4));
-
         my str $meth := nqp::atpos(@data,1);
         my str $name := QAST::Node.unique('pairmatch_topic');
         my $topic    := QAST::Var.new(:$name, :scope<local>);
@@ -3930,13 +3914,13 @@ class RakuAST::Node {
           QAST::Op.new(:op<if>,
             QAST::Op.new(:op<istype>,
               $topic,
-              QAST::WVal.new(:value($Assoc))
+              $context.WVal(nqp::atpos(@data,4))  # Associative
             ),
             QAST::IVal.new,
             QAST::Op.new(:op<not_i>,
               QAST::Op.new(:op<istype>,
                 $topic,
-                QAST::WVal.new(:value($Pair))
+                $context.WVal(nqp::atpos(@data,3)),  # Pair
               )
             )
           ),
@@ -3951,7 +3935,7 @@ class RakuAST::Node {
               )
             )
           ),
-          QAST::WVal.new(:value($expected))
+          $context.WVal(nqp::atpos(@data,2))  # expected
         );
 
         $answer := QAST::Op.new(:op<not_i>, $answer) if $negated;
@@ -3959,7 +3943,7 @@ class RakuAST::Node {
         my $fallback := QAST::Op.new(:op<callmethod>,
           :name($negated ?? 'not' !! 'Bool'),
           QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
-            QAST::WVal.new(:value($pair)),
+            $context.WVal(nqp::atpos(@data,0)),  # pair
             $topic
           )
         );
@@ -4324,31 +4308,24 @@ class RakuAST::Node {
                               Mu $type,
                               Mu $junction
     ) {
-        $context.ensure-sc($type);
-
-        my str $name := QAST::Node.unique('when_topic');
-        my $topic    := QAST::Var.new(:$name, :scope<local>);
-        my $check    := QAST::Op.new(:op<istype>,
-          $topic,
-          QAST::WVal.new(:value($type))
-        );
+        my $type-qast := $context.WVal($type);
+        my str $name  := QAST::Node.unique('when_topic');
+        my $topic     := QAST::Var.new(:$name, :scope<local>);
+        my $check     := QAST::Op.new(:op<istype>, $topic, $type-qast);
 
         unless nqp::isnull($junction) {
-            $context.ensure-sc($junction);
-            $context.ensure-sc(my $negate-value := nqp::hllboolfor(0,'Raku'));
-
             $check := QAST::Op.new(:op<if>,
               QAST::Op.new(:op<if>,
                 QAST::Op.new(:op<istype>,
                   $topic,
-                  QAST::WVal.new(:value($junction))
+                  $context.WVal($junction)
                 ),
                 QAST::Op.new(:op<isconcrete>, $topic)
               ),
               QAST::Op.new(:op<callmethod>, :name<BOOLIFY-ACCEPTS>,
                 $topic,
-                QAST::WVal.new(:value($type)),
-                QAST::WVal.new(:value($negate-value))
+                $type-qast,
+                $context.WVal(nqp::hllboolfor(0,'Raku'))  # False
               ),
               $check
             );

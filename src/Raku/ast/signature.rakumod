@@ -22,36 +22,46 @@ class RakuAST::Signature
 
     method new(List :$parameters, RakuAST::Node :$returns, Bool :$is-array) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Signature, '$!parameters',
-          self.IMPL-UNWRAP-LIST($parameters)
+        nqp::bindattr($obj,RakuAST::Signature,
+          '$!parameters',self.IMPL-UNWRAP-LIST($parameters)
         ) if nqp::isconcrete($parameters);
-        nqp::bindattr($obj, RakuAST::Signature, '$!returns', $returns // RakuAST::Node);
-        nqp::bindattr_i($obj, RakuAST::Signature, '$!invocant-type-check', 1);
-        nqp::bindattr_i($obj, RakuAST::Signature, '$!is-array', ?$is-array);
+        nqp::bindattr($obj,RakuAST::Signature,
+          '$!returns',$returns // RakuAST::Node
+        );
+        nqp::bindattr_i($obj,RakuAST::Signature,'$!invocant-type-check',1);
+        nqp::bindattr_i($obj,RakuAST::Signature,'$!is-array',?$is-array);
         $obj
     }
 
-    method parameters() {
-        self.IMPL-WRAP-LIST($!parameters // [])
-    }
+    method parameters() { self.IMPL-WRAP-LIST($!parameters // []) }
     method parameters-initialized() {
         nqp::isconcrete($!parameters) || nqp::isconcrete($!returns)
           ?? True
           !! False
     }
     method set-parameters-initialized() {
-        nqp::bindattr(self, RakuAST::Signature, '$!parameters', []) unless nqp::isconcrete($!parameters);
+        nqp::bindattr(self,RakuAST::Signature,'$!parameters',[])
+          unless nqp::isconcrete($!parameters);
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # Retrieve the enclosing package so we can set an implicit
         # invocant parameter up correctly if we end up on a method.
-        nqp::bindattr(self, RakuAST::Signature, '$!method-package',
-            $resolver.find-attach-target('package'));
+        nqp::bindattr(self,RakuAST::Signature,'$!method-package',
+          $resolver.find-attach-target('package')
+        );
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        $!implicit-invocant.to-begin-time($resolver, $context) if $!implicit-invocant;
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        $!implicit-invocant.to-begin-time($resolver, $context)
+          if $!implicit-invocant;
+
         my int $has-slurpy-pos;
         if $!parameters {
             for $!parameters {
@@ -59,105 +69,148 @@ class RakuAST::Signature
                 $_.IMPL-BEGIN-AFTER-MUTATION($resolver, $context);
 
                 my $sigil := $_.IMPL-SIGIL;
-                if !($_.slurpy =:= RakuAST::Parameter::Slurpy) && $sigil ne '%'
-                    || $_.slurpy =:= RakuAST::Parameter::Slurpy::Capture {
-                    if $has-slurpy-pos {
-                        $_.owner.set-custom-args;
-                    }
-                    $has-slurpy-pos := 1;
+                if nqp::not_i(nqp::eqaddr(
+                     $_.slurpy,RakuAST::Parameter::Slurpy
+                   ))
+                  && $sigil ne '%'
+                  || nqp::eqaddr(
+                       $_.slurpy,RakuAST::Parameter::Slurpy::Capture
+                     ) {
+                    $has-slurpy-pos
+                      ?? $_.owner.set-custom-args
+                      !! ($has-slurpy-pos := 1);
                 }
             }
         }
-        $!implicit-slurpy-hash.to-begin-time($resolver, $context) if $!implicit-slurpy-hash;
+        $!implicit-slurpy-hash.to-begin-time($resolver, $context)
+          if $!implicit-slurpy-hash;
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my %seen;
         if $!parameters {
             my int $prev-kind;
             for $!parameters {
-                my int $kind := $_.named ?? 1 !!
-                            $_.is-optional ?? 2 !!
-                            $_.is-declared-required || $_.slurpy =:= RakuAST::Parameter::Slurpy ?? 3 !! 4;
+                my int $kind := $_.named
+                  ?? 1
+                  !! $_.is-optional
+                    ?? 2
+                    !! $_.is-declared-required
+                         || nqp::eqaddr($_.slurpy,RakuAST::Parameter::Slurpy)
+                      ?? 3
+                      !! 4;
+
+                my sub sorry(str $misplaced, str $after) {
+                    self.add-sorry(
+                      $resolver.build-exception('X::Parameter::WrongOrder',
+                        :$misplaced, :$after, :parameter($_.target.lexical-name)
+                      )
+                    );
+                }
 
                 if $kind == 3 {               # required
                     if $prev-kind == 2 {      # optional
-                        self.add-sorry: $resolver.build-exception: 'X::Parameter::WrongOrder', misplaced => 'required', after => 'optional', parameter => $_.target.lexical-name;
-                    } elsif $prev-kind == 4 { # variadic
-                        self.add-sorry: $resolver.build-exception: 'X::Parameter::WrongOrder', misplaced => 'required', after => 'variadic', parameter => $_.target.lexical-name;
-                    } elsif $prev-kind == 1 { # named
-                        self.add-sorry: $resolver.build-exception: 'X::Parameter::WrongOrder', misplaced => 'required', after => 'named', parameter => $_.target.lexical-name;
+                        sorry('required', 'optional');
                     }
-
-                } elsif $kind == 2 {          # optional
+                    elsif $prev-kind == 4 { # variadic
+                        sorry('required', 'variadic');
+                    }
+                    elsif $prev-kind == 1 { # named
+                        sorry('required', 'named');
+                    }
+                }
+                elsif $kind == 2 {          # optional
                     if $prev-kind == 4 {      # variadic
-                        self.add-sorry: $resolver.build-exception: 'X::Parameter::WrongOrder', misplaced => 'optional positional', after => 'variadic', parameter => $_.target.lexical-name;
-                    } elsif $prev-kind == 1 { # named
-                        self.add-sorry: $resolver.build-exception: 'X::Parameter::WrongOrder', misplaced => 'optional positional', after => 'named', parameter => $_.target.lexical-name;
+                        sorry('optional positional', 'variadic');
+                    }
+                    elsif $prev-kind == 1 { # named
+                        sorry('optional positional', 'named');
                     }
                 }
 
                 $prev-kind := $kind;
 
                 if $_.named {
-                    my $names := $_.IMPL-UNWRAP-LIST($_.names);
-                    for $names -> $name {
-                        if nqp::existskey(%seen, $name) {
-                            self.add-sorry: $resolver.build-exception: 'X::Signature::NameClash', name => $name;
-                        }
-                        %seen{$name} := 1;
+                    for $_.IMPL-UNWRAP-LIST($_.names) -> $name {
+                        nqp::existskey(%seen,$name)
+                          ?? self.add-sorry(
+                               $resolver.build-exception(
+                                 'X::Signature::NameClash', :$name
+                               )
+                             )
+                          !! nqp::bindkey(%seen,$name,0);
                     }
                 }
                 for $_.IMPL-UNWRAP-LIST($_.type-captures) -> $capture {
-                    my $name := $capture.lexical-name;
-                    if nqp::existskey(%seen, $name) {
-                        self.add-sorry: $resolver.build-exception: 'X::Redeclaration', symbol => $name;
-                    }
-                    %seen{$name} := 1;
+                    nqp::existskey(%seen,my str $name := $capture.lexical-name)
+                      ?? self.add-sorry(
+                           $resolver.build-exception('X::Redeclaration',
+                             :symbol($name)
+                           )
+                         )
+                      !! nqp::bindkey(%seen,$name,0);
                 }
             }
         }
     }
 
     method set-returns(RakuAST::Node $returns) {
-        my $old-returns := $!returns;
-        nqp::bindattr(self, RakuAST::Signature, '$!returns', $returns);
-        $old-returns
+        nqp::bindattr(self,RakuAST::Signature,'$!returns',$returns);
     }
 
     method set-is-on-method(Bool $is-on-method) {
         # Stash away the fact whether we should generate implicit parameters
-        nqp::bindattr_i(self, RakuAST::Signature, '$!is-on-method', $is-on-method ?? 1 !! 0);
+        nqp::bindattr_i(self,RakuAST::Signature,
+          '$!is-on-method',$is-on-method ?? 1 !! 0
+        );
     }
 
     method set-is-on-named-method(Bool $is-on-named-method) {
-        # Stash away the fact whether we should put a type constraint on the implicit invocant
-        nqp::bindattr_i(self, RakuAST::Signature, '$!is-on-named-method', $is-on-named-method ?? 1 !! 0);
+        # Stash away the fact whether we should put a type constraint on
+        # the implicit invocant
+        nqp::bindattr_i(self,RakuAST::Signature,
+          '$!is-on-named-method',$is-on-named-method ?? 1 !! 0
+        );
     }
 
     method set-is-on-meta-method(Bool $is-on-meta-method) {
-        # Stash away the fact whether we should put a type constraint on the implicit invocant
-        nqp::bindattr_i(self, RakuAST::Signature, '$!is-on-meta-method', $is-on-meta-method ?? 1 !! 0);
+        # Stash away the fact whether we should put a type constraint on
+        # the implicit invocant
+        nqp::bindattr_i(self,RakuAST::Signature,
+          '$!is-on-meta-method',$is-on-meta-method ?? 1 !! 0
+        );
     }
 
     method set-is-on-role-method(Bool $is-on-role-method) {
-        # We need to know this later when drafting the type for the implicit invocant
-        nqp::bindattr_i(self, RakuAST::Signature, '$!is-on-role-method', $is-on-role-method ?? 1 !! 0);
+        # We need to know this later when drafting the type for the
+        # implicit invocant
+        nqp::bindattr_i(self,RakuAST::Signature,
+          '$!is-on-role-method',$is-on-role-method ?? 1 !! 0
+        );
     }
 
     method set-is-on-role-body(Bool $is-on-role-body) {
         # Stash away the fact whether we should generate implicit parameters
-        nqp::bindattr_i(self, RakuAST::Signature, '$!is-on-role-body', $is-on-role-body ?? 1 !! 0);
+        nqp::bindattr_i(self,RakuAST::Signature,
+          '$!is-on-role-body',$is-on-role-body ?? 1 !! 0
+        );
     }
 
     method set-invocant-type-check(Bool $invocant-type-check) {
-        nqp::bindattr_i(self, RakuAST::Signature, '$!invocant-type-check', $invocant-type-check ?? 1 !! 0);
+        nqp::bindattr_i(self,RakuAST::Signature,
+          '$!invocant-type-check',$invocant-type-check ?? 1 !! 0
+        );
     }
 
     method provides-return-value() {
         if $!returns {
             my $value := self.IMPL-RETURN-VALUE();
-            nqp::isconcrete($value) || nqp::eqaddr($value, Nil) ?? True !! False
+            nqp::isconcrete($value) || nqp::eqaddr($value, Nil)
+              ?? True
+              !! False
         }
         else {
             False
@@ -169,55 +222,88 @@ class RakuAST::Signature
     }
 
     method IMPL-HAS-PARAMETER(Str $name) {
-        return True if $name eq '%_' && $!implicit-slurpy-hash;
-        if $!parameters {
-            for $!parameters {
-                return True if $_.target && $_.target.lexical-name eq $name;
-                return True if $_.sub-signature && $_.sub-signature.IMPL-HAS-PARAMETER($name);
-            }
+        if $name eq '%_' && $!implicit-slurpy-hash {
+            True
         }
-        False
+        else {
+            if $!parameters {
+                for $!parameters {
+                    return True
+                      if ($_.target && $_.target.lexical-name eq $name)
+                      || ($_.sub-signature
+                           && $_.sub-signature.IMPL-HAS-PARAMETER($name)
+                         );
+                }
+            }
+            False
+        }
     }
 
-    method IMPL-ENSURE-IMPLICITS(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-ENSURE-IMPLICITS(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my @generated;
         if $!is-on-method && !($!implicit-invocant || $!implicit-slurpy-hash) {
             my @param-asts := $!parameters // [];
-            unless @param-asts && @param-asts[0].invocant {
+            unless @param-asts && nqp::atpos(@param-asts,0).invocant {
                 my $type := RakuAST::Type;
                 if $!is-on-meta-method {
                     $type := RakuAST::Type;
                 }
                 elsif $!is-on-named-method {
-                    if $!invocant-type-check && nqp::isconcrete($!method-package) && !nqp::istype($!method-package, RakuAST::Grammar) && $!method-package.can-have-methods {
-                        my $Class := self.get-implicit-lookups[0];
+                    my $method-package := $!method-package;
+
+                    if $!invocant-type-check
+                      && nqp::isconcrete($method-package)
+                      && nqp::not_i(nqp::istype(
+                           $method-package,RakuAST::Grammar
+                         ))
+                      && $method-package.can-have-methods {
+                        my $Class := nqp::atpos(self.get-implicit-lookups,0);
                         if $!is-on-role-method && $Class.is-resolved {
-                            $type := RakuAST::Type::Simple.from-identifier('$?CLASS');
+                            $type :=
+                              RakuAST::Type::Simple.from-identifier('$?CLASS');
                             $type.set-resolution($Class.resolution);
-                        } elsif $!method-package.declarator eq 'role' {
-                            # An anon or my method in a role is not a role method
-                            # and may be added to an unrelated type, so it takes
-                            # an unconstrained invocant.
+                        }
+                        elsif $method-package.declarator eq 'role' {
+                            # An anon or my method in a role is not a role
+                            # method and may be added to an unrelated type,
+                            # so it takes an unconstrained invocant.
                             $type := RakuAST::Type;
-                        } else {
-                            my $package := $!method-package.stubbed-meta-object;
+                        }
+                        else {
+                            my $package := $method-package.stubbed-meta-object;
                             my $package-name := $package.HOW.name($package);
-                            $type := RakuAST::Type::Simple.from-identifier($package-name);
-                            $type.set-resolution(RakuAST::VarDeclaration::Implicit::Constant.new(
-                                :name($package-name), :value($package), :scope<lexical>));
+                            $type := RakuAST::Type::Simple.from-identifier(
+                              $package-name
+                            );
+                            $type.set-resolution(
+                              RakuAST::VarDeclaration::Implicit::Constant.new(
+                                :name($package-name), :scope<lexical>,
+                                :value($package)
+                              )
+                            );
                         }
                     }
                 }
                 my $invocant := RakuAST::Parameter.new(:invocant, :$type);
                 $invocant.IMPL-SET-IMPLICIT-INVOCANT;
-                nqp::bindattr(self, RakuAST::Signature, '$!implicit-invocant', $invocant);
+                nqp::bindattr(self,RakuAST::Signature,
+                  '$!implicit-invocant',$invocant
+                );
             }
             unless $!is-on-meta-method {
                 my int $slurpy-hash-seen;
                 for @param-asts {
-                    if !($_.slurpy =:= RakuAST::Parameter::Slurpy) && $_.target && $_.target.sigil eq '%'
-                       || $_.slurpy =:= RakuAST::Parameter::Slurpy::Capture
-                    {
+                    if nqp::not_i(nqp::eqaddr(
+                         $_.slurpy,RakuAST::Parameter::Slurpy
+                       ))
+                      && $_.target
+                      && $_.target.sigil eq '%'
+                      || nqp::eqaddr(
+                           $_.slurpy,RakuAST::Parameter::Slurpy::Capture
+                         ) {
                         $slurpy-hash-seen := 1;
                         last;
                     }
@@ -241,6 +327,7 @@ class RakuAST::Signature
                 }
             }
         }
+
         if $!is-on-role-body && !$!implicit-invocant {
             my @param-asts := $!parameters // [];
             unless @param-asts && @param-asts[0].invocant {
@@ -256,8 +343,10 @@ class RakuAST::Signature
             }
         }
 
-        $!implicit-invocant.to-begin-time($resolver, $context) if $!implicit-invocant;
-        $!implicit-slurpy-hash.to-begin-time($resolver, $context) if $!implicit-slurpy-hash;
+        $!implicit-invocant.to-begin-time($resolver, $context)
+          if $!implicit-invocant;
+        $!implicit-slurpy-hash.to-begin-time($resolver, $context)
+          if $!implicit-slurpy-hash;
         @generated
     }
 
@@ -272,15 +361,15 @@ class RakuAST::Signature
                 @parameters.push($_.meta-object);
             }
         }
-        if $!implicit-slurpy-hash {
-            @parameters.push($!implicit-slurpy-hash.meta-object);
-        }
+        @parameters.push(
+          $!implicit-slurpy-hash.meta-object
+        ) if $!implicit-slurpy-hash;
 
         # Build signature object.
         my $signature := nqp::create(Signature);
-        nqp::bindattr($signature, Signature, '@!params', @parameters);
-        nqp::bindattr_i($signature, Signature, '$!arity', self.arity);
-        nqp::bindattr($signature, Signature, '$!count', self.count);
+        nqp::bindattr($signature,Signature,'@!params',@parameters);
+        nqp::bindattr_i($signature,Signature,'$!arity',self.arity);
+        nqp::bindattr($signature,Signature,'$!count',self.count);
 
         # The mask of read only positionals. The invocation dispatcher
         # reads it to pass such arguments outside their Scalar containers.
@@ -288,39 +377,44 @@ class RakuAST::Signature
         my int $i := -1;
         my int $readonly;
         while ++$i < $n {
-            my $param := @parameters[$i];
-            my int $flags := nqp::getattr_i($param, Parameter, '$!flags');
-            if !($flags +& nqp::const::SIG_ELEM_SLURPY_ARITY)
+            my $param     := nqp::atpos(@parameters,$i);
+            my int $flags := nqp::getattr_i($param,Parameter,'$!flags');
+
+            $readonly := $readonly +| nqp::bitshiftl_i(1, $i)
+              if !($flags +& nqp::const::SIG_ELEM_SLURPY_ARITY)
               && !($flags +& nqp::const::SIG_ELEM_SLURPY_NAMED)
-              && nqp::isnull(nqp::getattr($param, Parameter, '@!named_names'))
+              && nqp::isnull(nqp::getattr($param,Parameter,'@!named_names'))
               && $i < 64
-              && !($flags +& (nqp::const::SIG_ELEM_IS_RW +| nqp::const::SIG_ELEM_IS_RAW)) {
-                $readonly := $readonly +| nqp::bitshiftl_i(1, $i);
-            }
+              && !($flags +& (
+                   nqp::const::SIG_ELEM_IS_RW +| nqp::const::SIG_ELEM_IS_RAW
+                 ));
         }
-        nqp::bindattr_i($signature, Signature, '$!readonly', $readonly);
+        nqp::bindattr_i($signature,Signature,'$!readonly',$readonly);
 
         # Figure out and set return type.
-        nqp::bindattr($signature, Signature, '$!returns', $!returns
-            ?? self.IMPL-RETURN-VALUE()
-            !! nqp::null());
+        nqp::bindattr($signature,Signature,'$!returns',$!returns
+          ?? self.IMPL-RETURN-VALUE()
+          !! nqp::null
+        );
 
         $signature
     }
 
     method IMPL-RETURN-VALUE() {
-        if nqp::istype($!returns, RakuAST::Type) {
-            $!returns.meta-object
+        my $returns := $!returns;
+        if nqp::istype($returns,RakuAST::Type) {
+            $returns.meta-object
         }
-        elsif $!returns.has-compile-time-value {
-            $!returns.maybe-compile-time-value
+        elsif $returns.has-compile-time-value {
+            $returns.maybe-compile-time-value
         }
-        elsif nqp::istype($!returns, RakuAST::Heredoc) && $!returns.IMPL-AWAITS-BODY {
-            $!returns.IMPL-PREMATURE
+        elsif nqp::istype($returns, RakuAST::Heredoc)
+          && $returns.IMPL-AWAITS-BODY {
+            $returns.IMPL-PREMATURE
         }
         else {
             # Only a heredoc gets here, as its body may turn out to interpolate.
-            $!returns.IMPL-THROW-IF-COMPILING('X::Comp::AdHoc',
+            $returns.IMPL-THROW-IF-COMPILING('X::Comp::AdHoc',
               :payload('Return value after --> may only be a type or a constant'));
             nqp::die('--> return constraint must be a type or a constant value');
         }
@@ -333,45 +427,53 @@ class RakuAST::Signature
     # A sub-signature is bound only by the full binder, which reads the
     # meta-objects, so its parameters get their literal defaults too.
     method IMPL-BIND-LITERAL-DEFAULTS() {
-        for $!parameters // [] {
-            $_.IMPL-BIND-DEFAULT-AS-LITERAL;
-            $_.sub-signature.IMPL-BIND-LITERAL-DEFAULTS if $_.sub-signature;
+        if $!parameters {
+            for $!parameters {
+                $_.IMPL-BIND-DEFAULT-AS-LITERAL;
+                $_.sub-signature.IMPL-BIND-LITERAL-DEFAULTS if $_.sub-signature;
+            }
         }
         Nil
     }
 
-    method IMPL-QAST-BINDINGS(RakuAST::IMPL::QASTContext $context, :$needs-full-binder, :$multi, Mu :$invocant-decl) {
+    method IMPL-QAST-BINDINGS(
+      RakuAST::IMPL::QASTContext  $context,
+                                 :$needs-full-binder,
+                                 :$multi,
+                              Mu :$invocant-decl
+    ) {
         my $bindings := QAST::Stmts.new();
         my $parameters := $!parameters // [];
         self.IMPL-BIND-LITERAL-DEFAULTS;
         if $needs-full-binder {
-            $bindings.push(QAST::Op.new(
-                :op('if'),
-                QAST::Op.new(
-                    :op('syscall'),
-                    QAST::SVal.new( :value('bind-will-resume-on-failure') )
+            $bindings.push(
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<syscall>,
+                  QAST::SVal.new(:value<bind-will-resume-on-failure>)
+                 ),
+                QAST::Op.new(:op<assertparamcheck>,
+                  QAST::Op.new(:op<p6trybindsig>)
                 ),
-                QAST::Op.new(
-                    :op('assertparamcheck'),
-                    QAST::Op.new( :op('p6trybindsig') )
-                ),
-                QAST::Op.new( :op('p6bindsig') )
-            ));
+                QAST::Op.new(:op<p6bindsig>)
+              )
+            );
         }
         else {
-            if $!implicit-invocant {
-                $bindings.push($!implicit-invocant.IMPL-TO-QAST($context, :$invocant-decl));
-            }
+            $bindings.push(
+              $!implicit-invocant.IMPL-TO-QAST($context, :$invocant-decl)
+            ) if $!implicit-invocant;
+
             for $parameters {
                 $bindings.push($_.IMPL-TO-QAST($context, :$invocant-decl));
             }
-            if $!implicit-slurpy-hash {
-                $bindings.push($!implicit-slurpy-hash.IMPL-TO-QAST($context));
-            }
+            $bindings.push(
+              $!implicit-slurpy-hash.IMPL-TO-QAST($context)
+            ) if $!implicit-slurpy-hash;
         }
-        if $multi {
-            $bindings.push(QAST::Op.new( :op('bindcomplete') ));
-        }
+        $bindings.push(
+          QAST::Op.new(:op<bindcomplete>)
+        ) if $multi;
+
         $bindings
     }
 
@@ -384,15 +486,22 @@ class RakuAST::Signature
     }
 
     method arity() {
-        my int $arity;
-        ++$arity if $!implicit-invocant;
-        if $!parameters {
-            for $!parameters {
-                last unless $_.is-positional && !$_.is-optional;
-                ++$arity;
-            }
+        my int $arity := ?$!implicit-invocant;
+
+        if (my $parameters := $!parameters) {
+            my int $n := nqp::elems($parameters);
+            my int $i := -1;
+
+            nqp::while(
+              nqp::islt_i(++$i,$n)
+                && (my $param := nqp::atpos($parameters,$i)).is-positional
+                && !$param.is-optional,
+              nqp::null
+            );
+
+            $arity := $arity + $i;
         }
-        nqp::box_i($arity, Int)
+        nqp::box_i($arity,Int)
     }
 
     method count() {

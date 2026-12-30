@@ -2441,7 +2441,20 @@ my class X::Routine::Unwrap is Exception {
 
 my class X::Constructor::Positional is Exception {
     has $.type;
-    method message() { "Default constructor for '" ~ $.type.^name ~ "' only takes named arguments" }
+    method message() {
+        my $message = "Default constructor for '" ~ $.type.^name ~ "' only takes named arguments";
+        my $type := $.type;
+        my $dispatcher = try $type.^lookup('new');
+        if $dispatcher && $dispatcher.can('dispatchees') {
+            my @candidates;
+            try @candidates = $dispatcher.dispatchees.grep({ !(.package === Mu) });
+            if @candidates {
+                $message ~= "\n  Available new candidates:\n"
+                  ~ @candidates.map(*.signature.gist).map("    " ~ *).join("\n");
+            }
+        }
+        $message
+    }
 }
 
 my class X::Constructor::BadType is Exception does X::BadType {

@@ -7,8 +7,12 @@ class RakuAST::Signature
   does RakuAST::BeginTime
   does RakuAST::ParseTime
 {
-    has List $.parameters;
-    has RakuAST::Node $.returns;
+    has List               $.parameters;
+    has RakuAST::Node      $.returns;
+    has Mu                 $!ins_params;
+    has RakuAST::Package   $!method-package;
+    has RakuAST::Parameter $.implicit-invocant;
+    has RakuAST::Parameter $!implicit-slurpy-hash;
     has int $!is-on-method;
     has int $!is-on-named-method;
     has int $!is-on-meta-method;
@@ -16,9 +20,6 @@ class RakuAST::Signature
     has int $!is-on-role-body;
     has int $.is-array;
     has int $!invocant-type-check;
-    has RakuAST::Package $!method-package;
-    has RakuAST::Parameter $.implicit-invocant;
-    has RakuAST::Parameter $!implicit-slurpy-hash;
 
     method new(List :$parameters, RakuAST::Node :$returns, Bool :$is-array) {
         my $obj := nqp::create(self);
@@ -505,16 +506,17 @@ class RakuAST::Signature
     }
 
     method count() {
-        my int $count;
-        ++$count if $!implicit-invocant;
+        my int $count := ?$!implicit-invocant;
+
         if $!parameters {
             for $!parameters {
                 if $_.is-positional {
                     ++$count;
                 }
-                elsif !($_.slurpy =:= RakuAST::Parameter::Slurpy)
-                         && $_.target.sigil ne '%' {
-                    return nqp::box_n(nqp::inf, Num);
+                elsif nqp::not_i(nqp::eqaddr(
+                  $_.slurpy,RakuAST::Parameter::Slurpy
+                )) && $_.target.sigil ne '%' {
+                    return nqp::box_n(nqp::inf,Num);
                 }
             }
         }
@@ -522,7 +524,8 @@ class RakuAST::Signature
     }
 
     method visit-children(Code $visitor) {
-        $visitor($!implicit-invocant) if nqp::isconcrete($!implicit-invocant);
+        $visitor($!implicit-invocant)
+          if nqp::isconcrete($!implicit-invocant);
         if $!parameters {
             for $!parameters {
                 $visitor($_);
@@ -541,10 +544,11 @@ class RakuAST::Signature
         if $!parameters {
             for $!parameters -> $param {
                 for self.IMPL-UNWRAP-LIST($param.type-captures) {
-                    nqp::push(@captures, $_);
+                    nqp::push(@captures,$_);
                 }
-                my $sub := $param.sub-signature;
-                $sub.IMPL-COLLECT-TYPE-CAPTURES(@captures) if $sub;
+                my $sub-sig := $param.sub-signature;
+                $sub-sig.IMPL-COLLECT-TYPE-CAPTURES(@captures)
+                  if $sub-sig;
             }
         }
     }
@@ -555,69 +559,68 @@ class RakuAST::Signature
     method IMPL-COLLECT-PARAMETERS(@parameters) {
         if $!parameters {
             for $!parameters -> $param {
-                nqp::push(@parameters, $param);
-                my $sub := $param.sub-signature;
-                $sub.IMPL-COLLECT-PARAMETERS(@parameters) if $sub;
+                nqp::push(@parameters,$param);
+                my $sub-sig := $param.sub-signature;
+                $sub-sig.IMPL-COLLECT-PARAMETERS(@parameters)
+                  if $sub-sig;
             }
         }
     }
 
-    method IMPL-PARAM-POSITION(RakuAST::Parameter $param) {
-        my int $i;
-        my int $found;
-        if $!implicit-invocant {
-            if $!implicit-invocant =:= $param {
-                $found := 1;
-            }
-            else {
-                $i := $i + 1;
-            }
+    method IMPL-PARAM-POSITION(RakuAST::Parameter $needle) {
+        if nqp::eqaddr($!implicit-invocant,$needle) {
+            0
         }
-        unless $found {
-            for $!parameters {
-                if $_ =:= $param {
-                    $found := 1;
-                    last;
-                }
-                $i := $i + 1;
-            }
-        }
-        nqp::die("Param " ~ self.dump ~ " not found on " ~ self.dump) unless $found;
-        $i
-    }
+        else {
+            my $parameters := $!parameters;
+            my int $n := nqp::elems($parameters);
+            my int $i := -1;
 
-    has Mu $!ins_params;
+            nqp::until(
+              nqp::iseq_i(++$i,$n)
+                || nqp::eqaddr(nqp::atpos($parameters,$i),$needle),
+              nqp::null
+            );
+
+            nqp::islt_i($i,$n)
+              ?? $i + ?$!implicit-invocant
+              !! nqp::die(
+                   "Param " ~ $needle.dump ~ " not found on " ~ self.dump
+                 )
+        }
+    }
 
     # IMPL-SIGNATURE-PARAMS emits its declaring bind only when it mints
     # the name, so a formation that runs again on the same signature
     # must reset the memo or the fresh children reference a local never
     # declared.
     method IMPL-RESET-SIGNATURE-PARAMS() {
-        nqp::bindattr(self, RakuAST::Signature, '$!ins_params', nqp::null());
+        nqp::bindattr(self,RakuAST::Signature,'$!ins_params',nqp::null);
     }
 
-    method IMPL-SIGNATURE-PARAMS(Mu $var) {
-        unless $!ins_params {
-            nqp::bindattr(self, RakuAST::Signature, '$!ins_params', QAST::Node.unique('__lowered_parameters_'));
-            $var.push(
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new(:name($!ins_params), :scope('local'), :decl('var')),
-                    QAST::Op.new( # Get @!params on the signature
-                        :op('getattr'),
-                        QAST::Op.new( # Get signature object
-                            :op('getattr'),
-                            QAST::Op.new( :op('getcodeobj'), QAST::Op.new( :op('curcode') ) ),
-                            QAST::WVal.new(:value(Code)),
-                            QAST::SVal.new(:value('$!signature'))
-                        ),
-                        QAST::WVal.new(:value(Signature)),
-                        QAST::SVal.new(:value('@!params'))
-                    )
+    method IMPL-SIGNATURE-PARAMS(Mu $qast) {
+        unless nqp::isconcrete(my $name := $!ins_params) {
+            $name := QAST::Node.unique('__lowered_parameters_');
+
+            nqp::bindattr(self,RakuAST::Signature,'$!ins_params',$name);
+            $qast.push(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                QAST::Op.new(:op<getattr>,    # Get @!params on the signature
+                  QAST::Op.new(:op<getattr>,  # Get signature object
+                    QAST::Op.new(:op<getcodeobj>,
+                      QAST::Op.new(:op<curcode>)
+                    ),
+                    QAST::WVal.new(:value(Code)),
+                    QAST::SVal.new(:value('$!signature'))
+                  ),
+                  QAST::WVal.new(:value(Signature)),
+                  QAST::SVal.new(:value('@!params'))
                 )
+              )
             );
         }
-        QAST::Var.new(:name($!ins_params), :scope('local'))
+        QAST::Var.new(:$name, :scope<local>)
     }
 }
 
@@ -628,7 +631,7 @@ class RakuAST::FakeSignature
   does RakuAST::BeginTime
 {
     has RakuAST::Signature $.signature;
-    has RakuAST::Block $.block;
+    has RakuAST::Block     $.block;
 
     method new($signature, RakuAST::Block :$block) {
         my $obj := nqp::create(self);
@@ -648,11 +651,16 @@ class RakuAST::FakeSignature
     # The scope is the block the signature is bound to. The signature
     # literal itself is checked as the expression it is.
     method creates-block() {
-        nqp::findmethod(RakuAST::Expression, 'creates-block')(self)
+        nqp::findmethod(RakuAST::Expression,'creates-block')(self)
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::findmethod(RakuAST::Expression, 'PERFORM-CHECK')(self, $resolver, $context)
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::findmethod(RakuAST::Expression,'PERFORM-CHECK')(
+          self, $resolver, $context
+        )
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
@@ -660,13 +668,17 @@ class RakuAST::FakeSignature
         $!signature.meta-object
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # The binder evaluates the defaults and wheres of the literal without
         # entering its block, so no entry takes the closures of their routines.
-        my @parameters;
-        $!signature.IMPL-COLLECT-PARAMETERS(@parameters);
+        $!signature.IMPL-COLLECT-PARAMETERS(my @parameters);
+
         for @parameters {
-            $_.IMPL-SET-DECLARED-BY-EVALUATING-CODE for $_.IMPL-ROUTINES-BOUND-WITH;
+            $_.IMPL-SET-DECLARED-BY-EVALUATING-CODE
+              for $_.IMPL-ROUTINES-BOUND-WITH;
         }
         $!block.to-begin-time($resolver, $context);
     }
@@ -676,14 +688,15 @@ class RakuAST::FakeSignature
         $!signature.IMPL-TO-QAST($context)
     }
 
-    method IMPL-BIND-QAST(RakuAST::IMPL::QASTContext $context, QAST::Node $source-qast) {
-        QAST::Op.new(
-            :op('p6bindcaptosig'),
-            self.IMPL-TO-QAST($context),
-            QAST::Op.new(
-                :op('callmethod'), :name('Capture'),
-                $source-qast
-            )
+    method IMPL-BIND-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                      QAST::Node $qast
+    ) {
+        QAST::Op.new(:op<p6bindcaptosig>,
+          self.IMPL-TO-QAST($context),
+          QAST::Op.new(:op<callmethod>, :name<Capture>,
+            $qast
+          )
         )
     }
 
@@ -756,7 +769,7 @@ class RakuAST::Parameter
       RakuAST::Doc::Declarator :$WHY
     ) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::Parameter, '$!type',
+        nqp::bindattr($obj,RakuAST::Parameter, '$!type',
           $type // RakuAST::Type);
 
         $target.set-type($type)
@@ -805,12 +818,13 @@ class RakuAST::Parameter
     }
 
     method set-type(RakuAST::Type $type, Bool :$replace) {
-        if $!type && !$replace && !$!outer-type {
-            nqp::bindattr(self, RakuAST::Parameter, '$!conflicting-type', $!type);
-        }
-        nqp::bindattr(self, RakuAST::Parameter, '$!type', $type);
-        nqp::bindattr_i(self, RakuAST::Parameter, '$!outer-type', 0);
-        $!target.set-type($type, :$replace) if $!target && nqp::can($!target, 'set-type');
+        nqp::bindattr(self,RakuAST::Parameter,'$!conflicting-type',$!type)
+          if $!type && !$replace && !$!outer-type;
+
+        nqp::bindattr(self,RakuAST::Parameter,'$!type',$type);
+        nqp::bindattr_i(self,RakuAST::Parameter,'$!outer-type',0);
+        $!target.set-type($type, :$replace)
+          if $!target && nqp::can($!target,'set-type');
         self.IMPL-CLEAR-META-OBJECT;
         Nil
     }
@@ -820,8 +834,8 @@ class RakuAST::Parameter
     # it. The deparse and the .raku leave it to the declaration.
     method IMPL-SET-OUTER-TYPE(RakuAST::Type $type) {
         unless $!type {
-            nqp::bindattr(self, RakuAST::Parameter, '$!type', $type);
-            nqp::bindattr_i(self, RakuAST::Parameter, '$!outer-type', 1);
+            nqp::bindattr(self,RakuAST::Parameter,'$!type',$type);
+            nqp::bindattr_i(self,RakuAST::Parameter,'$!outer-type',1);
         }
         Nil
     }
@@ -829,66 +843,73 @@ class RakuAST::Parameter
     method outer-type() { $!outer-type }
 
     method set-default-type(RakuAST::Type $type) {
-        my str $sigil := self.IMPL-SIGIL;
-        unless $sigil eq '@' || $sigil eq '%' || $sigil eq '&' {
-            nqp::bindattr(self, RakuAST::Parameter, '$!type', $type)
-                unless $!type;
+        unless $!type {
+            my str $sigil := self.IMPL-SIGIL;
+            nqp::bindattr(self,RakuAST::Parameter,'$!type',$type)
+               unless $sigil eq '@' || $sigil eq '%' || $sigil eq '&';
         }
         Nil
     }
 
     method set-invocant(Bool $invocant) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!invocant', $invocant ?? True !! False);
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!invocant',$invocant ?? True !! False
+        );
         Nil
     }
 
     method IMPL-SET-IMPLICIT-INVOCANT() {
-        nqp::bindattr_i(self, RakuAST::Parameter, '$!implicit-invocant', 1);
+        nqp::bindattr_i(self,RakuAST::Parameter,'$!implicit-invocant',1);
         Nil
     }
 
     method IMPL-SET-ATTRIBUTE-DECLARATION() {
-        nqp::bindattr_i(self, RakuAST::Parameter, '$!attribute-declaration', 1);
+        nqp::bindattr_i(self,RakuAST::Parameter,'$!attribute-declaration',1);
         Nil
     }
 
     method set-multi-invocant(Bool $multi-invocant) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!multi-invocant', $multi-invocant ?? True !! False);
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!multi-invocant',$multi-invocant ?? True !! False
+        );
         Nil
     }
 
     method set-optional() {
-        nqp::bindattr(self, RakuAST::Parameter, '$!optional', True);
+        nqp::bindattr(self,RakuAST::Parameter,'$!optional',True);
         Nil
     }
 
     method set-required() {
-        nqp::bindattr(self, RakuAST::Parameter, '$!optional', False);
+        nqp::bindattr(self,RakuAST::Parameter,'$!optional',False);
         Nil
     }
 
     method clear-optionality() {
-        nqp::bindattr(self, RakuAST::Parameter, '$!optional', Bool);
+        nqp::bindattr(self,RakuAST::Parameter,'$!optional',Bool);
         Nil
     }
 
     method set-bindable(Bool $is-bindable) {
-        $!target.set-bindable($is-bindable ?? True !! False) if $!target;
+        $!target.set-bindable($is-bindable ?? True !! False)
+          if $!target;
         Nil
     }
 
     method set-default-rw() {
-        nqp::bindattr(self, RakuAST::Parameter, '$!default-rw', True);
+        nqp::bindattr(self,RakuAST::Parameter,'$!default-rw',True);
         Nil
     }
 
     method set-slurpy(RakuAST::Parameter::Slurpy $slurpy) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!slurpy', $slurpy);
+        nqp::bindattr(self,RakuAST::Parameter,'$!slurpy',$slurpy);
         Nil
     }
 
     method set-names(List $names) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!names', self.IMPL-NAMES($names));
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!names',self.IMPL-NAMES($names)
+        );
         Nil
     }
 
@@ -897,57 +918,58 @@ class RakuAST::Parameter
         Nil
     }
 
-    method names() {
-        self.IMPL-WRAP-LIST($!names)
-    }
+    method names() { self.IMPL-WRAP-LIST($!names) }
 
-    method named() {
-        $!names ?? True !! False
-    }
+    method named() { $!names ?? True !! False }
 
     method set-default(RakuAST::Expression $default) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!default', $default);
+        nqp::bindattr(self,RakuAST::Parameter,'$!default',$default);
         Nil
     }
 
     method set-where(RakuAST::Expression $where) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!where', $where);
-        nqp::bindattr(self, RakuAST::Parameter, '$!where-junction-types', Mu);
-        nqp::bindattr_i(self, RakuAST::Parameter, '$!where-junction-all', 0);
+        nqp::bindattr(self,RakuAST::Parameter,'$!where',$where);
+        nqp::bindattr(self,RakuAST::Parameter,'$!where-junction-types',Mu);
+        nqp::bindattr_i(self,RakuAST::Parameter,'$!where-junction-all',0);
         self.IMPL-CLEAR-META-OBJECT;
         Nil
     }
 
-    # The variable a parameter of a declaration declares carries the where in the
-    # subset made for its type, which is then the where's one parent.
+    # The variable a parameter of a declaration declares carries the where
+    # in the subset made for its type, which is then the where's one parent.
     method IMPL-WHERE-IN-TARGET-TYPE() {
         nqp::istype($!target, RakuAST::ParameterTarget::Var)
           && nqp::isconcrete($!target.declaration)
-          && $!target.declaration.IMPL-WHERE-IN-TYPE ?? True !! False
+          && $!target.declaration.IMPL-WHERE-IN-TYPE
+          ?? True
+          !! False
     }
 
     method IMPL-SET-WHERE-JUNCTION(Mu @types, int $all) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!where-junction-types', @types);
-        nqp::bindattr_i(self, RakuAST::Parameter, '$!where-junction-all', $all);
+        nqp::bindattr(self,RakuAST::Parameter,'$!where-junction-types',@types);
+        nqp::bindattr_i(self,RakuAST::Parameter,'$!where-junction-all',$all);
     }
 
     method set-target(RakuAST::ParameterTarget $target) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!target', $target);
+        nqp::bindattr(self,RakuAST::Parameter,'$!target',$target);
         Nil
     }
 
     method set-array-shape(RakuAST::Statement $array-shape) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!array-shape', $array-shape);
+        nqp::bindattr(self,RakuAST::Parameter,'$!array-shape',$array-shape);
         Nil
     }
 
     method set-value(Mu $value) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!value', $value);
+        nqp::bindattr(self,RakuAST::Parameter,'$!value',$value);
         Nil
     }
 
     method set-sub-signature(RakuAST::Expression $sub-signature) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!sub-signature', $sub-signature);
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!sub-signature',$sub-signature
+        );
+
         # A sub signature parameter routes dispatch through the full
         # binder. Propagate that to the owner so a mutation after the
         # parameter's PERFORM-BEGIN keeps the flag in sync.
@@ -956,59 +978,61 @@ class RakuAST::Parameter
     }
 
     method set-type-captures(List $type-captures) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!type-captures',
-            self.IMPL-TYPE-CAPTURES($type-captures));
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!type-captures',self.IMPL-TYPE-CAPTURES($type-captures)
+        );
     }
 
     method set-signature-constraint(RakuAST::Expression $signature-constraint) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!signature-constraint', $signature-constraint);
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!signature-constraint',$signature-constraint
+        );
         Nil
     }
 
     method set-owner(RakuAST::Code $owner) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!owner', $owner);
+        nqp::bindattr(self,RakuAST::Parameter,'$!owner',$owner);
+
         # Propagate the parse-time conditions that need the full
         # binder. A role parametric signature parameter gets its
         # owner attached here, after its own PERFORM-BEGIN ran with
         # no owner to update.
         $owner.set-custom-args
-            if nqp::isconcrete($owner)
-            && ($!sub-signature || nqp::elems($!names) > 2);
+          if nqp::isconcrete($owner)
+          && ($!sub-signature || nqp::elems($!names) > 2);
     }
 
     method add-type-capture(RakuAST::Type::Capture $type-capture) {
-        nqp::push($!type-captures, $type-capture);
+        nqp::push($!type-captures,$type-capture);
         Nil
     }
 
-    method type-captures() {
-        self.IMPL-WRAP-LIST($!type-captures)
-    }
+    method type-captures() { self.IMPL-WRAP-LIST($!type-captures) }
 
     # The definedness the smiley of a type capture asks for, Bool when
     # none has one.
     method IMPL-CAPTURE-DEFINITE() {
         my $definite := Bool;
         for $!type-captures {
-            $definite := $_.definite if nqp::isconcrete($_.definite);
+            $definite := $_.definite
+              if nqp::isconcrete($_.definite);
         }
         $definite
     }
 
     # Tests if the parameter is a simple positional parameter.
     method is-positional() {
-        $!names || !($!slurpy =:= RakuAST::Parameter::Slurpy) ?? False !! True
+        $!names
+          || nqp::not_i(nqp::eqaddr($!slurpy,RakuAST::Parameter::Slurpy))
+          ?? False
+          !! True
     }
 
     # Tests if the parameter has been explicitly marked optional.
-    method is-declared-optional(--> Bool) {
-        nqp::eqaddr($!optional, True)
-    }
+    method is-declared-optional(--> Bool) { nqp::eqaddr($!optional,True) }
 
     # Tests if the parameter has been explicitly marked required.
-    method is-declared-required(--> Bool) {
-        nqp::eqaddr($!optional, False)
-    }
+    method is-declared-required(--> Bool) { nqp::eqaddr($!optional,False) }
 
     # Tests if the parameter is optional, which may be because it was
     # declared that way, or alternatively may be because it has a
@@ -1021,20 +1045,26 @@ class RakuAST::Parameter
     # time value and hold no code. BEGIN time thunks any other default, and a
     # heredoc body or the optimizer can give a thunked one such a value.
     method IMPL-DEFAULT-IS-LITERAL() {
-        $!default && !nqp::isnull(self.IMPL-LITERAL-VALUE($!default)) ?? True !! False
+        $!default
+          && nqp::not_i(nqp::isnull(self.IMPL-LITERAL-VALUE($!default)))
+          ?? True
+          !! False
     }
 
     # The meta-object binds a literal default as a literal, even when BEGIN
     # time gave the default a thunk.
     method IMPL-BIND-DEFAULT-AS-LITERAL() {
-        return Nil unless self.IMPL-DEFAULT-IS-LITERAL;
-        my $parameter := self.meta-object;
-        my int $flags := nqp::getattr_i($parameter, Parameter, '$!flags');
-        unless $flags +& nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL {
-            nqp::bindattr($parameter, Parameter, '$!default_value',
-              $!default.maybe-compile-time-value);
-            nqp::bindattr_i($parameter, Parameter, '$!flags',
-              $flags +| nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL);
+        if self.IMPL-DEFAULT-IS-LITERAL {
+            my $parameter := self.meta-object;
+            my int $flags := nqp::getattr_i($parameter,Parameter,'$!flags');
+            unless $flags +& nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL {
+                nqp::bindattr($parameter,Parameter,
+                  '$!default_value',$!default.maybe-compile-time-value
+                );
+                nqp::bindattr_i($parameter,Parameter,
+                  '$!flags',$flags +| nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL
+                );
+            }
         }
         Nil
     }
@@ -1043,12 +1073,9 @@ class RakuAST::Parameter
         my @names;
         if $names {
             for self.IMPL-UNWRAP-LIST($names) {
-                if nqp::isstr($_) || nqp::istype($_, Str) {
-                    @names.push($_);
-                }
-                else {
-                    nqp::die('Parameter names list must be a list of Str');
-                }
+                nqp::isstr($_) || nqp::istype($_,Str)
+                  ?? @names.push($_)
+                  !! nqp::die('Parameter names list must be a list of Str');
             }
         }
         @names
@@ -1058,44 +1085,50 @@ class RakuAST::Parameter
         my @type-captures;
         if $type-captures {
             for self.IMPL-UNWRAP-LIST($type-captures) {
-                if nqp::istype($_, RakuAST::Type::Capture) {
-                    @type-captures.push($_);
-                }
-                else {
-                    nqp::die('Parameter type-captures list must be a list of RakuAST::Type::Captures');
-                }
+                nqp::istype($_, RakuAST::Type::Capture)
+                  ?? @type-captures.push($_)
+                  !! nqp::die('Parameter type-captures list must be a list of RakuAST::Type::Captures');
             }
         }
         @type-captures
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!owner',
-            $resolver.find-attach-target('block'));
-        nqp::bindattr(self, RakuAST::Parameter, '$!package',
-            $resolver.find-attach-target('package'));
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!owner',$resolver.find-attach-target('block')
+        );
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!package',$resolver.find-attach-target('package')
+        );
+
         # A private attributive parameter binds into an attribute, and the full
-        # binder reaches it through the parameter's attr_package. Capture $?CLASS
-        # now, while a resolver is available, so a role keeps its generic package
-        # and is instantiated to the pun on composition.
-        if nqp::istype($!target, RakuAST::ParameterTarget::Var) && $!target.attribute {
+        # binder reaches it through the parameter's attr_package. Capture
+        # $?CLASS now, while a resolver is available, so a role keeps its
+        # generic package and is instantiated to the pun on composition.
+        if nqp::istype($!target,RakuAST::ParameterTarget::Var)
+          && $!target.attribute {
             my $found := $resolver.resolve-lexical-constant('$?CLASS');
-            nqp::bindattr(self, RakuAST::Parameter, '$!attr-package',
-                $found.compile-time-value) if $found;
+            nqp::bindattr(self,RakuAST::Parameter,
+              '$!attr-package',$found.compile-time-value
+            ) if $found;
         }
     }
 
     method visit-children(Code $visitor) {
-        $visitor($!type)          if nqp::isconcrete($!type);
-        $visitor($!target)        if nqp::isconcrete($!target);
-        $visitor($!default)       if nqp::isconcrete($!default);
+        for $!type, $!target, $!default {
+            $visitor($_) if nqp::isconcrete($_);
+        }
+
         $visitor($!where) 
           if nqp::isconcrete($!where) && !self.IMPL-WHERE-IN-TARGET-TYPE;
-        $visitor($!array-shape)   if nqp::isconcrete($!array-shape);
-        $visitor($!sub-signature) if nqp::isconcrete($!sub-signature);
-        $visitor(self.WHY)        if nqp::isconcrete(self.WHY);
-        $visitor($!signature-constraint)
-          if nqp::isconcrete($!signature-constraint);
+
+        for $!array-shape, $!sub-signature, self.WHY, $!signature-constraint {
+            $visitor($_) if nqp::isconcrete($_);
+        }
+
         self.visit-traits($visitor);
     }
 
@@ -1108,26 +1141,18 @@ class RakuAST::Parameter
     method PRODUCE-IMPLICIT-LOOKUPS() {
         my @lookups := ['Positional','PositionalBindFailover','Iterable'];
         my str $sigil := self.IMPL-SIGIL;
-        if $sigil eq '%' { nqp::push(@lookups, 'Associative') }
-        elsif $sigil eq '&' { nqp::push(@lookups, 'Callable') }
+        if $sigil eq '%' {
+            nqp::push(@lookups,'Associative')
+        }
+        elsif $sigil eq '&' {
+            nqp::push(@lookups,'Callable')
+        }
 
         my @types;
         for @lookups {
-            nqp::push(@types, RakuAST::Type::Setting.from-identifier($_));
+            nqp::push(@types,RakuAST::Type::Setting.from-identifier($_));
         }
         @types
-    }
-
-    method IMPL-DEFAULT-RW() {
-        return True if $!default-rw;
-
-        for self.IMPL-TRAITS {
-            if nqp::istype($_, RakuAST::Trait::Is) && $_.name.canonicalize eq 'rw' {
-                return True;
-            }
-        }
-
-        False
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {

@@ -5294,9 +5294,9 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
             }
         }
         if $<param-var><name><sigterm> || $<param-var><sigterm> -> $sig {
-            my $signature := $sig.ast.signature;
+            my $signature := $sig.ast;
             if $parameter.type {
-                $signature.returns
+                $signature.signature.returns
                   ?? $/.typed-panic('X::Redeclaration',
                        :what('return type for'),
                        :symbol(~$<param-var><declname>),
@@ -5305,7 +5305,7 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
                          ~ ')'
                        )
                      )
-                  !! $signature.set-returns($parameter.type);
+                  !! $signature.signature.set-returns($parameter.type);
             }
             $parameter.set-signature-constraint($signature);
         }

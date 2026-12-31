@@ -1381,7 +1381,7 @@ class RakuAST::Parameter
             );
         }
 
-        $flags := $flags + nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL
+        $flags := $flags +| nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL
           if self.IMPL-DEFAULT-IS-LITERAL;
 
         $flags +| $!slurpy.IMPL-FLAGS($sigil)
@@ -1389,19 +1389,25 @@ class RakuAST::Parameter
 
     method IMPL-NOMINAL-TYPE() {
         my str $sigil := self.IMPL-SIGIL;
+
         if $sigil eq '@' || $sigil eq '%' || $sigil eq '&' {
-            my $sigil-type :=
-              self.get-implicit-lookups[$sigil eq '@' ?? 0 !! 3].resolved-value;
+            my $sigil-type := nqp::atpos(
+              self.get-implicit-lookups,$sigil eq '@' ?? 0 !! 3
+            ).resolved-value;
+
             # Match legacy: store the bare element type and treat `:D`/`:U`
             # as a separate definedness flag. Role parameterisation is
             # invariant, so the wrapped form would reject `my Str @x` defaults.
             # Only a real `@`/`%`/`&` variable parameterises the role; a
             # sub-signature only forces the sigil and binds the bare role.
-            $!type && $!target.sigil eq $sigil
-                ?? $sigil-type.HOW.parameterize($sigil-type,
-                        RakuAST::Type.IMPL-MAYBE-NOMINALIZE($!type.meta-object))
-                !! $sigil-type
+            $!type
+              && $!target.sigil eq $sigil
+              ?? $sigil-type.HOW.parameterize($sigil-type,
+                   RakuAST::Type.IMPL-MAYBE-NOMINALIZE($!type.meta-object)
+                 )
+              !! $sigil-type
         }
+
         elsif $!type {
             my $type       := $!type.meta-object;
             my $archetypes := $type.HOW.archetypes;
@@ -1422,9 +1428,19 @@ class RakuAST::Parameter
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
+        CATCH {
+            my $ex := $resolver.convert-exception($_);
+            # An error already located is reported as it is.
+            $ex.rethrow
+              if nqp::can($ex,'line')
+              && nqp::isconcrete($ex.line);
+            $resolver.convert-begin-time-exception($ex).throw
+        }
+
         # the meta-object made below holds the meta-objects of the
         # sub-signature's parameters, which their BEGIN time completes
-        $!sub-signature.to-begin-time($resolver, $context) if $!sub-signature;
+        $!sub-signature.to-begin-time($resolver, $context)
+          if $!sub-signature;
 
         self.IMPL-BEGIN-WHERE($resolver, $context);
 
@@ -1466,22 +1482,19 @@ class RakuAST::Parameter
             );
             $block.IMPL-BEGIN($resolver, $context);
             $block.IMPL-CHECK($resolver, $context);
-            nqp::bindattr(self, RakuAST::Parameter, '$!array-shape', $block);
+            nqp::bindattr(self,RakuAST::Parameter,'$!array-shape',$block);
         }
 
         if $!default && !self.IMPL-DEFAULT-IS-LITERAL {
             $!default.wrap-with-thunk(RakuAST::ParameterDefaultThunk.new(self));
             my $default-thunk := $!default.outer-most-thunk;
-            $default-thunk.IMPL-SET-PRELUDE-PRODUCER(
-              -> $context { self.IMPL-QAST-ENTRY-CLOSURES($context, $default-thunk) });
-            $!default.visit-thunks(-> $thunk { $thunk.ensure-begin-performed($resolver, $context) });
-        }
 
-        CATCH {
-            my $ex := $resolver.convert-exception($_);
-            # An error already located is reported as it is.
-            $ex.rethrow if nqp::can($ex, 'line') && nqp::isconcrete($ex.line);
-            $resolver.convert-begin-time-exception($ex).throw
+            $default-thunk.IMPL-SET-PRELUDE-PRODUCER(-> $context {
+                self.IMPL-QAST-ENTRY-CLOSURES($context, $default-thunk)
+            });
+            $!default.visit-thunks(-> $thunk {
+                $thunk.ensure-begin-performed($resolver, $context)
+            });
         }
 
         self.IMPL-DOCUMENT-AT-BEGIN;
@@ -1490,8 +1503,11 @@ class RakuAST::Parameter
         # Apply possible is required trait
         my $meta-object := self.meta-object;
         self.set-required
-            if $meta-object.HOW.is_composed
-            && !($meta-object.optional || $meta-object.slurpy || $meta-object.capture);
+          if $meta-object.HOW.is_composed
+          && !($meta-object.optional
+                || $meta-object.slurpy
+                || $meta-object.capture
+             );
 
         # Parameters needing the full binder force custom-args on
         # their owning routine. The flag must be True by the time the
@@ -1499,11 +1515,12 @@ class RakuAST::Parameter
         # example, a trait_mod multi applied to an attribute, or a
         # method in a role body).
         $!owner.set-custom-args
-            if nqp::isconcrete($!owner)
-            && ($!sub-signature || nqp::elems($!names) > 2);
+          if nqp::isconcrete($!owner)
+          && ($!sub-signature || nqp::elems($!names) > 2);
         self.IMPL-SET-CUSTOM-ARGS-FOR-GENERIC;
 
-        $!target.to-begin-time($resolver, $context) if $!target;
+        $!target.to-begin-time($resolver, $context)
+          if $!target;
     }
 
     # Call after to-begin-time. A parameter whose where or type was set
@@ -1511,7 +1528,10 @@ class RakuAST::Parameter
     # around it brings the where to its BEGIN time again and applies the
     # traits to the meta-object made next, so the routine compiles
     # against the mutated parameter.
-    method IMPL-BEGIN-AFTER-MUTATION(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method IMPL-BEGIN-AFTER-MUTATION(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         unless self.has-meta-object {
             self.IMPL-BEGIN-WHERE($resolver, $context);
             self.IMPL-DOCUMENT-AT-BEGIN;
@@ -1523,19 +1543,27 @@ class RakuAST::Parameter
     # At BEGIN time a where constraint loses the parentheses it was written in,
     # a double closure in it is a sorry, and one smartmatched rather than called
     # is thunked, once.
-    method IMPL-BEGIN-WHERE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        nqp::bindattr(self, RakuAST::Parameter, '$!where', $!where.IMPL-UNWRAP-WHERE-PARENS)
-            if $!where;
+    method IMPL-BEGIN-WHERE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        nqp::bindattr(self,RakuAST::Parameter,
+          '$!where',$!where.IMPL-UNWRAP-WHERE-PARENS
+        ) if $!where;
 
         # Catch a double closure in the user's own where block. A bare
         # `where *` is not a block, so it is left alone.
-        self.IMPL-CHECK-FOR-DOUBLE-CLOSURE($!where, $resolver, $context, :tested)
+        self.IMPL-CHECK-FOR-DOUBLE-CLOSURE(
+          $!where, $resolver, $context, :tested
+        ) if $!where;
+
+        $!where.IMPL-THUNK-WHERE($resolver, $context)
           if $!where;
 
-        $!where.IMPL-THUNK-WHERE($resolver, $context) if $!where;
         my $where-thunk := $!where ?? $!where.IMPL-WHERE-THUNK !! Nil;
-        $where-thunk.IMPL-SET-PRELUDE-PRODUCER(-> $context { self.IMPL-QAST-ENTRY-CLOSURES($context, $where-thunk) })
-          if $where-thunk;
+        $where-thunk.IMPL-SET-PRELUDE-PRODUCER(-> $context {
+            self.IMPL-QAST-ENTRY-CLOSURES($context, $where-thunk)
+        }) if $where-thunk;
     }
 
     # The routines declared in the default and where, which code evaluates as
@@ -1544,48 +1572,69 @@ class RakuAST::Parameter
         my @routines;
         my @todo;
         @todo.push($!default) if $!default;
-        @todo.push($!where) if $!where;
+        @todo.push($!where)   if $!where;
+
         while @todo {
             my $node := @todo.shift;
-            if nqp::istype($node, RakuAST::Routine) {
+            if nqp::istype($node,RakuAST::Routine) {
                 @routines.push($node);
             }
-            elsif !nqp::istype($node, RakuAST::LexicalScope)
-              && !nqp::istype($node, RakuAST::StatementPrefix::Phaser) {
+            elsif nqp::not_i(
+                    nqp::istype($node,RakuAST::LexicalScope)
+                  )
+              && nqp::not_i(
+                    nqp::istype($node,RakuAST::StatementPrefix::Phaser)
+                 ) {
                 $node.visit-children(-> $child { @todo.push($child) });
             }
         }
         @routines
     }
 
-    # The closures of the routines in the default and where. The scope declaring
-    # them takes them on entry after the signature binds, and a trial bind not at
-    # all, so evaluating the default or where takes them over the frame bound.
-    method IMPL-QAST-ENTRY-CLOSURES(RakuAST::IMPL::QASTContext $context, Mu $thunk?) {
+    # The closures of the routines in the default and where. The scope
+    # declaring them takes them on entry after the signature binds, and
+    # a trial bind not at all, so evaluating the default or where takes
+    # them over the frame bound.
+    method IMPL-QAST-ENTRY-CLOSURES(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $thunk?
+    ) {
         my @routines;
         for self.IMPL-ROUTINES-BOUND-WITH {
             @routines.push($_) if $_.IMPL-TAKES-ENTRY-CLOSURE;
         }
-        return Nil unless @routines;
-        # A thunk compiled on its own at BEGIN time binds no frame, and its
-        # compilation holds no block of the routines. The unit forms it again.
-        if nqp::isconcrete($thunk)
-          && nqp::eqaddr(nqp::getlexdyn('$*IMPL-DYNAMIC-ROOT'), $thunk) {
-            $*IMPL-FORM-AGAIN := 1
-              unless nqp::isnull(nqp::getlexdyn('$*IMPL-FORM-AGAIN'));
-            return Nil;
+        if @routines {
+            # A thunk compiled on its own at BEGIN time binds no frame, and
+            # its compilation holds no block of the routines. The unit forms
+            # it again.
+            if nqp::isconcrete($thunk)
+              && nqp::eqaddr(nqp::getlexdyn('$*IMPL-DYNAMIC-ROOT'),$thunk) {
+                $*IMPL-FORM-AGAIN := 1
+                  unless nqp::isnull(nqp::getlexdyn('$*IMPL-FORM-AGAIN'));
+                Nil
+            }
+            else {
+                my $stmts := QAST::Stmts.new;
+                $stmts.push($_.IMPL-QAST-ENTRY-CLOSURE($context, :callers))
+                  for @routines;
+                $stmts
+            }
         }
-        my $stmts := QAST::Stmts.new;
-        $stmts.push($_.IMPL-QAST-ENTRY-CLOSURE($context, :callers)) for @routines;
-        $stmts
+        else {
+            Nil
+        }
     }
 
     # A where that is code to call is the routine itself, not a thunk taking
     # its closure, so the binding does.
     method IMPL-WHERE-QAST(RakuAST::IMPL::QASTContext $context) {
         my $qast := $!where.IMPL-TO-QAST($context);
-        my $closures := $!where.IMPL-WHERE-THUNK ?? Nil !! self.IMPL-QAST-ENTRY-CLOSURES($context);
-        nqp::isconcrete($closures) ?? QAST::Stmts.new($closures, $qast) !! $qast
+        my $closures := $!where.IMPL-WHERE-THUNK
+          ?? Nil
+          !! self.IMPL-QAST-ENTRY-CLOSURES($context);
+        nqp::isconcrete($closures)
+          ?? QAST::Stmts.new($closures, $qast)
+          !! $qast
     }
 
     # Type captures are the only generic parameter types the lowered
@@ -1599,145 +1648,178 @@ class RakuAST::Parameter
     method IMPL-SET-CUSTOM-ARGS-FOR-GENERIC() {
         my $param-type := nqp::getattr(self.meta-object, Parameter, '$!type');
         my $archetypes := $param-type.HOW.archetypes($param-type);
-        return Nil unless nqp::isconcrete($!owner) && $archetypes.generic;
-        if $archetypes.coercive {
-            $!owner.set-custom-args
-                if $!slurpy =:= RakuAST::Parameter::Slurpy && !$!invocant;
-        }
-        elsif $archetypes.nominal
-            || nqp::can($archetypes, "parametric") && $archetypes.parametric {
-            $!owner.set-custom-args;
+        if nqp::isconcrete($!owner) && $archetypes.generic {
+            if $archetypes.coercive {
+                $!owner.set-custom-args
+                  if nqp::eqaddr($!slurpy,RakuAST::Parameter::Slurpy)
+                  && !$!invocant;
+            }
+            elsif $archetypes.nominal
+              || nqp::can($archetypes,"parametric")
+              && $archetypes.parametric {
+                $!owner.set-custom-args;
+            }
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        my $target := $!target;
+        my $type   := $!type;
+
         self.add-trait-sorries;
 
         # A variable declarator signature in the body of MAIN owns its
         # parameters too, but they are not what MAIN is called with, so
         # they earn no dispatch advice.
-        if nqp::istype($!owner, RakuAST::Sub)
-            && !($!target && $!target.var-declaration) {
+        if nqp::istype($!owner,RakuAST::Sub)
+          && !($target && $target.var-declaration) {
             my $name := $!owner.name;
-            if $name && $name.is-identifier && $name.canonicalize eq 'MAIN' {
+            if $name
+              && $name.is-identifier
+              && $name.canonicalize eq 'MAIN' {
                 for self.IMPL-TRAITS {
-                    if nqp::istype($_, RakuAST::Trait::Is) && $_.name.canonicalize eq 'rw' {
-                        self.add-worry:
-                          $resolver.build-exception: 'X::AdHoc',
-                            payload => "'is rw' on parameters of 'sub MAIN' usually cannot be satisfied.\nDid you mean 'is copy'?";
+                    if nqp::istype($_,RakuAST::Trait::Is)
+                      && $_.name.canonicalize eq 'rw' {
+                        self.add-worry(
+                          $resolver.build-exception('X::AdHoc',
+                            :payload("'is rw' on parameters of 'sub MAIN' usually cannot be satisfied.\nDid you mean 'is copy'?")
+                          )
+                        );
                         last;
                     }
                 }
             }
         }
 
-        if $!conflicting-type {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Parameter::MultipleTypeConstraints',
-                    parameter => $!target.lexical-name;
-        }
+        self.add-sorry(
+          $resolver.build-exception('X::Parameter::MultipleTypeConstraints',
+            :parameter($target.lexical-name)
+          )
+        ) if $!conflicting-type;
 
         if $!default {
             # Ensure this is something that a default can go on.
-            if !($!slurpy =:= RakuAST::Parameter::Slurpy) {
-                self.add-sorry:
-                  $resolver.build-exception: 'X::Parameter::Default',
-                    how => 'slurpy', parameter => $!target.desigilname;
-            }
-            if self.is-declared-required {
-                self.add-sorry:
-                  $resolver.build-exception: 'X::Parameter::Default',
-                    how => 'required', parameter => $!target.lexical-name;
-            }
+            self.add-sorry(
+              $resolver.build-exception('X::Parameter::Default',
+                :how<slurpy>, :parameter($target.desigilname)
+              )
+            ) unless nqp::eqaddr($!slurpy,RakuAST::Parameter::Slurpy);
+
+            self.add-sorry(
+              $resolver.build-exception('X::Parameter::Default',
+                :how<required>, :parameter($target.lexical-name)
+              )
+            ) if self.is-declared-required;
 
             # A default holding code gives a value of its compile time value's
             # type on each call, a new closure for a block or the type object
             # for a package, so the check covers it too.
             my $value := self.IMPL-EVALUATED-VALUE($!default);
-            if nqp::isconcrete($!type) && !nqp::isnull($value) {
-                my $type := self.IMPL-NOMINAL-TYPE;
-                if nqp::objprimspec($type) {
-                    $type := $type.HOW.mro($type)[1];
-                }
+            if nqp::isconcrete($type) && nqp::not_i(nqp::isnull($value)) {
+                my $nominal-type := self.IMPL-NOMINAL-TYPE;
+                $nominal-type := nqp::atpos(
+                  $nominal-type.HOW.mro($nominal-type),1
+                ) if nqp::objprimspec($nominal-type);
 
-                unless nqp::istype($value, $type) {
-                    my $got_comp := nqp::can($value.HOW, "is_composed") && $value.HOW.is_composed($value);
-                    my $exp_comp := nqp::can($type.HOW, "is_composed") && $type.HOW.is_composed($type);
-                    if $got_comp && $exp_comp {
-                        self.add-sorry:
-                            $resolver.build-exception: 'X::Parameter::Default::TypeCheck',
-                                got => $value,
-                                expected => $type
-                    }
+                unless nqp::istype($value,$nominal-type) {
+                    my $got_comp := nqp::can($value.HOW,"is_composed")
+                      && $value.HOW.is_composed($value);
+                    my $exp_comp := nqp::can($nominal-type.HOW,"is_composed")
+                      && $nominal-type.HOW.is_composed($nominal-type);
+                    self.add-sorry(
+                      $resolver.build-exception(
+                        'X::Parameter::Default::TypeCheck',
+                        :got($value), :expected($nominal-type)
+                      )
+                    ) if $got_comp && $exp_comp;
                 }
             }
         }
 
-        if !$!attribute-declaration
-            && nqp::istype($!owner, RakuAST::Submethod) && $!target && $!target.twigil eq '.' {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Syntax::VirtualCall', call => $!target.lexical-name;
-        }
+        if $target
+          && $target.twigil eq '.'
+          && !$!attribute-declaration {
+            self.add-sorry(
+              $resolver.build-exception('X::Syntax::VirtualCall',
+                :call($target.lexical-name)
+              )
+            ) if nqp::istype($!owner,RakuAST::Submethod);
 
-        # A `!`-twigil attributive parameter is checked by its own
-        # RakuAST::Var::Attribute target, which allows it when `self` is
-        # lexically available (a sub nested in a method) and reports it
-        # otherwise. Only the `.`-twigil form, which has no such target, is
-        # handled here. Parameters of a has (...) declaration list are
-        # exempt: they declare attributes rather than bind through an
-        # accessor, yet inside a role they are owned by the role body,
-        # which is internally a Sub.
-        if !$!attribute-declaration
-            && nqp::istype($!owner, RakuAST::Sub) && $!target && $!target.twigil eq '.' {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Syntax::NoSelf', variable => $!target.lexical-name;
+            # A `!`-twigil attributive parameter is checked by its own
+            # RakuAST::Var::Attribute target, which allows it when `self` is
+            # lexically available (a sub nested in a method) and reports it
+            # otherwise. Only the `.`-twigil form, which has no such target,
+            # is handled here. Parameters of a has (...) declaration list are
+            # exempt: they declare attributes rather than bind through an
+            # accessor, yet inside a role they are owned by the role body,
+            # which is internally a Sub.
+            self.add-sorry(
+              $resolver.build-exception('X::Syntax::NoSelf',
+                :variable($target.lexical-name)
+              )
+            ) if nqp::istype($!owner,RakuAST::Sub);
         }
 
         self.IMPL-SET-CUSTOM-ARGS-FOR-GENERIC;
 
-        if $!type {
-            my $param-type := $!type.compile-time-value;
-            my $archetypes := $param-type.HOW.archetypes;
-            unless $archetypes.nominal
-                || $archetypes.nominalizable
-                || $archetypes.generic
-                || $archetypes.definite
-                || $archetypes.coercive
-            {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Parameter::BadType', type => $param-type;
-            }
+        if $type {
+            my $meta       := $type.compile-time-value;
+            my $archetypes := $meta.HOW.archetypes;
+            self.add-sorry(
+              $resolver.build-exception('X::Parameter::BadType', :type($meta))
+            ) unless $archetypes.nominal
+              || $archetypes.nominalizable
+              || $archetypes.generic
+              || $archetypes.definite
+              || $archetypes.coercive;
         }
 
         # True/False parse as type
-        if $!type && $!type.is-known-to-be(Bool) && nqp::isconcrete($!type.meta-object) {
+        if $type
+          && $type.is-known-to-be(Bool)
+          && nqp::isconcrete($type.meta-object) {
             my $val := $!value.gist;
             self.add-worry(
-                $resolver.build-exception: 'X::AdHoc', payload =>
-                    "Literal values in signatures are smartmatched against and "
-                    ~ "smartmatch with `$val` will always "
-                    ~ ($val eq 'True' ?? 'succeed' !! 'fail')
-                    ~ ". Use the `where` clause instead."
+              $resolver.build-exception('X::AdHoc',
+                :payload("Literal values in signatures are smartmatched"
+                  ~ "against and smartmatch with `$val` will always "
+                  ~ ($val eq 'True' ?? 'succeed' !! 'fail')
+                  ~ ". Use the `where` clause instead."
+                )
+              )
             );
         }
 
         my int $was-slurpy := !($!slurpy =:= RakuAST::Parameter::Slurpy);
 
-        my $sigil := $!target.sigil;
-        if $was-slurpy && nqp::isconcrete($!type) {
-            self.add-sorry: $resolver.build-exception: 'X::Parameter::TypedSlurpy', kind => 'positional' if $sigil eq '@';
-            self.add-sorry: $resolver.build-exception: 'X::Parameter::TypedSlurpy', kind => 'named' if $sigil eq '%';
+        my $sigil := $target.sigil;
+        if $was-slurpy && nqp::isconcrete($type) {
+            self.add-sorry(
+              $resolver.build-exception('X::Parameter::TypedSlurpy',
+                :kind<positional>
+              )
+            ) if $sigil eq '@';
+            self.add-sorry(
+              $resolver.build-exception('X::Parameter::TypedSlurpy',
+                :kind<named>
+              )
+            ) if $sigil eq '%';
         }
 
-        if nqp::can(self.meta-object, 'is-item') && self.meta-object.is-item && ($sigil eq '$' || $sigil eq '&') {
-            self.add-sorry:
-                $resolver.build-exception:  'X::Comp::Trait::Invalid',
-                                            name        => $!target.lexical-name,
-                                            reason      => "only '\@' or '\%' sigiled parameters can be constrained to itemized arguments",
-                                            declaring   => 'parameter',
-                                            type        => 'is',
-                                            subtype     => 'item';
-        }
+        self.add-sorry(
+          $resolver.build-exception('X::Comp::Trait::Invalid',
+            :name($!target.lexical-name),
+            :reason("only '\@' or '\%' sigiled parameters can be constrained to itemized arguments"),
+            :declaring<parameter>,
+            :type<is>,
+            :subtype<item>
+          )
+        ) if nqp::can(self.meta-object,'is-item')
+          && self.meta-object.is-item
+          && ($sigil eq '$' || $sigil eq '&');
     }
 
     method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, Mu :$invocant-decl) {

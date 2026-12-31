@@ -1157,24 +1157,25 @@ class RakuAST::Parameter
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $parameter := nqp::create(Parameter);
-        if $!target {
-            nqp::bindattr_s($parameter, Parameter, '$!variable_name',
-                $!target.introspection-name);
-        }
+
         if $!names {
-            my $names-str-list := nqp::list_s();
+            my $names-str-list := nqp::list_s;
             for $!names {
-                nqp::push_s($names-str-list, $_);
+                nqp::push_s($names-str-list,$_);
             }
-            nqp::bindattr($parameter, Parameter, '@!named_names', $names-str-list);
+            nqp::bindattr($parameter,Parameter,'@!named_names',$names-str-list);
         }
-        nqp::bindattr_i($parameter, Parameter, '$!flags', self.IMPL-FLAGS);
+
+        nqp::bindattr_i($parameter,Parameter,'$!flags',self.IMPL-FLAGS);
         my $type := self.IMPL-NOMINAL-TYPE();
-        nqp::bindattr($parameter, Parameter, '$!type', $type.WHAT); # "Type" could be a concrete value
-        my $target := $!target;
-        if $target {
+        # "Type" could be a concrete value, hence the WHAT
+        nqp::bindattr($parameter,Parameter,'$!type',$type.WHAT);
+
+        if (my $target := $!target) {
+            my str $name := $target.introspection-name;
+            nqp::bindattr_s($parameter,Parameter,'$!variable_name',$name);
             $target.set-ro(True);
-            my $name := $target.introspection-name;
+
             my str $trait-rw := '';
             for self.IMPL-TRAITS {
                 if nqp::istype($_, RakuAST::Trait::Is) {
@@ -1194,20 +1195,27 @@ class RakuAST::Parameter
                 # send a native copy parameter down the container path, whose
                 # native-of descriptor rejects every boxed assignment. Ask the
                 # nominal type.
-                if $rw ne 'copy' || !$!type || !nqp::objprimspec($type) {
-                    my $cd := RakuAST::IMPL::Containers.create-descriptor(
-                        :of($type), :default($type), :dynamic(0), :$name);
-                    nqp::bindattr($parameter, Parameter, '$!container_descriptor', $cd);
+                if $rw ne 'copy'
+                  || !$!type
+                  || nqp::not_i(nqp::objprimspec($type)) {
+                    nqp::bindattr($parameter,Parameter,
+                      '$!container_descriptor',
+                      RakuAST::IMPL::Containers.create-descriptor(
+                        :of($type), :default($type), :dynamic(0), :$name
+                      )
+                    );
                     $target.set-bindable(True);
                 }
-                elsif nqp::istype($!type, RakuAST::Type::Definedness)
-                    && nqp::istype($target, RakuAST::ParameterTarget::Var) {
-                    # Retype the target to the base type so it declares a
-                    # plain native lexical rather than an object lexical.
-                    # Definedness stays with the binder, and a native value
-                    # is always defined.
+
+                # Retype the target to the base type so it declares a
+                # plain native lexical rather than an object lexical.
+                # Definedness stays with the binder, and a native value
+                # is always defined.
+                elsif nqp::istype($!type,RakuAST::Type::Definedness)
+                  && nqp::istype($target,RakuAST::ParameterTarget::Var) {
                     $target.set-type($!type.base-type, :replace);
                 }
+
                 # A <-> block starter flags every parameter rw and a trait
                 # does not clear that, so the target follows the flag even
                 # under an is copy trait. A variable declarator signature
@@ -1215,75 +1223,96 @@ class RakuAST::Parameter
                 # rw trait, but its targets declare ordinary variables,
                 # and a native one must stay a plain lexical for
                 # assignment to reach it.
-                $target.set-rw if ($trait-rw eq 'rw' || $!default-rw)
-                    && !$target.var-declaration;
+                $target.set-rw
+                  if ($trait-rw eq 'rw' || $!default-rw)
+                  && !$target.var-declaration;
                 $target.set-ro(False);
             }
         }
-        unless nqp::isnull($!attr-package) {
-            nqp::bindattr($parameter, Parameter, '$!attr_package', $!attr-package);
-        }
+        nqp::bindattr($parameter, Parameter,'$!attr_package',$!attr-package)
+          unless nqp::isnull($!attr-package);
+
         my @post_constraints;
-        if nqp::defined($!value) {
-            nqp::push(@post_constraints, $!value);
-        }
+        nqp::push(@post_constraints,$!value)
+          if nqp::defined($!value);
+
         if nqp::defined($!type) {
             my $type := $!type.meta-object;
             if nqp::isconcrete($type) { # Not really a type at all
-                nqp::push(@post_constraints, $type);
+                nqp::push(@post_constraints,$type);
             }
             else {
-                my $archetypes := $type.HOW.archetypes;
-                if $archetypes.definite && nqp::eqaddr($type.HOW.wrappee($type, :definite), $type) {
-                    $type := $type.HOW.base_type($type);
-                    $archetypes := $type.HOW.archetypes;
+                my $HOW        := $type.HOW;
+                my $archetypes := $HOW.archetypes;
+                if $archetypes.definite
+                  && nqp::eqaddr($HOW.wrappee($type, :definite),$type) {
+                    $type       := $HOW.base_type($type);
+                    $archetypes := $type.HOW.archetypes;  # $type got updated
                 }
-                if $archetypes.nominalizable
-                    # but not a case that's handled elsewhere
-                    && !nqp::isconcrete($type)
-                    && !$archetypes.nominal && !$archetypes.coercive
-                    && ! $archetypes.generic
-                {
-                    nqp::push(@post_constraints, $type);
-                }
+
+                nqp::push(@post_constraints,$type)
+                  if $archetypes.nominalizable
+                  # but not a case that's handled elsewhere
+                  && nqp::not_i(
+                       nqp::isconcrete($type)
+                         || $archetypes.nominal
+                         || $archetypes.coercive
+                         || $archetypes.generic
+                     );
             }
         }
         if $!where {
             my $thunk := $!where.IMPL-WHERE-THUNK;
-            nqp::push(@post_constraints, $thunk ?? $thunk.meta-object !! $!where.meta-object);
+            nqp::push(@post_constraints,($thunk || $!where).meta-object);
         }
-        if $!array-shape {
-            nqp::push(@post_constraints, $!array-shape.meta-object);
-        }
-        if nqp::elems(@post_constraints) {
-            nqp::bindattr($parameter, Parameter, '@!post_constraints', @post_constraints);
-        }
-        if self.IMPL-DEFAULT-IS-LITERAL {
-            nqp::bindattr($parameter, Parameter, '$!default_value', $!default.maybe-compile-time-value);
-        }
-        if $!sub-signature {
-            nqp::bindattr($parameter, Parameter, '$!sub_signature', $!sub-signature.meta-object);
-        }
-        if $!signature-constraint {
-            nqp::bindattr($parameter, Parameter, '$!signature_constraint', $!signature-constraint.meta-object);
-        }
+
+        nqp::push(@post_constraints,$!array-shape.meta-object)
+          if $!array-shape;
+
+        nqp::bindattr($parameter,Parameter,
+          '@!post_constraints',@post_constraints
+        ) if nqp::elems(@post_constraints);
+
+        nqp::bindattr($parameter,Parameter,
+          '$!default_value',$!default.maybe-compile-time-value
+        ) if self.IMPL-DEFAULT-IS-LITERAL;
+
+        nqp::bindattr($parameter,Parameter,
+          '$!sub_signature',$!sub-signature.meta-object
+        ) if $!sub-signature;
+
+        nqp::bindattr($parameter,Parameter,
+          '$!signature_constraint',$!signature-constraint.meta-object
+        ) if $!signature-constraint;
+
         if $!type-captures {
             my @type-captures := nqp::list_s;
             for $!type-captures {
-                nqp::push_s(@type-captures, $_.lexical-name);
+                nqp::push_s(@type-captures,$_.lexical-name);
             }
-            nqp::bindattr($parameter, Parameter, '@!type_captures', @type-captures);
+            nqp::bindattr($parameter,Parameter,
+              '@!type_captures',@type-captures
+            );
         }
+
         $parameter
     }
 
     method IMPL-FLAGS() {
-
         my str $sigil := self.IMPL-SIGIL;
         my int $flags;
-        $flags := $flags +| nqp::const::SIG_ELEM_INVOCANT if $!invocant;
-        $flags := $flags +| nqp::const::SIG_ELEM_MULTI_INVOCANT if $!multi-invocant;
-        $flags := $flags +| nqp::const::SIG_ELEM_IS_OPTIONAL if self.is-optional;
+
+        my sub add-flag(int $bit) {
+            $flags := nqp::bitor_i($flags,$bit)
+        }
+
+        $flags := $flags +| nqp::const::SIG_ELEM_INVOCANT
+          if $!invocant;
+        $flags := $flags +| nqp::const::SIG_ELEM_MULTI_INVOCANT
+          if $!multi-invocant;
+        $flags := $flags +| nqp::const::SIG_ELEM_IS_OPTIONAL
+          if self.is-optional;
+
         if $sigil eq '@' {
             $flags := $flags +| nqp::const::SIG_ELEM_ARRAY_SIGIL;
         }
@@ -1293,63 +1322,69 @@ class RakuAST::Parameter
         elsif $sigil eq '&' {
             $flags := $flags +| nqp::const::SIG_ELEM_CODE_SIGIL;
         }
-        if $!default-rw {
-            $flags := $flags +| nqp::const::SIG_ELEM_IS_RW;
-        }
-        if $!default-raw {
-            $flags := $flags +| nqp::const::SIG_ELEM_IS_RAW;
-        }
-        if nqp::istype($!target, RakuAST::ParameterTarget::Term) {
-            $flags := $flags +| nqp::const::SIG_ELEM_IS_RAW;
-        }
-        if $!target && nqp::istype($!target, RakuAST::ParameterTarget::Var) {
-            if $!target.twigil eq '.' {
-                $flags := $flags + nqp::const::SIG_ELEM_BIND_PUBLIC_ATTR;
+
+        $flags := $flags +| nqp::const::SIG_ELEM_IS_RW
+          if $!default-rw;
+
+        $flags := $flags +| nqp::const::SIG_ELEM_IS_RAW
+          if $!default-raw;
+
+        $flags := $flags +| nqp::const::SIG_ELEM_IS_RAW
+          if nqp::istype($!target,RakuAST::ParameterTarget::Term);
+
+        my $target := $!target;
+        if $target && nqp::istype($target,RakuAST::ParameterTarget::Var) {
+            if (my str $twigil := $target.twigil) {
+                if $twigil eq '.' {
+                    $flags := $flags + nqp::const::SIG_ELEM_BIND_PUBLIC_ATTR;
+                }
+                elsif $twigil eq '!' {
+                    $flags := $flags + nqp::const::SIG_ELEM_BIND_PRIVATE_ATTR;
+                }
             }
-            elsif $!target.twigil eq '!' {
-                $flags := $flags + nqp::const::SIG_ELEM_BIND_PRIVATE_ATTR;
-            }
         }
-        my $definite := nqp::istype($!type, RakuAST::Type::Definedness)
-          ?? $!type.definite
+
+        my $type := $!type;
+        my $definite := nqp::istype($type,RakuAST::Type::Definedness)
+          ?? $type.definite
           !! self.IMPL-CAPTURE-DEFINITE;
+
         if nqp::isconcrete($definite) {
             $flags := $flags +| ($definite
               ?? nqp::const::SIG_ELEM_DEFINED_ONLY
               !! nqp::const::SIG_ELEM_UNDEFINED_ONLY
             );
         }
-        if $!type.is-coercive {
-            # An `@`/`%`/`&` sigil wraps the coercion in a role, so the parameter
-            # type is `Positional[T()]` etc., not itself a coercion.
-            my str $sigil := self.IMPL-SIGIL;
+
+        if $type.is-coercive {
+            # An `@`/`%`/`&` sigil wraps the coercion in a role, so the
+            # parameter type is `Positional[T()]` etc., not itself a coercion.
             $flags := $flags +| nqp::const::SIG_ELEM_IS_COERCIVE
               if $sigil ne '@' && $sigil ne '%' && $sigil ne '&';
         }
-        if $!type {
+
+        if $type {
             my $meta-object := self.IMPL-NOMINAL-TYPE;
-            if $meta-object.HOW.archetypes.generic {
-                $flags := $flags +| nqp::const::SIG_ELEM_TYPE_GENERIC;
-            }
-            my $primspec := nqp::objprimspec($meta-object);
-            if $primspec == nqp::const::BIND_VAL_INT {
-                $flags := $flags +| nqp::const::SIG_ELEM_NATIVE_INT_VALUE;
-            }
-            elsif $primspec == nqp::const::BIND_VAL_NUM {
-                $flags := $flags +| nqp::const::SIG_ELEM_NATIVE_NUM_VALUE;
-            }
-            elsif $primspec == nqp::const::BIND_VAL_STR {
-                $flags := $flags +| nqp::const::SIG_ELEM_NATIVE_STR_VALUE;
-            }
-            elsif $primspec == nqp::const::BIND_VAL_UINT {
-                $flags := $flags +| nqp::const::SIG_ELEM_NATIVE_UINT_VALUE;
-            }
+            $flags := $flags +| nqp::const::SIG_ELEM_TYPE_GENERIC
+              if $meta-object.HOW.archetypes.generic;
+
+            my constant FLAGS := nqp::list_i(
+              0,                                      # 0, opaque
+              nqp::const::SIG_ELEM_NATIVE_INT_VALUE,  # 1
+              nqp::const::SIG_ELEM_NATIVE_NUM_VALUE,  # 2
+              nqp::const::SIG_ELEM_NATIVE_STR_VALUE,  # 3
+              0,0,0,0,0,0,                            # 4-9
+              nqp::const::SIG_ELEM_NATIVE_UINT_VALUE  # 10
+            );
+            $flags := nqp::bitor_i(
+              $flags,nqp::atpos_i(FLAGS,nqp::objprimspec($meta-object))
+            );
         }
-        if self.IMPL-DEFAULT-IS-LITERAL {
-            $flags := $flags + nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL;
-        }
-        $flags := $flags +| $!slurpy.IMPL-FLAGS($sigil);
-        $flags
+
+        $flags := $flags + nqp::const::SIG_ELEM_DEFAULT_IS_LITERAL
+          if self.IMPL-DEFAULT-IS-LITERAL;
+
+        $flags +| $!slurpy.IMPL-FLAGS($sigil)
     }
 
     method IMPL-NOMINAL-TYPE() {

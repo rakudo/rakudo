@@ -32,6 +32,13 @@ role RakuAST::CheckTime {
         self.IMPL-WRAP-LIST($!worries // [])
     }
 
+    # Build exception with $*R and given args, and add as a sorry
+    method build-add-sorry(Str $type-name, *%opts) {
+        self.add-sorry(
+          $*R.build-exception($type-name, |%opts)
+        )
+    }
+
     # Add a sorry check-time problem (which will produce a SORRY output in the
     # compiler).
     method add-sorry(Any $exception) {

@@ -2575,46 +2575,50 @@ class RakuAST::ParameterTarget::Var
   does RakuAST::BeginTime
   does RakuAST::CheckTime
 {
-    has str $.name;
-    has RakuAST::Type $.type;
-    has RakuAST::Package $!attribute-package;
-    has RakuAST::Var::Attribute $.attribute;
+    has str                             $!scope;
+    has str                             $.name;
+    has RakuAST::Type                   $.type;
+    has RakuAST::Package                $!attribute-package;
+    has RakuAST::Var::Attribute         $.attribute;
     has RakuAST::VarDeclaration::Simple $.declaration;
-    has str $!scope;
-    has Bool $!is-bindable;
-    has Bool $!var-declaration;
+    has Bool                            $.var-declaration;
+    has Bool                            $!is-bindable;
 
     method new(str :$name!, Bool :$forced-dynamic, Bool :$var-declaration) {
         my $obj := nqp::create(self);
-        nqp::bindattr_s($obj, RakuAST::ParameterTarget::Var, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Var, '$!type', RakuAST::Type);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Var, '$!is-bindable', False);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Var, '$!var-declaration',
-            $var-declaration ?? True !! False);
-        my $sigil := $obj.sigil;
-        my $twigil := $obj.twigil;
+        nqp::bindattr_s($obj,RakuAST::ParameterTarget::Var,'$!name',$name);
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Var,
+          '$!type',RakuAST::Type
+        );
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Var,'$!is-bindable',False);
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Var,
+          '$!var-declaration',$var-declaration ?? True !! False
+        );
+
+        my str $sigil  := $obj.sigil;
+        my str $twigil := $obj.twigil;
         if $twigil eq '!' && !$var-declaration {
-            nqp::bindattr($obj, RakuAST::ParameterTarget::Var, '$!attribute', RakuAST::Var::Attribute.new($name))
+            nqp::bindattr($obj,RakuAST::ParameterTarget::Var,
+              '$!attribute',RakuAST::Var::Attribute.new($name)
+            )
         }
         else {
-            nqp::bindattr(
-                $obj,
-                RakuAST::ParameterTarget::Var,
-                '$!declaration',
-                nqp::chars($name) == 1
-                  ?? RakuAST::VarDeclaration::Anonymous.new(
-                       :scope($obj.scope),
-                       :sigil($name),
-                       :is-parameter,
-                     )
-                  !! RakuAST::VarDeclaration::Simple.new(
-                      :scope($obj.scope),
-                      :desigilname(RakuAST::Name.from-identifier($obj.desigilname)),
-                      :$sigil,
-                      :$twigil,
-                      :$forced-dynamic,
-                      :is-parameter,
-                    )
+            nqp::bindattr($obj,RakuAST::ParameterTarget::Var,
+              '$!declaration',nqp::chars($name) == 1
+                ?? RakuAST::VarDeclaration::Anonymous.new(
+                     scope        => $obj.default-scope,
+                     sigil        => $name,
+                     is-parameter => True,
+                   )
+                !! RakuAST::VarDeclaration::Simple.new(
+                     scope          => $obj.default-scope,
+                     desigilname    =>
+                       RakuAST::Name.from-identifier($obj.desigilname),
+                     sigil          => $sigil,
+                     twigil         => $twigil,
+                     forced-dynamic => $forced-dynamic,
+                     is-parameter   => True
+                   )
             );
             $obj.set-var-declaration if $var-declaration;
         }
@@ -2623,19 +2627,19 @@ class RakuAST::ParameterTarget::Var
 
     # Can be resolved if the parameter is not anonymous
     method can-be-resolved(--> Bool) {
-        !(nqp::defined($!declaration) && nqp::istype($!declaration,RakuAST::VarDeclaration::Anonymous))
+        nqp::not_i(
+          nqp::defined($!declaration)
+            && nqp::istype($!declaration,RakuAST::VarDeclaration::Anonymous)
+        )
     }
 
-    method lexical-name() {
-        $!name
-    }
+    method scope() { $!scope || self.default-scope }
+    method lexical-name() { $!name }
+    method desigilname() { nqp::substr($!name, self.twigil ?? 2 !! 1) }
+    method can-be-bound-to() { $!is-bindable }
 
     method introspection-name() {
         self.can-be-resolved ?? $!name !! nqp::null_s
-    }
-
-    method scope() {
-        $!scope || self.default-scope
     }
 
     method set-scope($scope) {
@@ -2648,111 +2652,110 @@ class RakuAST::ParameterTarget::Var
         $!attribute // $!declaration.generate-lookup
     }
 
-    method sigil() {
-        nqp::substr($!name, 0, 1)
-    }
+    method sigil() { nqp::substr($!name, 0, 1) }
 
     method twigil() {
         if nqp::chars($!name) > 2 {
-            my str $twigil := nqp::substr($!name, 1, 1);
-            nqp::index('.!^:*?=~', $twigil) >= 0 ?? $twigil !! ''
+            my str $twigil := nqp::substr($!name,1,1);
+            nqp::index('.!^:*?=~',$twigil) >= 0 ?? $twigil !! ''
         }
         else {
             ''
         }
     }
 
-    method desigilname() {
-        nqp::substr($!name, self.twigil ?? 2 !! 1)
-    }
-
-    method can-be-bound-to() {
-        $!is-bindable
-    }
-
     method build-bind-exception(RakuAST::Resolver $resolver) {
-        $resolver.build-exception: 'X::Bind::Rebind',
-            :target(self.lexical-name)
+        $resolver.build-exception('X::Bind::Rebind',
+          :target(self.lexical-name)
+        )
     }
 
     method set-type(RakuAST::Type $type, Bool :$outer, Bool :$replace) {
-        nqp::bindattr(self, RakuAST::ParameterTarget::Var, '$!type', $type);
+        nqp::bindattr(self,RakuAST::ParameterTarget::Var,'$!type',$type);
         $!declaration.set-type($type, :$outer, :$replace) if $!declaration;
         Nil
     }
 
     method set-name(str $name) {
-        nqp::bindattr_s(self, RakuAST::ParameterTarget::Var, '$!name', $name);
+        nqp::bindattr_s(self,RakuAST::ParameterTarget::Var,'$!name',$name);
     }
 
     method set-bindable(Bool $bindable) {
-        nqp::bindattr(self, RakuAST::ParameterTarget::Var, '$!is-bindable', $bindable);
+        nqp::bindattr(self,RakuAST::ParameterTarget::Var,
+          '$!is-bindable',$bindable
+        );
         $!declaration.set-bindable($bindable) if $!declaration;
     }
 
     method var-declaration() { $!var-declaration }
 
     method set-var-declaration() {
-        nqp::bindattr(self, RakuAST::ParameterTarget::Var, '$!var-declaration', True);
+        nqp::bindattr(self,RakuAST::ParameterTarget::Var,
+          '$!var-declaration',True
+        );
         $!declaration.IMPL-SET-LIST-DECLARED if $!declaration;
     }
 
-    method set-rw() {
-        $!declaration.set-rw if $!declaration;
-    }
-
-    method set-ro($ro) {
-        $!declaration.set-ro($ro) if $!declaration;
-    }
-
+    method set-rw() { $!declaration.set-rw if $!declaration }
+    method set-ro($ro) { $!declaration.set-ro($ro) if $!declaration }
     method set-where(RakuAST::Expression $where) {
         $!declaration.set-where($where) if $!declaration;
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
-        unless $!declaration {
-            nqp::die('Cannot produce meta object for attribute parameter target');
-        }
-        $!declaration.meta-object
+        $!declaration
+          ?? $!declaration.meta-object
+          !! nqp::die(
+               'Cannot produce meta object for attribute parameter target'
+            )
     }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
-        $!declaration ?? $!declaration.IMPL-QAST-DECL($context) !! QAST::Stmt.new()
+        $!declaration
+          ?? $!declaration.IMPL-QAST-DECL($context)
+          !! QAST::Stmt.new
     }
 
-    method IMPL-BIND-QAST(RakuAST::IMPL::QASTContext $context, Mu $source-qast) {
-        if $!attribute {
-            QAST::Op.new(
-                :op('p6store'),
-                $!attribute.IMPL-EXPR-QAST($context),
-                $source-qast
-            )
-        }
-        else {
-            $!declaration.IMPL-BIND-QAST($context, $source-qast)
-        }
-    }
-
-    method IMPL-CHECKED-BIND-QAST(RakuAST::IMPL::QASTContext $context, Mu $source-qast) {
+    method IMPL-BIND-QAST(RakuAST::IMPL::QASTContext $context, Mu $qast) {
         $!attribute
-            ?? self.IMPL-BIND-QAST($context, $source-qast)
-            !! $!declaration.IMPL-CHECKED-BIND-QAST($context, $source-qast)
+          ?? QAST::Op.new(:op<p6store>,
+               $!attribute.IMPL-EXPR-QAST($context),
+               $qast
+             )
+          !! $!declaration.IMPL-BIND-QAST($context, $qast)
+    }
+
+    method IMPL-CHECKED-BIND-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $qast
+    ) {
+        $!attribute
+          ?? self.IMPL-BIND-QAST($context, $qast)
+          !! $!declaration.IMPL-CHECKED-BIND-QAST($context, $qast)
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context) {
-        unless $!declaration {
-            nqp::die('Cannot produce lookup QAST for attribute parameter target');
-        }
-        $!declaration.IMPL-LOOKUP-QAST($context)
+        $!declaration
+          ?? $!declaration.IMPL-LOOKUP-QAST($context)
+          !! nqp::die(
+               'Cannot produce lookup QAST for attribute parameter target'
+             )
     }
 
-    method PERFORM-PARSE(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-PARSE(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $package := $resolver.find-attach-target('package');
-        nqp::bindattr(self, RakuAST::ParameterTarget::Var, '$!attribute-package', $package)
-            unless $package =:= Nil;
+        nqp::bindattr(self,RakuAST::ParameterTarget::Var,
+          '$!attribute-package',$package
+        ) unless nqp::eqaddr($package,Nil);
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         my $var := $!declaration;
         if $var {
             for self.IMPL-TRAITS {
@@ -2766,14 +2769,14 @@ class RakuAST::ParameterTarget::Var
     }
 
     method PERFORM-CHECK(
-      RakuAST::Resolver $resolver,
+               RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
         self.add-trait-sorries;
 
-        # Check for illegal post declaration is actually performed by RakuAST::Scope
-
-        my $twigil := self.twigil;
+        # Check for illegal post declaration is actually performed
+        # by RakuAST::Scope
+        my str $twigil := self.twigil;
 
         if $twigil eq '!' {
             if $!attribute-package {
@@ -2781,48 +2784,42 @@ class RakuAST::ParameterTarget::Var
                 # attributive parameter checked from inside a BEGIN block
                 # would otherwise compose the enclosing class mid-body.
                 my $package := $!attribute-package.stubbed-meta-object;
-                unless $package.HOW.has_attribute($package, $!name) {
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Attribute::Undeclared',
-                        symbol       => $!name,
-                        package-kind => $!attribute-package.parsed-declarator,
-                        package-name => $!attribute-package.name.canonicalize,
-                        what         => 'attribute';
-                }
+                self.build-add-sorry('X::Attribute::Undeclared',
+                  :symbol($!name),
+                  :package-kind($!attribute-package.parsed-declarator),
+                  :package-name($!attribute-package.name.canonicalize),
+                  :what<attribute>
+                ) unless $package.HOW.has_attribute($package,$!name);
             }
         }
         elsif $twigil eq ':' {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Parameter::Placeholder',
-                type      => "named",
-                parameter => self.DEPARSE,
-                right     => ':' ~ nqp::replace($!name, 1, 1, '');
+            self.build-add-sorry('X::Parameter::Placeholder',
+              :type<named>,
+              :parameter(self.DEPARSE),
+              :right(':' ~ nqp::replace($!name,1,1,''))
+            );
         }
         elsif $twigil eq '^' {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Parameter::Placeholder',
-                type      => "positional",
-                parameter => self.DEPARSE,
-                right     => $!name;
+            self.build-add-sorry('X::Parameter::Placeholder',
+              :type<positional>,
+              :parameter(self.DEPARSE),
+              :right($!name)
+            );
         }
         elsif $twigil && $twigil ne '.' && $twigil ne '*' {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Parameter::Twigil',
-                parameter => self.DEPARSE,
-                twigil    => $twigil;
+            self.build-add-sorry('X::Parameter::Twigil',
+              :parameter(self.DEPARSE),
+              :$twigil
+            )
         }
     }
 
-    method PRODUCE-IMPLICIT-LOOKUPS() {
-        [ self.IMPL-SIGIL-LOOKUP ]
-    }
+    method PRODUCE-IMPLICIT-LOOKUPS() { [ self.IMPL-SIGIL-LOOKUP ] }
 
     method IMPL-SIGIL-TYPE() {
-       self.get-implicit-lookups[0].resolved-value
+       nqp::atpos(self.get-implicit-lookups,0).resolved-value
     }
-
     method has-compile-time-value() { False }
-
     method default-scope() { self.twigil eq '!' ?? 'has' !! 'my' }
 
     method visit-children(Code $visitor) {

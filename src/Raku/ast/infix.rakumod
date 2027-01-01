@@ -1224,12 +1224,10 @@ class RakuAST::Feed
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        my str $operator := nqp::getattr_s(self, RakuAST::Infix, '$!operator');
-        if $operator eq "==>>" || $operator eq "<<==" {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Comp::NYI',
-                :feature($operator ~ " feed operator");
-        }
+        my str $operator := nqp::getattr_s(self,RakuAST::Infix,'$!operator');
+        self.build-add-sorry($resolver, 'X::Comp::NYI',
+          :feature($operator ~ " feed operator")
+        ) if $operator eq "==>>" || $operator eq "<<==";
     }
 
     method IMPL-LIST-INFIX-QAST(RakuAST::IMPL::QASTContext $context, Mu $operands) {
@@ -1743,13 +1741,11 @@ class RakuAST::MetaInfix
       RakuAST::IMPL::QASTContext $context
     ) {
         self.infix.properties.fiddly
-          ?? self.add-sorry(
-               $resolver.build-exception("X::Syntax::CannotMeta",
-                 meta     => self.action,
-                 operator => self.infix.operator,
-                 dba      => self.properties.dba,
-                 reason   => "too fiddly"
-               )
+          ?? self.build-add-sorry($resolver, "X::Syntax::CannotMeta",
+               :meta(self.action),
+               :operator(self.infix.operator),
+               :dba(self.properties.dba),
+               :reason("too fiddly")
              )
           !! True
     }
@@ -1825,12 +1821,10 @@ class RakuAST::MetaInfix::Assign
     ) {
         my $properties := self.infix.properties;
         $properties.fiddly || $properties.diffy
-          ?? self.add-sorry(
-               $resolver.build-exception("X::Syntax::CannotMeta",
-                 meta     => "assign",
-                 operator => self.infix.operator,
-                 reason   => "too fiddly or diffy"
-               )
+          ?? self.build-add-sorry($resolver, "X::Syntax::CannotMeta",
+               :meta<assign>,
+               :operator(self.infix.operator),
+               :reason("too fiddly or diffy")
              )
           !! True
     }
@@ -2266,13 +2260,11 @@ class RakuAST::MetaInfix::Negate
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        self.add-sorry(
-          $resolver.build-exception("X::Syntax::CannotMeta",
-            :meta<negate>,
-            :operator(self.infix.operator),
-            :dba(self.properties.dba),
-            :reason("not iffy enough")
-          )
+        self.build-add-sorry($resolver, "X::Syntax::CannotMeta",
+          :meta<negate>,
+          :operator(self.infix.operator),
+          :dba(self.properties.dba),
+          :reason("not iffy enough")
         ) unless self.properties.iffy;
     }
 

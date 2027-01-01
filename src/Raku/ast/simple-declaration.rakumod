@@ -508,21 +508,20 @@ class RakuAST::VarDeclaration::Simple
                         # The external package's compile time is over. When
                         # its kind takes attributes (class, role), spec tests
                         # require silently ignoring the declaration; when it
-                        # does not, report a missing package like the legacy
-                        # frontend does.
-                        unless nqp::istype(
+                        # does not, report a missing package
+                        self.build-add-sorry($resolver,
+                          'X::Attribute::NoPackage',
+                          name(self.name)
+                        ) unless nqp::istype(
                             $!attribute-package.compile-time-value.HOW,
                             Metamodel::AttributeContainer
-                        ) {
-                            self.add-sorry: $resolver.build-exception:
-                                'X::Attribute::NoPackage', name => self.name;
-                        }
+                        );
                     }
                     else {
-                        self.add-sorry: $resolver.build-exception:
-                            'X::Attribute::Package',
-                            name         => self.name,
-                            package-kind => $!attribute-package.parsed-declarator;
+                        self.build-add-sorry($resolver, 'X::Attribute::Package',
+                          :name(self.name),
+                          :package-kind($!attribute-package.parsed-declarator)
+                        );
                     }
                 }
             }
@@ -538,11 +537,12 @@ class RakuAST::VarDeclaration::Simple
                 my $package := nqp::istype($resolver, RakuAST::Resolver::EVAL)
                     ?? nqp::getlexdyn('$?PACKAGE')
                     !! nqp::null;
-                if self.is-attribute
-                    && (nqp::isnull($package) || !nqp::can($package.HOW, 'add_attribute')) {
-                    self.add-sorry:
-                        $resolver.build-exception('X::Attribute::NoPackage', name => self.name);
-                }
+                self.build-add-sorry($resolver, 'X::Attribute::NoPackage',
+                  :name(self.name)
+                ) if self.is-attribute
+                  && (nqp::isnull($package)
+                       || !nqp::can($package.HOW,'add_attribute')
+                     );
             }
         }
         elsif self.scope eq 'our' || $!desigilname.is-multi-part {
@@ -803,46 +803,39 @@ class RakuAST::VarDeclaration::Simple
 
         my str $twigil  := $!twigil;
         my $desigilname := $!desigilname;
-        self.add-sorry(
-          $resolver.build-exception('X::Adhoc',
-            :message('Cannot declare an anonymous variable with a twigil')
-          )
+        self.build-add-sorry($resolver, 'X::Adhoc',
+          :payload('Cannot declare an anonymous variable with a twigil')
         ) if $twigil && $desigilname.is-empty;
 
         my str $name := self.name;
-        self.add-sorry(
-          $resolver.build-exception('X::Dynamic::Package', :symbol($name))
-        ) if $twigil eq '*' && $desigilname.is-multi-part;
+        self.build-add-sorry($resolver, 'X::Dynamic::Package',
+          :symbol($name)
+        ) if $twigil eq '*'
+          && $desigilname.is-multi-part;
 
         my str $scope := self.scope;
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Variable::Twigil',
-            :$name, :$twigil, :$scope
-          )
-        ) if $twigil eq '!' && self.is-lexical;
+        self.build-add-sorry($resolver, 'X::Syntax::Variable::Twigil',
+          :$name, :$twigil, :$scope
+        ) if $twigil eq '!'
+          && self.is-lexical;
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Variable::Twigil',
-            :$twigil, :$scope, :$name, :additional(' because it is reserved')
-          )
-        ) if $twigil eq '?' && !$*COMPILING_CORE_SETTING;
+        self.build-add-sorry($resolver, 'X::Syntax::Variable::Twigil',
+          :$twigil, :$scope, :$name, :additional(' because it is reserved')
+        ) if $twigil eq '?'
+          && !$*COMPILING_CORE_SETTING;
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Variable::IndirectDeclaration')
+        self.build-add-sorry($resolver,
+          'X::Syntax::Variable::IndirectDeclaration'
         ) if $desigilname.is-indirect-lookup;
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Variable::ConflictingTypes',
-            :outer($!conflicting-type.compile-time-value),
-            :inner($!type.compile-time-value)
-          )
+        self.build-add-sorry($resolver, 'X::Syntax::Variable::ConflictingTypes',
+          :outer($!conflicting-type.compile-time-value),
+          :inner($!type.compile-time-value)
         ) if nqp::isconcrete($!conflicting-type);
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Variable::ConflictingTypes',
-            :outer(self.IMPL-CONFLICTING-BASE-TYPE),
-            :inner(self.IMPL-EXPLICIT-CONTAINER-BASE-TYPE)
-          )
+        self.build-add-sorry($resolver, 'X::Syntax::Variable::ConflictingTypes',
+          :outer(self.IMPL-CONFLICTING-BASE-TYPE),
+          :inner(self.IMPL-EXPLICIT-CONTAINER-BASE-TYPE)
         ) if self.IMPL-HAS-CONFLICTING-BASE-TYPE;
 
         # A bind replaces the declared container, which would discard an
@@ -852,35 +845,28 @@ class RakuAST::VarDeclaration::Simple
         my str $sigil   := $!sigil;
         my $shape       := $!shape;
         my $initializer := $!initializer;
-        self.add-sorry(
-          $resolver.build-exception('X::Bind')
-        ) if $shape
+        self.build-add-sorry($resolver, 'X::Bind')
+          if $shape
           && $sigil eq '@'
           && nqp::isconcrete($initializer)
           && $initializer.is-binding;
 
-        self.add-sorry(
-          $resolver.build-exception('X::Comp::AdHoc',
-            :payload('Invalid hash shape; type expected')
-          )
+        self.build-add-sorry($resolver, 'X::Comp::AdHoc',
+          :payload('Invalid hash shape; type expected')
         ) if $shape
           && $sigil eq '%'
           && nqp::eqaddr(self.IMPL-CONTAINER-KEY-TYPES,NQPMu);
 
         my $of := self.IMPL-OF-TYPE;
-        self.add-sorry(
-          $resolver.build-exception('X::Comp::NYI',
-            :feature('native value types for hashes')
-          )
+        self.build-add-sorry($resolver, 'X::Comp::NYI',
+          :feature('native value types for hashes')
         ) if $sigil eq '%'
           && (!$!is-parameter || nqp::isconcrete($!list-declared))
           && nqp::objprimspec($of);
 
         if nqp::isconcrete($initializer) {
-            self.add-sorry(
-              $resolver.build-exception('X::Syntax::Variable::Initializer',
-                :$name
-              )
+            self.build-add-sorry($resolver, 'X::Syntax::Variable::Initializer',
+              :$name
             ) if nqp::elems(self.find-nodes(
               RakuAST::Var::Lexical,
               :condition(-> $node {
@@ -902,9 +888,8 @@ class RakuAST::VarDeclaration::Simple
             if nqp::istype($initializer,RakuAST::Initializer::Assign)
                  || nqp::istype($initializer,RakuAST::Initializer::Bind) {
 
-                self.add-sorry(
-                  $resolver.build-exception('X::Bind::NativeType', :$name)
-                ) if $sigil eq '$'
+                self.build-add-sorry($resolver, 'X::Bind::NativeType', :$name)
+                  if $sigil eq '$'
                   && nqp::objprimspec($of)
                   && $initializer.is-binding;
 
@@ -917,12 +902,10 @@ class RakuAST::VarDeclaration::Simple
                     $vartype := $vartype.HOW.mro($vartype)[1] if $primspec;
 
                     my $value := $expression.compile-time-value;
-                    self.add-sorry(
-                      $resolver.build-exception(
-                        'X::Syntax::Number::LiteralType',
-                        :varname($name), :$vartype, :$value, :native($primspec)
-                      )
-                    ) if !nqp::istype($value, $vartype)
+                    self.build-add-sorry($resolver,
+                      'X::Syntax::Number::LiteralType',
+                      :varname($name), :$vartype, :$value, :native($primspec)
+                    ) if nqp::not_i(nqp::istype($value,$vartype))
                       && nqp::istype(
                            $vartype,
                            $resolver.type-from-setting('Numeric')
@@ -958,17 +941,15 @@ class RakuAST::VarDeclaration::Simple
 
                         # a return type only bounds the value, so the value
                         # may still be of a narrower type
-                        self.add-sorry(
-                          $resolver.build-exception(
-                            'X::TypeCheck::Attribute::Default',
-                            :name(self.lexical-name),
-                            :operation($initializer.is-binding
-                                         ?? 'bind'
-                                         !! 'assign'
-                                      ),
-                            :got($expression-type.HOW.name($expression-type)),
-                            :expected($of.HOW.name($of))
-                          )
+                        self.build-add-sorry($resolver,
+                          'X::TypeCheck::Attribute::Default',
+                          :name(self.lexical-name),
+                          :operation($initializer.is-binding
+                                       ?? 'bind'
+                                       !! 'assign'
+                                    ),
+                          :got($expression-type.HOW.name($expression-type)),
+                          :expected($of.HOW.name($of))
                         ) unless $expression.has-compile-time-value
                             # can check actual value?
                             ?? nqp::istype($expression.maybe-compile-time-value, $of)
@@ -989,17 +970,15 @@ class RakuAST::VarDeclaration::Simple
 
             unless $ddefault.HOW.archetypes.generic
               || $bind-constraint.HOW.archetypes.generic {
-                self.add-sorry(
-                  $resolver.build-exception(
-                    'X::Syntax::Variable::MissingInitializer',
-                    :what(self.is-attribute ?? 'attribute' !! 'variable'),
-                    :type($bind-constraint.HOW.name($bind-constraint)),
-                    :implicit(nqp::istype($type, RakuAST::Type::Definedness)
-                               ?? $type.IMPL-IMPLICIT
-                               !! ''
-                             )
-                  )
-                ) unless try nqp::istype($ddefault, $bind-constraint);
+                self.build-add-sorry($resolver,
+                  'X::Syntax::Variable::MissingInitializer',
+                  :what(self.is-attribute ?? 'attribute' !! 'variable'),
+                  :type($bind-constraint.HOW.name($bind-constraint)),
+                  :implicit(nqp::istype($type, RakuAST::Type::Definedness)
+                             ?? $type.IMPL-IMPLICIT
+                             !! ''
+                           )
+                ) unless try nqp::istype($ddefault,$bind-constraint);
             }
         }
 
@@ -1023,10 +1002,8 @@ class RakuAST::VarDeclaration::Simple
 
         if $type && !$!is-parameter { # Parameter checks this already
             my $archetypes := $type.compile-time-value.HOW.archetypes;
-            self.add-sorry(
-              $resolver.build-exception('X::Syntax::Variable::BadType',
-                :type($type.compile-time-value)
-              )
+            self.build-add-sorry($resolver, 'X::Syntax::Variable::BadType',
+              :type($type.compile-time-value)
             ) unless $archetypes.nominal
               || $archetypes.nominalizable
               || $archetypes.generic

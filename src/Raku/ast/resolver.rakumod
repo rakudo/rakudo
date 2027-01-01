@@ -1073,6 +1073,13 @@ class RakuAST::Resolver {
         nqp::elems(RakuAST::Node.IMPL-UNWRAP-LIST(self.all-sorries))
     }
 
+    # Build exception with given resolver and args, and add as a sorry
+    method build-add-sorry($resolver, Str $type-name, *%opts) {
+        self.add-sorry(
+          $resolver.build-exception($type-name, |%opts)
+        )
+    }
+
     # Add a sorry check-time problem produced by the compiler.
     method add-sorry(Any $exception) {
         nqp::push($!sorries,$exception);

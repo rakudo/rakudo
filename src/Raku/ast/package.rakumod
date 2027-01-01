@@ -153,10 +153,8 @@ class RakuAST::Package
                     nqp::bindattr(self,RakuAST::Package,
                       '$!declarator-how',self.default-how
                     );
-                    self.add-sorry(
-                      $resolver.build-exception('X::Comp::AdHoc',
-                        :payload("Cannot resolve meta-object for $declarator")
-                      )
+                    self.build-add-sorry($resolver, 'X::Comp::AdHoc',
+                      :payload("Cannot resolve meta-object for $declarator")
                     ) if $declarator ne self.declarator;
                 }
             }
@@ -240,31 +238,25 @@ class RakuAST::Package
                 my $resolved := $resolver.resolve-name($name);
                 if $resolved {
                     unless $resolved.compile-time-value.HOW.archetypes.augmentable {
-                        self.add-sorry(
-                          $resolver.build-exception(
-                            'X::Syntax::Augment::Illegal',
-                            :package($name.canonicalize)
-                          )
+                        self.build-add-sorry($resolver,
+                          'X::Syntax::Augment::Illegal',
+                          :package($name.canonicalize)
                         );
                         $resolver.add-node-with-check-time-problems(self);
                     }
                     self.set-resolution($resolved);
                 }
                 else {
-                    self.add-sorry(
-                      $resolver.build-exception('X::Augment::NoSuchType',
-                        :package($name.canonicalize),
-                        :package-kind(self.parsed-declarator)
-                      )
+                    self.build-add-sorry($resolver, 'X::Augment::NoSuchType',
+                      :package($name.canonicalize),
+                      :package-kind(self.parsed-declarator)
                     );
                     $resolver.add-node-with-check-time-problems(self);
                 }
             }
             else {
-                self.add-sorry(
-                  $resolver.build-exception('X::Anon::Augment',
-                    :package-kind(self.parsed-declarator)
-                  )
+                self.build-add-sorry($resolver, 'X::Anon::Augment',
+                  :package-kind(self.parsed-declarator)
                 );
                 $resolver.add-node-with-check-time-problems(self);
             }
@@ -476,20 +468,17 @@ class RakuAST::Package
             for self.IMPL-UNWRAP-LIST($name.colonpairs) {
                 my $key := $_.key;
                 if $key ne 'ver' && $key ne 'api' && $key ne 'auth' {
-                    self.add-sorry(
-                      $resolver.build-exception(
-                        'X::Syntax::'
-                          ~ ($!augmented ?? 'Augment' !! 'Type')
-                          ~ '::Adverb',
-                        adverb => $key
-                      )
+                    self.build-add-sorry($resolver,
+                      'X::Syntax::'
+                        ~ ($!augmented ?? 'Augment' !! 'Type')
+                        ~ '::Adverb',
+                      :adverb($key)
                     );
                 }
                 elsif $!augmented && $key eq 'auth' {
-                    self.add-sorry(
-                      $resolver.build-exception('X::Syntax::Augment::Adverb',
-                        adverb => $key
-                      )
+                    self.build-add-sorry($resolver,
+                      'X::Syntax::Augment::Adverb',
+                      :adverb($key)
                     )
                 }
             }
@@ -505,10 +494,8 @@ class RakuAST::Package
         self.add-install-worries;
 
         # Should be replaced by now
-        self.add-sorry(
-          $resolver.build-exception('X::Package::Stubbed',
-             :packages([$!name.canonicalize])
-          )
+        self.build-add-sorry($resolver, 'X::Package::Stubbed',
+           :packages([$!name.canonicalize])
         ) if $!is-stub
           && !$!stub-defused
           && !$!is-require-stub
@@ -516,10 +503,8 @@ class RakuAST::Package
           # No idea why roles are excempt
           && nqp::not_i(nqp::istype(self,RakuAST::Role));
 
-        self.add-sorry(
-          $resolver.build-exception('X::TooLateForREPR',
-            :type(self.stubbed-meta-object)
-          )
+        self.build-add-sorry($resolver,'X::TooLateForREPR',
+          :type(self.stubbed-meta-object)
         ) if self.is-resolved && $!repr;
 
         self.IMPL-CHECK-DECLARATIONS($resolver, $context);

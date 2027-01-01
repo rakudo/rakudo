@@ -183,11 +183,9 @@ class RakuAST::Doc::Block
       RakuAST::IMPL::QASTContext $context
     ) {
         my $failed := self.literalize-config;
-        if nqp::eqaddr($failed,RakuAST::Node::CannotLiteralize) {
-            self.add-sorry:
-              $resolver.build-exception: 'X::AdHoc',
-                payload => "'$failed' is not constant in configuration";
-        }
+        self.build-add-sorry($resolver,'X::AdHoc',
+          :payload("'$failed' is not constant in configuration")
+        ) if nqp::eqaddr($failed,RakuAST::Node::CannotLiteralize);
 
         # in an outermost block
         unless $*INNER-BLOCK {

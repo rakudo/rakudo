@@ -160,7 +160,7 @@ class RakuAST::VarDeclaration::Constant
         self.add-trait-sorries;
 
         my $sigil := self.sigil;
-        self.add-sorry: $resolver.build-exception('X::ParametricConstant')
+        self.build-add-sorry($resolver,'X::ParametricConstant')
           if $!type && ($sigil eq '@' || $sigil eq '%' || $sigil eq '&');
 
         my $type := self.get-implicit-lookups[0];
@@ -169,12 +169,10 @@ class RakuAST::VarDeclaration::Constant
           && !nqp::objprimspec($type.meta-object) {
             unless nqp::istype($!value, $type.meta-object) {
                 my $name := $!name || '<anon>';
-                self.add-sorry(
-                  $resolver.build-exception('X::Comp::TypeCheck',
-                    operation => "constant declaration of $name",
-                    expected  => $type.meta-object,
-                    got       => $!value
-                  )
+                self.build-add-sorry($resolver,'X::Comp::TypeCheck',
+                  :operation("constant declaration of $name"),
+                  :expected($type.meta-object),
+                  :got($!value)
                 );
                 return False;
             }

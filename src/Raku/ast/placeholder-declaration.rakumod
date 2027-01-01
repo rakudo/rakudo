@@ -40,8 +40,9 @@ class RakuAST::VarDeclaration::Placeholder
         if $resolver.IMPL-HEREDOC-SCOPE-CLOSED($owner)
           && !(self.lexical-name eq '%_' && ($method || $owner.IMPL-IS-IN-METHOD)) {
             nqp::bindattr_i(self, RakuAST::VarDeclaration::Placeholder, '$!refused', 1);
-            self.add-sorry: $resolver.build-exception: 'X::Placeholder::Mainline',
-              placeholder => self.declared-name;
+            self.build-add-sorry($resolver, 'X::Placeholder::Mainline',
+              :placeholder(self.declared-name)
+            );
             return Nil;
         }
         if $owner {
@@ -66,13 +67,15 @@ class RakuAST::VarDeclaration::Placeholder
             if nqp::istype($block, RakuAST::Block) && !$block.may-have-signature
                 && !($lexical-name eq '%_' && $method)
             {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Placeholder::Block', placeholder => $name;
+                self.build-add-sorry($resolver, 'X::Placeholder::Block',
+                  :placeholder($name)
+                );
                 return False;
             }
             elsif nqp::istype($block, RakuAST::Method::Initializer) {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Placeholder::Attribute', placeholder => $name;
+                self.build-add-sorry($resolver, 'X::Placeholder::Attribute',
+                  :placeholder($name)
+                );
                 return False;
             }
             else {
@@ -84,23 +87,24 @@ class RakuAST::VarDeclaration::Placeholder
                     if $name eq '@_' || $name eq '%_' {
                         return True if $signature.IMPL-HAS-PARAMETER($name) || $name eq '%_' && $method;
                     }
-                    self.add-sorry:
-                      $resolver.build-exception: 'X::Signature::Placeholder',
-                        precursor   => 1,
-                        placeholder => $name;
+                    self.build-add-sorry($resolver, 'X::Signature::Placeholder',
+                      :precursor(1),
+                      :placeholder($name)
+                    );
                     return False;
                 }
                 elsif nqp::istype($block, RakuAST::Method) && $lexical-name ne '%_' {
-                    self.add-sorry:
-                        $resolver.build-exception: 'X::AdHoc', :payload(
-                            "Placeholder variables (eg. $name) cannot be used in a method.\nPlease specify an explicit signature, like {$method.declarator} {$method.name.canonicalize} ($lexical-name) \{ ... \}");
+                    self.build-add-sorry($resolver, 'X::AdHoc',
+                      :payload("Placeholder variables (eg. $name) cannot be used in a method.\nPlease specify an explicit signature, like {$method.declarator} {$method.name.canonicalize} ($lexical-name) \{ ... \}")
+                    );
                     return False
                 }
             }
         }
         else {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Placeholder::Mainline', placeholder => $name;
+            self.build-add-sorry($resolver, 'X::Placeholder::Mainline',
+              :placeholder($name)
+            );
             return False;
         }
         True
@@ -182,10 +186,9 @@ class RakuAST::VarDeclaration::Placeholder::Positional
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $name := self.declared-name;
 
-        if nqp::chars($name) == 3 && nqp::substr($name, 2, 1) ~~ /^<[A..Z]>$/ {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Syntax::Perl5Var', :$name;
-        }
+        self.build-add-sorry($resolver, 'X::Syntax::Perl5Var', :$name)
+          if nqp::chars($name) == 3
+          && nqp::substr($name,2,1) ~~ /^<[A..Z]>$/;
 
         nqp::findmethod(RakuAST::VarDeclaration::Placeholder, 'PERFORM-CHECK')(self, $resolver, $context);
     }

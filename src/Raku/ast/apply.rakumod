@@ -62,9 +62,7 @@ role RakuAST::WhateverApplicable
         if self.IMPL-SHOULD-PRIME {
             my $args := self.IMPL-REPLACE-PRIME-OPERANDS;
             $!hyperwhatever && nqp::elems($args) > 1
-              ?? self.add-sorry(
-                   $resolver.build-exception('X::HyperWhatever::Multiple')
-                 )
+              ?? self.build-add-sorry($resolver,'X::HyperWhatever::Multiple')
               !! self.IMPL-PRIME($args).to-begin-time($resolver, $context)
         }
     }
@@ -362,11 +360,9 @@ class RakuAST::ApplyInfix
         $base := $base.infix.IMPL-UNBRACKETED
           while nqp::istype($base,RakuAST::MetaInfix);
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Adverb',
-            :what('&infix'
-                    ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($base.operator)
-                 )
+        self.build-add-sorry($resolver,'X::Syntax::Adverb',
+          :what(
+            '&infix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($base.operator)
           )
         ) if nqp::elems(self.colonpairs)
           && nqp::istype($base,RakuAST::Infix)
@@ -483,17 +479,15 @@ class RakuAST::ApplyInfix
 
                         my $value := $right.compile-time-value;
 
-                        self.add-sorry(
-                          $resolver.build-exception(
-                            'X::Syntax::Number::LiteralType',
-                            :vartype($type),
-                            :$value,
-                            :varname(nqp::istype($left,RakuAST::Var::Lexical)
-                               ?? $left.name
-                               !! ''
-                            ),
-                            :native($primspec)
-                          )
+                        self.build-add-sorry($resolver,
+                          'X::Syntax::Number::LiteralType',
+                          :vartype($type),
+                          :$value,
+                          :varname(nqp::istype($left,RakuAST::Var::Lexical)
+                             ?? $left.name
+                             !! ''
+                          ),
+                          :native($primspec)
                         ) if !nqp::istype($value,$type)
                           && nqp::istype(
                                $type,
@@ -502,10 +496,8 @@ class RakuAST::ApplyInfix
                     }
                 }
 
-                self.add-sorry(
-                  $resolver.build-exception('X::Assignment::RO::Comp',
-                    :variable($left.name)
-                  )
+                self.build-add-sorry($resolver,'X::Assignment::RO::Comp',
+                  :variable($left.name)
                 ) if nqp::istype($left,RakuAST::Var::Lexical)
                   && $left.is-resolved
                   && nqp::istype(
@@ -742,11 +734,9 @@ class RakuAST::ApplyListInfix
     ) {
         my $infix := $!infix.IMPL-UNBRACKETED;
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Adverb',
-            :what('&infix'
-                     ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
-                 )
+        self.build-add-sorry($resolver,'X::Syntax::Adverb',
+          :what(
+            '&infix' ~ RakuAST::Resolver.IMPL-CANONICALIZE-PAIR($infix.operator)
           )
         ) if nqp::elems($!adverbs)
           && nqp::istype($infix,RakuAST::Infix)
@@ -766,14 +756,12 @@ class RakuAST::ApplyListInfix
             for self.IMPL-FEED-STAGES -> $stage {
                 if nqp::istype($stage,RakuAST::Var)
                   && $stage.sigil eq '&' {
-                    self.add-sorry(
-                      $resolver.build-exception('X::AdHoc',
-                        :payload(
-                          "A feed may not sink values into a code object.\n"
-                            ~ "Did you mean a call like '"
-                            ~ self.IMPL-FEED-CODE-OBJECT-NAME($stage)
-                            ~ "()' instead?"
-                        )
+                    self.build-add-sorry($resolver,'X::AdHoc',
+                      :payload(
+                        "A feed may not sink values into a code object.\n"
+                          ~ "Did you mean a call like '"
+                          ~ self.IMPL-FEED-CODE-OBJECT-NAME($stage)
+                          ~ "()' instead?"
                       )
                     );
                 }
@@ -789,9 +777,7 @@ class RakuAST::ApplyListInfix
                       ?? "Cannot feed into shaped arrays, as one cannot '.append' to them."
                       !! "Only routine calls or variables that can '.append' may appear on either side\nof feed operators.";
 
-                    self.add-sorry(
-                      $resolver.build-exception('X::AdHoc', :$payload)
-                    );
+                    self.build-add-sorry($resolver, 'X::AdHoc', :$payload);
                 }
             }
         }

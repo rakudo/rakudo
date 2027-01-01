@@ -283,15 +283,14 @@ class RakuAST::VarDeclaration::Signature
             if $param.where
               && nqp::istype($param.target,RakuAST::ParameterTarget::Var)
               && (my $declaration := $param.target.declaration)
-              && !nqp::eqaddr($declaration.where,$param.where) {
-                self.add-sorry(
-                  $resolver.build-exception('X::AdHoc',
-                    payload => "Cannot constrain variable '"
-                      ~ $declaration.name
-                      ~ "' with a where clause after its declaration was built."
-                      ~ " Pass the constraint to RakuAST::Parameter.new"
+              && nqp::not_i(nqp::eqaddr($declaration.where,$param.where)) {
+                self.build-add-sorry($resolver, 'X::AdHoc',
+                  :payload("Cannot constrain variable '"
+                    ~ $declaration.name
+                    ~ "' with a where clause after its declaration was built."
+                    ~ " Pass the constraint to RakuAST::Parameter.new"
                   )
-                )
+                );
             }
         }
 
@@ -350,18 +349,17 @@ class RakuAST::VarDeclaration::Signature
 
         unless $initializer {
             if $sig-literal {
-                self.add-sorry($resolver.build-exception:
-                    'X::Syntax::Variable::SignatureWithoutInitializer');
+                self.build-add-sorry($resolver,
+                  'X::Syntax::Variable::SignatureWithoutInitializer'
+                );
             }
             else {
                 for self.IMPL-UNWRAP-LIST(self.signature.parameters) -> $param {
                     if nqp::istype(
                          $param.target,RakuAST::ParameterTarget::Term
                     ) {
-                        self.add-sorry(
-                          $resolver.build-exception(
-                            'X::Syntax::Term::MissingInitializer'
-                          )
+                        self.build-add-sorry($resolver,
+                          'X::Syntax::Term::MissingInitializer'
                         );
                         last;
                     }
@@ -369,18 +367,16 @@ class RakuAST::VarDeclaration::Signature
             }
         }
 
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Variable::SignatureAssignment')
+        self.build-add-sorry($resolver,
+          'X::Syntax::Variable::SignatureAssignment'
         ) if $sig-literal
           && nqp::istype($initializer,RakuAST::Initializer::Assign);
 
         # Attributes only exist once there is an instance, so a has
         # scoped list offers nothing to assign to.
         my str $scope := self.scope;
-        self.add-sorry(
-          $resolver.build-exception('X::AdHoc',
-            payload => "Cannot assign to a list of 'has' scoped declarations"
-          )
+        self.build-add-sorry($resolver, 'X::AdHoc',
+          :payload("Cannot assign to a list of 'has' scoped declarations")
         ) if ($scope eq 'has' || $scope eq 'HAS')
           && nqp::isconcrete($initializer)
           && !$initializer.is-binding;

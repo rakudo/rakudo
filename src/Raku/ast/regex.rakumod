@@ -1473,10 +1473,8 @@ class RakuAST::Regex::Block
       RakuAST::IMPL::QASTContext $context
     ) {
         $!block.body.statement-list.visit-children(-> $statement {
-            self.add-sorry(
-              $resolver.build-exception('X::Attribute::Regex',
-                :symbol($statement.expression.name)
-              )
+            self.build-add-sorry($resolver, 'X::Attribute::Regex',
+              :symbol($statement.expression.name)
             ) if nqp::istype($statement,RakuAST::Statement::Expression)
                 && nqp::istype($statement.expression,RakuAST::Var::Attribute)
         });
@@ -1521,10 +1519,8 @@ class RakuAST::Regex::Interpolation
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        self.add-sorry(
-          $resolver.build-exception('X::Attribute::Regex',
-            :symbol($!var.name)
-          )
+        self.build-add-sorry($resolver, 'X::Attribute::Regex',
+          :symbol($!var.name)
         ) if nqp::istype($!var,RakuAST::Var::Attribute);
     }
 
@@ -2068,10 +2064,8 @@ class RakuAST::Regex::Assertion::InterpolatedVar
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        self.add-sorry(
-          $resolver.build-exception('X::Attribute::Regex',
-            :symbol($!var.name)
-          )
+        self.build-add-sorry($resolver, 'X::Attribute::Regex',
+          :symbol($!var.name)
         ) if nqp::istype($!var,RakuAST::Var::Attribute);
     }
 
@@ -2379,10 +2373,8 @@ class RakuAST::Regex::CharClassElement::Enumeration
     ) {
         if nqp::elems($!elements) {
             for $!elements {
-                self.add-sorry(
-                  $resolver.build-exception('X::AdHoc',
-                    :payload("Character classes can only be built with RakuAST::Regex::CharClassEnumerationElement objects,\n not with " ~ $_.HOW.name($_) ~ " elements")
-                  )
+                self.build-add-sorry($resolver, 'X::AdHoc',
+                  :payload("Character classes can only be built with RakuAST::Regex::CharClassEnumerationElement objects,\n not with " ~ $_.HOW.name($_) ~ " elements")
                 ) unless nqp::istype(
                            $_,RakuAST::Regex::CharClassEnumerationElement
                          );
@@ -2688,8 +2680,7 @@ class RakuAST::Regex::QuantifiedAtom
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Regex::NonQuantifiable')
+        self.build-add-sorry($resolver, 'X::Syntax::Regex::NonQuantifiable'
         ) unless $!atom.quantifiable;
     }
 
@@ -2838,10 +2829,8 @@ class RakuAST::Regex::Quantifier::Range
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        self.add-sorry(
-          $resolver.build-exception('X::Syntax::Regex::QuantifierValue',
-            :empty-range
-          )
+        self.build-add-sorry($resolver, 'X::Syntax::Regex::QuantifierValue',
+          :empty-range
         ) if nqp::defined($!max)
           && nqp::islt_i(
                ($!max - ($!excludes-max ?? 1 !! 0)),

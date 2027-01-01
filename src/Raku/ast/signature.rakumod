@@ -2998,28 +2998,38 @@ class RakuAST::Parameter::Slurpy {
     # So just return the type object as if .new was never called.
     method new() { self }
 
-    method IMPL-FLAGS(str $sigil) {
-        # Not slurpy, so no flags
-        0
-    }
+    # Not slurpy, so no flags
+    method IMPL-FLAGS(str $sigil) { 0 }
 
-    method IMPL-TRANSFORM-PARAM-QAST(RakuAST::IMPL::QASTContext $context,
-            Mu $param-qast, Mu $temp-qast, str $sigil, int $flags, @prepend, :$discard) {
+    method IMPL-TRANSFORM-PARAM-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $param-qast,
+                              Mu  $temp-qast,
+                             str  $sigil,
+                             int  $flags,
+                                  @prepend,
+                                 :$discard
+    ) {
         # Not slurply, so nothing to do
         $param-qast
     }
 
-    method IMPL-QAST-LISTY-SLURP(Mu $param-qast, Mu $temp-qast, List $type, str $method) {
+    method IMPL-QAST-LISTY-SLURP(
+        Mu $param-qast,
+        Mu $temp-qast,
+      List $type,
+       str $method
+    ) {
         $param-qast.slurpy(1);
-        $param-qast.push(QAST::Op.new(
-            :op('bind'),
+        $param-qast.push(
+          QAST::Op.new(:op<bind>,
             $temp-qast,
-            QAST::Op.new(
-                :op('callmethod'), :name($method),
-                QAST::WVal.new( :value($type) ),
-                $temp-qast
+            QAST::Op.new(:op<callmethod>, :name($method),
+              QAST::WVal.new(:value($type)),
+              $temp-qast
             )
-        ));
+          )
+        );
     }
 }
 
@@ -3028,42 +3038,58 @@ class RakuAST::Parameter::Slurpy::Flattened
   is RakuAST::Parameter::Slurpy
 {
     method IMPL-FLAGS(str $sigil) {
-        $sigil eq '@' ?? nqp::const::SIG_ELEM_SLURPY_POS !!
-        $sigil eq '%' ?? nqp::const::SIG_ELEM_SLURPY_NAMED !!
-                         0
+        $sigil eq '@'
+          ?? nqp::const::SIG_ELEM_SLURPY_POS
+          !! $sigil eq '%'
+            ?? nqp::const::SIG_ELEM_SLURPY_NAMED
+            !!  0
     }
 
-    method IMPL-TRANSFORM-PARAM-QAST(RakuAST::IMPL::QASTContext $context,
-            Mu $param-qast, Mu $temp-qast, str $sigil, int $flags, @prepend, :$discard) {
+    method IMPL-TRANSFORM-PARAM-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $param-qast,
+                              Mu  $temp-qast,
+                             str  $sigil,
+                             int  $flags,
+                                  @prepend,
+                                 :$discard
+    ) {
         my int $is-rw := $flags +& nqp::const::SIG_ELEM_IS_RW;
         my int $is-raw := $flags +& nqp::const::SIG_ELEM_IS_RAW;
 
         if $sigil eq '@' {
-            self.IMPL-QAST-LISTY-SLURP($param-qast, $temp-qast, $is-rw || $is-raw ?? List !! Array, 'from-slurpy-flat');
+            self.IMPL-QAST-LISTY-SLURP(
+              $param-qast,
+              $temp-qast,
+              $is-rw || $is-raw
+                ?? List
+                !! Array,
+              'from-slurpy-flat'
+            );
         }
         elsif $sigil eq '%' {
             $param-qast.slurpy(1);
             $param-qast.named(1);
-            $param-qast.push(QAST::Op.new(
-                :op('bind'),
+            $param-qast.push(
+              QAST::Op.new(:op<bind>,
                 $temp-qast,
-                QAST::Op.new(
-                    :op('p6bindattrinvres'),
-                    QAST::Op.new(
-                        :op('create'),
-                        QAST::WVal.new( :value(Hash) )
-                    ),
-                    QAST::WVal.new( :value(Map) ),
-                    QAST::SVal.new( :value('$!storage') ),
-                    $temp-qast
+                QAST::Op.new(:op<p6bindattrinvres>,
+                  QAST::Op.new(:op<create>,
+                    QAST::WVal.new(:value(Hash))
+                  ),
+                  QAST::WVal.new(:value(Map)),
+                  QAST::SVal.new(:value('$!storage')),
+                  $temp-qast
                 )
-            )) unless $discard;
+              )
+            ) unless $discard;
         }
+
+        # Slurpiness on scalar and callable parameters does not actually have
+        # any effect. That this is allowed is probably from some early design
+        # and should have been forbidden, but there are spec tests that use
+        # this syntax.
         elsif $sigil eq '$' || $sigil eq '&' {
-            # Slurpiness on scalar and callable parameters does not actually have
-            # any effect. That this is allowed is probably from some early design
-            # and should have been forbidden, but there are spec tests that use
-            # this syntax.
         }
         else {
             nqp::die("Parameter * quantifier not applicable to sigil '$sigil'");
@@ -3076,19 +3102,32 @@ class RakuAST::Parameter::Slurpy::Unflattened
   is RakuAST::Parameter::Slurpy
 {
     method IMPL-FLAGS(str $sigil) {
-        $sigil eq '@' ?? nqp::const::SIG_ELEM_SLURPY_LOL !! 0
+        $sigil eq '@'
+          ?? nqp::const::SIG_ELEM_SLURPY_LOL
+          !! 0
     }
 
-    method IMPL-TRANSFORM-PARAM-QAST(RakuAST::IMPL::QASTContext $context,
-            Mu $param-qast, Mu $temp-qast, str $sigil, int $flags, @prepend, :$discard) {
+    method IMPL-TRANSFORM-PARAM-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $param-qast,
+                              Mu  $temp-qast,
+                             str  $sigil,
+                             int  $flags,
+                                  @prepend,
+                                 :$discard
+    ) {
         my int $is-rw := $flags +& nqp::const::SIG_ELEM_IS_RW;
         my int $is-raw := $flags +& nqp::const::SIG_ELEM_IS_RAW;
-        if $sigil eq '@' {
-            self.IMPL-QAST-LISTY-SLURP($param-qast, $temp-qast, $is-rw || $is-raw ?? List !! Array, 'from-slurpy');
-        }
-        else {
-            nqp::die("Parameter ** quantifier not applicable to sigil '$sigil'");
-        }
+        $sigil eq '@'
+          ?? self.IMPL-QAST-LISTY-SLURP(
+               $param-qast,
+               $temp-qast,
+               $is-rw || $is-raw ?? List !! Array,
+               'from-slurpy'
+             )
+          !! nqp::die(
+               "Parameter ** quantifier not applicable to sigil '$sigil'"
+             )
     }
 }
 
@@ -3102,16 +3141,25 @@ class RakuAST::Parameter::Slurpy::SingleArgument
           !! 0
     }
 
-    method IMPL-TRANSFORM-PARAM-QAST(RakuAST::IMPL::QASTContext $context,
-            Mu $param-qast, Mu $temp-qast, str $sigil, int $flags, @prepend, :$discard) {
+    method IMPL-TRANSFORM-PARAM-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu  $param-qast,
+                              Mu  $temp-qast,
+                             str  $sigil,
+                             int  $flags,
+                                  @prepend,
+                                 :$discard
+    ) {
         my int $is-rw := $flags +& nqp::const::SIG_ELEM_IS_RW;
         my int $is-raw := $flags +& nqp::const::SIG_ELEM_IS_RAW;
-        if $sigil eq '@' || $sigil eq '' {
-            self.IMPL-QAST-LISTY-SLURP($param-qast, $temp-qast, $is-rw || $is-raw ?? List !! Array, 'from-slurpy-onearg');
-        }
-        else {
-            nqp::die("Parameter + quantifier not applicable to sigil '$sigil'");
-        }
+
+        $sigil eq '@' || $sigil eq ''
+          ?? self.IMPL-QAST-LISTY-SLURP(
+               $param-qast,
+               $temp-qast, $is-rw || $is-raw ?? List !! Array,
+               'from-slurpy-onearg'
+             )
+          !! nqp::die("Parameter + quantifier not applicable to sigil '$sigil'")
     }
 }
 
@@ -3120,37 +3168,45 @@ class RakuAST::Parameter::Slurpy::Capture
   is RakuAST::Parameter::Slurpy
 {
     method IMPL-FLAGS(str $sigil) {
-        nqp::const::SIG_ELEM_IS_CAPTURE + nqp::const::SIG_ELEM_IS_RAW
+        nqp::const::SIG_ELEM_IS_CAPTURE +| nqp::const::SIG_ELEM_IS_RAW
     }
 
-    method IMPL-TRANSFORM-PARAM-QAST(RakuAST::IMPL::QASTContext $context,
-            Mu $param-qast, Mu $temp-qast, str $sigil, int $flags, @prepend, :$discard) {
+    method IMPL-TRANSFORM-PARAM-QAST(
+      RakuAST::IMPL::QASTContext $context,
+                              Mu $param-qast,
+                              Mu $temp-qast,
+                             str $sigil,
+                             int $flags,
+                                 @prepend,
+                                 :$discard
+    ) {
         # Sneak in a slurpy hash parameter too.
         $param-qast.slurpy(1);
-        my $hash-param-name := $temp-qast.name ~ '_hash';
-        @prepend.push(QAST::Var.new(
-            :name($hash-param-name), :scope('local'), :decl('param'),
+        my str $name := $temp-qast.name ~ '_hash';
+        @prepend.push(
+          QAST::Var.new(:$name, :scope<local>, :decl<param>,
             :slurpy(1), :named(1)
-        ));
+          )
+        );
 
         # Build a capture object.
-        my $capture-wval := QAST::WVal.new( :value(Capture) );
-        $param-qast.push(QAST::Op.new(
-            :op('bind'),
+        my $capture-wval := QAST::WVal.new(:value(Capture));
+        $param-qast.push(
+          QAST::Op.new(:op<bind>,
             $temp-qast,
-            QAST::Op.new(
-                :op('p6bindattrinvres'),
-                QAST::Op.new(
-                    :op('p6bindattrinvres'),
-                    QAST::Op.new( :op('create'), $capture-wval ),
-                    $capture-wval,
-                    QAST::SVal.new( :value('@!list') ),
-                    $temp-qast
-                ),
+            QAST::Op.new(:op<p6bindattrinvres>,
+              QAST::Op.new(:op<p6bindattrinvres>,
+                QAST::Op.new(:op<create>, $capture-wval),
                 $capture-wval,
-                QAST::SVal.new( :value('%!hash') ),
-                QAST::Var.new( :name($hash-param-name), :scope('local') )
-            )));
+                QAST::SVal.new(:value('@!list')),
+                $temp-qast
+              ),
+              $capture-wval,
+              QAST::SVal.new(:value('%!hash')),
+              QAST::Var.new(:$name, :scope<local>)
+            )
+          )
+        )
     }
 }
 
@@ -3162,17 +3218,14 @@ class RakuAST::ParameterDefaultThunk
 
     method new(RakuAST::Parameter $parameter) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ParameterDefaultThunk, '$!parameter', $parameter);
+        nqp::bindattr($obj,RakuAST::ParameterDefaultThunk,
+          '$!parameter',$parameter
+        );
         $obj
     }
 
-    method thunk-kind() {
-        'Parameter default'
-    }
-
-    method thunk-details() {
-        ''
-    }
+    method thunk-kind() { 'Parameter default' }
+    method thunk-details() { '' }
 
     # The parameter binds a compile time value in place of its default's thunk.
     method IMPL-USER-TAKES-VALUE() { 1 }
@@ -3180,14 +3233,22 @@ class RakuAST::ParameterDefaultThunk
     method IMPL-REBUILD-ELIGIBLE() { 1 }
 
     # Its stub compiles it around the default it holds.
-    method IMPL-QAST-BLOCK-AHEAD-OF-UNIT(RakuAST::Resolver $resolver,
-            RakuAST::IMPL::QASTContext $context, str :$blocktype,
-            RakuAST::Expression :$expression) {
-        nqp::findmethod(RakuAST::ExpressionThunk, 'IMPL-QAST-BLOCK-AHEAD-OF-UNIT')(self,
-          $resolver, $context, :$blocktype, :expression($expression // $!parameter.default))
+    method IMPL-QAST-BLOCK-AHEAD-OF-UNIT(
+               RakuAST::Resolver  $resolver,
+      RakuAST::IMPL::QASTContext  $context,
+                             str :$blocktype,
+             RakuAST::Expression :$expression
+    ) {
+        nqp::findmethod(
+          RakuAST::ExpressionThunk,'IMPL-QAST-BLOCK-AHEAD-OF-UNIT'
+        )(self, $resolver, $context, :$blocktype,
+          :expression($expression // $!parameter.default)
+         )
     }
 
     method IMPL-THUNK-META-OBJECT-PRODUCED(Mu $code) {
-        nqp::bindattr($!parameter.meta-object, Parameter, '$!default_value', $code);
+        nqp::bindattr($!parameter.meta-object,Parameter,
+          '$!default_value',$code
+        );
     }
 }

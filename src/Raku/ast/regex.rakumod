@@ -2381,10 +2381,8 @@ class RakuAST::Regex::CharClassElement::Enumeration
             }
         }
         else {
-            self.add-worry(
-              $resolver.build-exception('X::AdHoc',
-                :payload("Character classes without elements will never match")
-              )
+            self.build-add-worry($resolver, 'X::AdHoc',
+              :payload("Character classes without elements will never match")
             )
         }
     }

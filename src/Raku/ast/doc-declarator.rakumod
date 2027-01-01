@@ -105,8 +105,9 @@ class RakuAST::Doc::Declarator
             }
         }
         else {
-            self.add-worry: $resolver.build-exception:
-              'X::Syntax::Doc::Declarator::MissingDeclarand';
+            self.build-add-worry($resolver,
+              'X::Syntax::Doc::Declarator::MissingDeclarand'
+            )
         }
         True
     }

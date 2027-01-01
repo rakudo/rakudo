@@ -386,13 +386,11 @@ class RakuAST::ApplyInfix
             my str $operator := $infix.infix.operator;
             if $operator eq ',' || $operator eq 'xx' {
                 my str $sigil := (try $left.sigil) // '';
-                self.add-worry(
-                  $resolver.build-exception('X::AdHoc',
-                    :payload("Using $operator on a "
-                      ~ ($sigil eq '$' ?? 'scalar' !! 'array')
-                      ~ " is probably NOT what you want, as it will create\n"
-                      ~ "a self-referential structure with little meaning"
-                    )
+                self.build-add-worry($resolver, 'X::AdHoc',
+                  :payload("Using $operator on a "
+                    ~ ($sigil eq '$' ?? 'scalar' !! 'array')
+                    ~ " is probably NOT what you want, as it will create\n"
+                    ~ "a self-referential structure with little meaning"
                   )
                 ) if $sigil eq '$' || $sigil eq '@';
             }
@@ -405,19 +403,17 @@ class RakuAST::ApplyInfix
                 my str $operator := $left.prefix.operator;
 
                 if $operator eq '|' {
-                    self.add-worry(
-                      $resolver.build-exception('X::Worry::Precedence::Range',
-                        :action("apply a Slip flattener to"),
-                        :precursor(1)
-                      )
+                    self.build-add-worry($resolver,
+                      'X::Worry::Precedence::Range',
+                      :action("apply a Slip flattener to"),
+                      :precursor(1)
                     );
                 }
                 elsif $operator eq '~' {
-                    self.add-worry(
-                      $resolver.build-exception('X::Worry::Precedence::Range',
-                        :action<stringify>,
-                        :precursor(1)
-                      )
+                    self.build-add-worry($resolver,
+                      'X::Worry::Precedence::Range',
+                      :action<stringify>,
+                      :precursor(1)
                     )
                 }
             }
@@ -432,8 +428,8 @@ class RakuAST::ApplyInfix
                 self.add-sorry($left.build-bind-exception($resolver));
             }
             elsif $operator eq '~~' && $left.IMPL-PRIMED {
-                self.add-worry(
-                  $resolver.build-exception('X::WhateverCode::SmartMatch::LHS')
+                self.build-add-worry($resolver,
+                  'X::WhateverCode::SmartMatch::LHS'
                 );
             }
 
@@ -442,19 +438,17 @@ class RakuAST::ApplyInfix
                 my str $operator := $left.prefix.operator;
 
                 if $operator eq '|' {
-                    self.add-worry(
-                      $resolver.build-exception('X::Worry::Precedence::Range',
-                        :action("apply a Slip flattener to"),
-                        :precursor(1)
-                      )
+                    self.build-add-worry($resolver,
+                      'X::Worry::Precedence::Range',
+                      :action("apply a Slip flattener to"),
+                      :precursor(1)
                     );
                 }
                 elsif $operator eq '~' {
-                    self.add-worry(
-                      $resolver.build-exception('X::Worry::Precedence::Range',
-                        :action<stringify>,
-                        :precursor(1)
-                      )
+                    self.build-add-worry($resolver,
+                      'X::Worry::Precedence::Range',
+                      :action<stringify>,
+                      :precursor(1)
                     );
                 }
             }

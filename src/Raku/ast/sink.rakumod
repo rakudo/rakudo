@@ -65,10 +65,8 @@ role RakuAST::Sinkable {
     method needs-sink-call() { False }
 
     method add-sunk-worry(RakuAST::Resolver $resolver, $what) {
-        self.add-worry(
-          $resolver.build-exception('X::AdHoc',
-            :payload("Useless use of $what in sink context")
-          )
+        self.build-add-worry($resolver, 'X::AdHoc',
+          :payload("Useless use of $what in sink context")
         );
     }
 }

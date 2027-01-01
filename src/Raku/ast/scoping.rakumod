@@ -629,11 +629,9 @@ role RakuAST::LexicalScope
                     else {
                         # It will be two worries for var declaration,
                         # so skip one, not sure about others.
-                        self.add-worry(
-                          $resolver.build-exception('X::Redeclaration',
-                            :symbol($_.declaration-name),
-                            :what($_.declaration-kind)
-                          )
+                        self.build-add-worry($resolver, 'X::Redeclaration',
+                          :symbol($_.declaration-name),
+                          :what($_.declaration-kind)
                         ) unless nqp::istype($_,RakuAST::VarDeclaration);
                     }
                 }

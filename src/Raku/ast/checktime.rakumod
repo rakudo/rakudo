@@ -50,6 +50,13 @@ role RakuAST::CheckTime {
         Nil
     }
 
+    # Build exception with given resolver and args, and add as a rwsorry
+    method build-add-worry($resolver, Str $type-name, *%opts) {
+        self.add-worry(
+          $resolver.build-exception($type-name, |%opts)
+        )
+    }
+
     # Add a worry check-time problem (which will produce a potential
     # difficulties output in the compiler).
     method add-worry(Any $exception) {

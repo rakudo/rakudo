@@ -4918,11 +4918,11 @@ class RakuAST::Sub
                     %args<filename>   := $origin-match.file;
                     %args<line> := $origin-match.line
                 }
-                self.add-worry: $resolver.build-exception:
-                        'X::Redeclaration::Multi',
-                        :symbol(self.name.canonicalize),
-                        :ambiguous(@seen-accepts),
-                        |%args;
+                self.build-add-worry($resolver, 'X::Redeclaration::Multi',
+                  :symbol(self.name.canonicalize),
+                  :ambiguous(@seen-accepts),
+                  |%args
+                )
             }
         }
     }
@@ -5273,18 +5273,14 @@ class RakuAST::Methodish
                 }
             }
             elsif $scope eq 'has' {
-                self.add-worry(
-                  $resolver.build-exception('X::Useless::Declaration',
-                    :$name, :where("a " ~ $package.parsed-declarator)
-                  )
+                self.build-add-worry($resolver, 'X::Useless::Declaration',
+                  :$name, :where("a " ~ $package.parsed-declarator)
                 );
             }
         }
         elsif $scope eq 'has' {
-            self.add-worry(
-              $resolver.build-exception('X::Useless::Declaration',
-                :$name, :where<the mainline>
-              )
+            self.build-add-worry($resolver, 'X::Useless::Declaration',
+              :$name, :where('the mainline')
             );
         }
     }

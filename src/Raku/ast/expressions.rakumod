@@ -45,7 +45,7 @@ class RakuAST::Expression
         my $payload := "Useless use of $what in sink context";
         $payload := $payload ~ " (use Nil instead to suppress this warning)"
           if $!okifnil;
-        self.add-worry: $resolver.build-exception: 'X::AdHoc', :$payload;
+        self.build-add-worry($resolver, 'X::AdHoc', :$payload);
     }
 
     method dump-extras(int $indent) {

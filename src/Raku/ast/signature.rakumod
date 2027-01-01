@@ -2302,74 +2302,82 @@ class RakuAST::Parameter
                 # hllize(decont(...)) around it, which the code generator
                 # can only satisfy by boxing the native first.
                 my $value := !$is-generic && !$is-coercive && $primspec
-                    ?? $temp-qast-var
-                    !! $get-decont-var() // QAST::Op.new(:op('decont'), $temp-qast-var);
+                  ?? $temp-qast-var
+                  !! $get-decont-var()
+                       // QAST::Op.new(:op<decont>, $temp-qast-var);
 
                 my $wrap := $flags +& nqp::const::SIG_ELEM_IS_COPY;
                 unless $wrap {
-                    my $Iterable := self.get-implicit-lookups[2].resolved-value;
+                    my $Iterable := nqp::atpos(
+                      self.get-implicit-lookups,2
+                    ).resolved-value;
+
                     if $is-coercive {
-                        my $coercion_type := $param-type.HOW.wrappee($param-type, :coercion);
-                        my $coerce_nom := $coercion_type.HOW.nominal_target($coercion_type);
-                        $wrap := nqp::istype($coerce_nom, $Iterable) || nqp::istype($Iterable, $coerce_nom);
+                        my $coercion_type :=
+                          $param-type.HOW.wrappee($param-type, :coercion);
+                        my $coerce_nom :=
+                          $coercion_type.HOW.nominal_target($coercion_type);
+                        $wrap := nqp::istype($coerce_nom,$Iterable)
+                          || nqp::istype($Iterable,$coerce_nom);
                     }
                     else {
-                        $wrap := nqp::istype($nominal-type, $Iterable) || nqp::istype($Iterable, $nominal-type);
+                        $wrap := nqp::istype($nominal-type,$Iterable)
+                          || nqp::istype($Iterable,$nominal-type);
                     }
 
                 }
 
                 if $wrap {
-                    my $sigil := $!target.sigil;
+                    my str $sigil := $!target.sigil;
                     if (my $is-array := $sigil eq '@') || $sigil eq '%' {
-                        my $copy-var := $name ~ '_copy';
+                        my $copy  := $name ~ '_copy';
                         $qast.push(
-                            QAST::Op.new( :op<bind>,
-                                QAST::Var.new( :name($copy-var), :scope<local>, :decl<var> ),
-                                QAST::Op.new( :op<create>,
-                                    QAST::WVal.new( :value($is-array ?? Array !! Hash) )
-                                )
+                          QAST::Op.new(:op<bind>,
+                            QAST::Var.new(:name($copy), :scope<local>,
+                              :decl<var>
+                            ),
+                            QAST::Op.new(:op<create>,
+                              QAST::WVal.new(:value($is-array ?? Array !! Hash))
                             )
+                          )
                         );
                         $qast.push(
-                            QAST::Op.new( :op<callmethod>, :name<STORE>,
-                                QAST::Var.new( :name($copy-var), :scope<local> ),
-                                $value
-                            )
+                          QAST::Op.new(:op<callmethod>, :name<STORE>,
+                            QAST::Var.new(:name($copy), :scope<local>),
+                            $value
+                          )
                         );
-                        $value := QAST::Var.new( :name($copy-var), :scope<local> );
+                        $value := QAST::Var.new(:name($copy), :scope<local>);
                     }
                     else {
                         if $container_descriptor {
-                            my $descriptor-qast := QAST::WVal.new(:value($container_descriptor));
+                            my $descriptor-qast :=
+                              QAST::WVal.new(:value($container_descriptor));
+
                             # A generic descriptor still carries the unresolved
                             # type variable and would reject every assignment
                             # into the container. Resolve it in the current
                             # frame, where type captures and role type
                             # environments are visible as lexicals.
-                            if $container_descriptor.is_generic {
-                                $descriptor-qast := QAST::Op.new(
-                                    :op<callmethod>, :name<instantiate_generic>,
-                                    $descriptor-qast,
-                                    QAST::Op.new( :op<ctx> )
-                                );
-                            }
-                            $value := QAST::Op.new(
-                                :op<p6scalarwithvalue>,
-                                $descriptor-qast,
-                                $value
+                            $descriptor-qast := QAST::Op.new(
+                              :op<callmethod>, :name<instantiate_generic>,
+                              $descriptor-qast,
+                              QAST::Op.new( :op<ctx> )
+                            ) if $container_descriptor.is_generic;
+
+                            $value := QAST::Op.new(:op<p6scalarwithvalue>,
+                              $descriptor-qast,
+                              $value
                             );
                         }
                         else {
-                            $value := QAST::Op.new(
-                                :op('p6bindattrinvres'),
-                                QAST::Op.new(
-                                    :op('create'),
-                                    QAST::WVal.new( :value(Scalar) )
-                                ),
-                                QAST::WVal.new( :value(Scalar) ),
-                                QAST::SVal.new( :value('$!value') ),
-                                $value
+                            $value := QAST::Op.new(:op<p6bindattrinvres>,
+                              QAST::Op.new(:op<create>,
+                                QAST::WVal.new(:value(Scalar))
+                              ),
+                              QAST::WVal.new(:value(Scalar)),
+                              QAST::SVal.new(:value('$!value')),
+                              $value
                             );
                         }
                     }
@@ -2384,83 +2392,90 @@ class RakuAST::Parameter
         }
 
         if $!signature-constraint {
-            my $var-qast := QAST::Var.new( :name($name), :scope('local') );
+            my $var-qast := QAST::Var.new(:$name, :scope<local>);
             my $var-decont := $get-decont-var();
-            my $sigc-name := QAST::Node.unique('__lowered_sig_constraint_');
+            my str $sigc-name := QAST::Node.unique('__lowered_sig_constraint_');
             my $sigc-var := QAST::Var.new( :name($sigc-name), :scope<local>);
             my $sigc-qast;
-            # Produce different code for generic/non-generic signatures because in the latter case instantiation
-            # code would be a waste of memory and performance.
-            if $!signature-constraint.meta-object.is_generic {
-                $sigc-qast := QAST::Op.new(
-                                :op<if>,
-                                QAST::Op.new(
-                                    :op<callmethod>,
-                                    :name<is_generic>,
-                                    QAST::Op.new(
-                                        :op<bind>,
-                                        QAST::Var.new( :name($sigc-name), :scope<local>, :decl<var>),
-                                        QAST::Op.new(
-                                            :op<getattr>,
-                                            $inst-param,
-                                            QAST::WVal.new(:value(Parameter)),
-                                            QAST::SVal.new(:value('$!signature_constraint'))))),
-                                QAST::Op.new(
-                                    :op<callmethod>,
-                                    :name<instantiate_generic>,
-                                    $sigc-var,
-                                    QAST::Op.new(
-                                        :op<ctxlexpad>,
-                                        QAST::Op.new(:op<ctx>))),
-                                $sigc-var );
-            }
-            else {
-                $sigc-qast := QAST::Op.new(
-                                :op<getattr>,
-                                $inst-param,
-                                QAST::WVal.new(:value(Parameter)),
-                                QAST::SVal.new(:value('$!signature_constraint')));
-            }
-            $qast.push(QAST::ParamTypeCheck.new(
-                QAST::Op.new(
-                    # If argument is a type object and is the same as parameter default then skip signature
-                    # matching. So far, this is the best way I know to determine if corresponding argument was
-                    # passed or not without inspecting the capture which is too slow.
-                    :op<unless>,
-                    QAST::Op.new(
-                        :op<if>,
-                        QAST::Op.new(
-                            :op<not_i>,
-                            QAST::Op.new( :op<isconcrete>, $var-decont )),
-                        QAST::Op.new(:op<eqaddr>, $var-decont, QAST::WVal.new(:value(self.IMPL-NOMINAL-TYPE)))),
-                    # If argument is concrete or is not parameter's default type then try signature matching
-                    QAST::Op.new(
-                        :op<if>,
-                        QAST::Op.new(:op<can>, $var-qast, QAST::SVal.new(:value<signature>)),
-                        QAST::Op.new(
-                            :op<callmethod>,
-                            :name<ACCEPTS>,
-                            $sigc-qast,
-                            QAST::Op.new(
-                                :op<callmethod>,
-                                :name<signature>,
-                                $var-qast ))))));
+
+            # Produce different code for generic/non-generic signatures
+            # because in the latter case instantiation code would be a waste
+            # of memory and performance.
+            $sigc-qast := $!signature-constraint.meta-object.is_generic
+              ?? QAST::Op.new(:op<if>,
+                   QAST::Op.new(:op<callmethod>, :name<is_generic>,
+                     QAST::Op.new(:op<bind>,
+                       QAST::Var.new(:name($sigc-name), :scope<local>,
+                         :decl<var>
+                       ),
+                       QAST::Op.new(:op<getattr>,
+                         $inst-param,
+                         QAST::WVal.new(:value(Parameter)),
+                         QAST::SVal.new(:value('$!signature_constraint'))
+                       )
+                     )
+                   ),
+                   QAST::Op.new(:op<callmethod>, :name<instantiate_generic>,
+                     $sigc-var,
+                     QAST::Op.new(:op<ctxlexpad>,
+                       QAST::Op.new(:op<ctx>)
+                     )
+                   ),
+                   $sigc-var
+                 )
+              !! QAST::Op.new(:op<getattr>,
+                   $inst-param,
+                   QAST::WVal.new(:value(Parameter)),
+                   QAST::SVal.new(:value('$!signature_constraint'))
+                 );
+
+            $qast.push(
+              QAST::ParamTypeCheck.new(
+                # If argument is a type object and is the same as parameter
+                # default then skip signature matching. So far, this is the
+                # best way I know to determine if corresponding argument was
+                # passed or not without inspecting the capture which is too slow
+                QAST::Op.new(:op<unless>,
+                  QAST::Op.new(:op<if>,
+                    QAST::Op.new(:op<not_i>,
+                      QAST::Op.new(:op<isconcrete>, $var-decont)
+                    ),
+                    QAST::Op.new(:op<eqaddr>,
+                      $var-decont,
+                      QAST::WVal.new(:value(self.IMPL-NOMINAL-TYPE))
+                    )
+                  ),
+                  # If argument is concrete or is not parameter's default
+                  # type then try signature matching
+                  QAST::Op.new(:op<if>,
+                    QAST::Op.new(:op<can>,
+                      $var-qast,
+                      QAST::SVal.new(:value<signature>)
+                    ),
+                    QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                      $sigc-qast,
+                      QAST::Op.new(:op<callmethod>, :name<signature>,
+                        $var-qast
+                      )
+                    )
+                  )
+                )
+              )
+            );
         }
 
         if $!where {
+            # The constraint is a junction of type objects: check the
+            # argument against each inline, short-circuiting the same
+            # way the junction's ACCEPTS would collapse.
             if nqp::islist($!where-junction-types) {
-                # The constraint is a junction of type objects: check the
-                # argument against each inline, short-circuiting the same
-                # way the junction's ACCEPTS would collapse.
                 my @types := $!where-junction-types;
                 my int $i := nqp::elems(@types);
                 my $check := nqp::null();
                 while --$i >= 0 {
-                    my $type := nqp::atpos(@types, $i);
-                    $context.ensure-sc($type);
                     my $istype := QAST::Op.new(:op<istype>,
                       $temp-qast-var,
-                      $context.WVal(nqp::atpos(@types, $i))  # type
+                      $context.WVal(nqp::atpos(@types,$i))  # type
                     );
                     $check := nqp::isnull($check)
                       ?? $istype
@@ -2473,60 +2488,55 @@ class RakuAST::Parameter
             }
             else {
                 $qast.push(
-                    QAST::ParamTypeCheck.new(
-                        QAST::Op.new(
-                            :op<istrue>,
-                            QAST::Op.new(
-                                :op('callmethod'), :name('ACCEPTS'),
-                                self.IMPL-WHERE-QAST($context),
-                                $temp-qast-var
-                            )
-                        )
+                  QAST::ParamTypeCheck.new(
+                    QAST::Op.new(:op<istrue>,
+                      QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                        self.IMPL-WHERE-QAST($context),
+                        $temp-qast-var
+                      )
                     )
+                  )
                 );
             }
         }
 
-        if $!array-shape {
-            $qast.push(
-                QAST::ParamTypeCheck.new(
-                    QAST::Op.new(
-                        :op<istrue>,
-                        QAST::Op.new(
-                            :op('callmethod'), :name('ACCEPTS'),
-                            $!array-shape.IMPL-TO-QAST($context),
-                            $temp-qast-var
-                        )
-                    )
-                )
-            );
-        }
+        $qast.push(
+          QAST::ParamTypeCheck.new(
+            QAST::Op.new(:op<istrue>,
+              QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                $!array-shape.IMPL-TO-QAST($context),
+                $temp-qast-var
+              )
+            )
+          )
+        ) if $!array-shape;
 
-        # Take care of checking against provided subset types and other nominalizable types.
+        # Take care of checking against provided subset types and other
+        # nominalizable types.
         if nqp::defined($!type) {
             my $type := $!type.meta-object;
             my $archetypes := $type.HOW.archetypes;
-            if $archetypes.definite && nqp::eqaddr($type.HOW.wrappee($type, :definite), $type) {
-                $type := $type.HOW.base_type($type);
+            if $archetypes.definite
+              && nqp::eqaddr($type.HOW.wrappee($type, :definite),$type) {
+                $type       := $type.HOW.base_type($type);
                 $archetypes := $type.HOW.archetypes;
             }
             if $archetypes.nominalizable
-                # but not a case that's handled elsewhere
-                && !nqp::isconcrete($type)
-                && !$archetypes.nominal && !$archetypes.coercive
-                && ! $archetypes.generic
-            {
+              # but not a case that's handled elsewhere
+              && nqp::not_i(nqp::isconcrete($type)
+                   || $archetypes.nominal
+                   || $archetypes.coercive
+                   || $archetypes.generic
+                 ) {
                 $qast.push(
-                    QAST::ParamTypeCheck.new(
-                        QAST::Op.new(
-                            :op<istrue>,
-                            QAST::Op.new(
-                                :op('callmethod'), :name('ACCEPTS'),
-                                $!type.IMPL-EXPR-QAST($context),
-                                $temp-qast-var
-                            )
-                        )
+                  QAST::ParamTypeCheck.new(
+                    QAST::Op.new(:op<istrue>,
+                      QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                        $!type.IMPL-EXPR-QAST($context),
+                        $temp-qast-var
+                      )
                     )
+                  )
                 );
             }
         }

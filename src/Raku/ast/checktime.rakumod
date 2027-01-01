@@ -33,9 +33,9 @@ role RakuAST::CheckTime {
     }
 
     # Build exception with $*R and given args, and add as a sorry
-    method build-add-sorry(Str $type-name, *%opts) {
+    method build-add-sorry($resolver, Str $type-name, *%opts) {
         self.add-sorry(
-          $*R.build-exception($type-name, |%opts)
+          $resolver.build-exception($type-name, |%opts)
         )
     }
 

@@ -105,10 +105,8 @@ class RakuAST::Signature
                       !! 4;
 
                 my sub sorry(str $misplaced, str $after) {
-                    self.add-sorry(
-                      $resolver.build-exception('X::Parameter::WrongOrder',
-                        :$misplaced, :$after, :parameter($_.target.lexical-name)
-                      )
+                    self.build-add-sorry($resolver, 'X::Parameter::WrongOrder',
+                      :$misplaced, :$after, :parameter($_.target.lexical-name)
                     );
                 }
 
@@ -137,20 +135,16 @@ class RakuAST::Signature
                 if $_.named {
                     for $_.IMPL-UNWRAP-LIST($_.names) -> $name {
                         nqp::existskey(%seen,$name)
-                          ?? self.add-sorry(
-                               $resolver.build-exception(
-                                 'X::Signature::NameClash', :$name
-                               )
+                          ?? self.build-add-sorry($resolver,
+                               'X::Signature::NameClash', :$name
                              )
                           !! nqp::bindkey(%seen,$name,0);
                     }
                 }
                 for $_.IMPL-UNWRAP-LIST($_.type-captures) -> $capture {
                     nqp::existskey(%seen,my str $name := $capture.lexical-name)
-                      ?? self.add-sorry(
-                           $resolver.build-exception('X::Redeclaration',
-                             :symbol($name)
-                           )
+                      ?? self.build-add-sorry($resolver, 'X::Redeclaration',
+                           :symbol($name)
                          )
                       !! nqp::bindkey(%seen,$name,0);
                 }
@@ -1694,24 +1688,18 @@ class RakuAST::Parameter
             }
         }
 
-        self.add-sorry(
-          $resolver.build-exception('X::Parameter::MultipleTypeConstraints',
-            :parameter($target.lexical-name)
-          )
+        self.build-add-sorry($resolver, 'X::Parameter::MultipleTypeConstraints',
+          :parameter($target.lexical-name)
         ) if $!conflicting-type;
 
         if $!default {
             # Ensure this is something that a default can go on.
-            self.add-sorry(
-              $resolver.build-exception('X::Parameter::Default',
-                :how<slurpy>, :parameter($target.desigilname)
-              )
+            self.build-add-sorry($resolver, 'X::Parameter::Default',
+              :how<slurpy>, :parameter($target.desigilname)
             ) unless nqp::eqaddr($!slurpy,RakuAST::Parameter::Slurpy);
 
-            self.add-sorry(
-              $resolver.build-exception('X::Parameter::Default',
-                :how<required>, :parameter($target.lexical-name)
-              )
+            self.build-add-sorry($resolver, 'X::Parameter::Default',
+              :how<required>, :parameter($target.lexical-name)
             ) if self.is-declared-required;
 
             # A default holding code gives a value of its compile time value's
@@ -1729,11 +1717,10 @@ class RakuAST::Parameter
                       && $value.HOW.is_composed($value);
                     my $exp_comp := nqp::can($nominal-type.HOW,"is_composed")
                       && $nominal-type.HOW.is_composed($nominal-type);
-                    self.add-sorry(
-                      $resolver.build-exception(
-                        'X::Parameter::Default::TypeCheck',
-                        :got($value), :expected($nominal-type)
-                      )
+                    self.build-add-sorry($resolver,
+                      'X::Parameter::Default::TypeCheck',
+                      :got($value),
+                      :expected($nominal-type)
                     ) if $got_comp && $exp_comp;
                 }
             }
@@ -1742,10 +1729,8 @@ class RakuAST::Parameter
         if $target
           && $target.twigil eq '.'
           && !$!attribute-declaration {
-            self.add-sorry(
-              $resolver.build-exception('X::Syntax::VirtualCall',
-                :call($target.lexical-name)
-              )
+            self.build-add-sorry($resolver, 'X::Syntax::VirtualCall',
+              :call($target.lexical-name)
             ) if nqp::istype($!owner,RakuAST::Submethod);
 
             # A `!`-twigil attributive parameter is checked by its own
@@ -1756,10 +1741,8 @@ class RakuAST::Parameter
             # exempt: they declare attributes rather than bind through an
             # accessor, yet inside a role they are owned by the role body,
             # which is internally a Sub.
-            self.add-sorry(
-              $resolver.build-exception('X::Syntax::NoSelf',
-                :variable($target.lexical-name)
-              )
+            self.build-add-sorry($resolver, 'X::Syntax::NoSelf',
+              :variable($target.lexical-name)
             ) if nqp::istype($!owner,RakuAST::Sub);
         }
 
@@ -1768,8 +1751,8 @@ class RakuAST::Parameter
         if $type {
             my $meta       := $type.compile-time-value;
             my $archetypes := $meta.HOW.archetypes;
-            self.add-sorry(
-              $resolver.build-exception('X::Parameter::BadType', :type($meta))
+            self.build-add-sorry($resolver, 'X::Parameter::BadType',
+              :type($meta)
             ) unless $archetypes.nominal
               || $archetypes.nominalizable
               || $archetypes.generic
@@ -1797,26 +1780,20 @@ class RakuAST::Parameter
 
         my $sigil := $target.sigil;
         if $was-slurpy && nqp::isconcrete($type) {
-            self.add-sorry(
-              $resolver.build-exception('X::Parameter::TypedSlurpy',
-                :kind<positional>
-              )
+            self.build-add-sorry($resolver, 'X::Parameter::TypedSlurpy',
+              :kind<positional>
             ) if $sigil eq '@';
-            self.add-sorry(
-              $resolver.build-exception('X::Parameter::TypedSlurpy',
-                :kind<named>
-              )
+            self.build-add-sorry($resolver, 'X::Parameter::TypedSlurpy',
+              :kind<named>
             ) if $sigil eq '%';
         }
 
-        self.add-sorry(
-          $resolver.build-exception('X::Comp::Trait::Invalid',
-            :name($!target.lexical-name),
-            :reason("only '\@' or '\%' sigiled parameters can be constrained to itemized arguments"),
-            :declaring<parameter>,
-            :type<is>,
-            :subtype<item>
-          )
+        self.build-add-sorry($resolver, 'X::Comp::Trait::Invalid',
+          :name($!target.lexical-name),
+          :reason("only '\@' or '\%' sigiled parameters can be constrained to itemized arguments"),
+          :declaring<parameter>,
+          :type<is>,
+          :subtype<item>
         ) if nqp::can(self.meta-object,'is-item')
           && self.meta-object.is-item
           && ($sigil eq '$' || $sigil eq '&');
@@ -2784,7 +2761,7 @@ class RakuAST::ParameterTarget::Var
                 # attributive parameter checked from inside a BEGIN block
                 # would otherwise compose the enclosing class mid-body.
                 my $package := $!attribute-package.stubbed-meta-object;
-                self.build-add-sorry('X::Attribute::Undeclared',
+                self.build-add-sorry($resolver, 'X::Attribute::Undeclared',
                   :symbol($!name),
                   :package-kind($!attribute-package.parsed-declarator),
                   :package-name($!attribute-package.name.canonicalize),
@@ -2793,21 +2770,21 @@ class RakuAST::ParameterTarget::Var
             }
         }
         elsif $twigil eq ':' {
-            self.build-add-sorry('X::Parameter::Placeholder',
+            self.build-add-sorry($resolver, 'X::Parameter::Placeholder',
               :type<named>,
               :parameter(self.DEPARSE),
               :right(':' ~ nqp::replace($!name,1,1,''))
             );
         }
         elsif $twigil eq '^' {
-            self.build-add-sorry('X::Parameter::Placeholder',
+            self.build-add-sorry($resolver, 'X::Parameter::Placeholder',
               :type<positional>,
               :parameter(self.DEPARSE),
               :right($!name)
             );
         }
         elsif $twigil && $twigil ne '.' && $twigil ne '*' {
-            self.build-add-sorry('X::Parameter::Twigil',
+            self.build-add-sorry($resolver, 'X::Parameter::Twigil',
               :parameter(self.DEPARSE),
               :$twigil
             )
@@ -2840,17 +2817,21 @@ class RakuAST::ParameterTarget::Term
   does RakuAST::CheckTime
   does RakuAST::IMPL::Lowerable
 {
-    has RakuAST::Name $.name;
-    has RakuAST::Type $.type;
-    has RakuAST::Type $!conflicting-type;
+    has RakuAST::Name       $.name;
+    has RakuAST::Type       $.type;
+    has RakuAST::Type       $!conflicting-type;
     has RakuAST::Expression $.where;
-    has Bool $!is-bindable;
+    has Bool                $!is-bindable;
 
     method new(RakuAST::Name $name!) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Term, '$!name', $name);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Term, '$!type', RakuAST::Type);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Term, '$!is-bindable', False);
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Term,'$!name',$name);
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Term,
+          '$!type',RakuAST::Type
+        );
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Term,
+          '$!is-bindable',False
+        );
         $obj
     }
 
@@ -2858,40 +2839,38 @@ class RakuAST::ParameterTarget::Term
         QAST::Node.unique('__lowered_' ~ $!name.canonicalize)
     }
 
-    method lexical-name() {
-        $!name.canonicalize
-    }
+    method lexical-name()       { $!name.canonicalize }
+    method introspection-name() { $!name.canonicalize }
 
-    method introspection-name() {
-        $!name.canonicalize
-    }
-
-    method sigil() { '' }
+    method sigil()  { '' }
     method twigil() { '' }
 
     # The type of the list declaration a term sits in becomes the
     # term's type unless the term has one of its own, and then they
     # conflict
     method set-type(RakuAST::Type $type, Bool :$outer, Bool :$replace) {
+
         if $outer && $!type && !$replace {
-            nqp::bindattr(self, RakuAST::ParameterTarget::Term, '$!conflicting-type', $type);
+            nqp::bindattr(self,RakuAST::ParameterTarget::Term,
+              '$!conflicting-type',$type
+            );
             return Nil;
         }
-        nqp::bindattr(self, RakuAST::ParameterTarget::Term, '$!type', $type);
+        nqp::bindattr(self,RakuAST::ParameterTarget::Term,'$!type',$type);
         Nil
     }
 
     method set-where(RakuAST::Expression $where) {
-        nqp::bindattr(self, RakuAST::ParameterTarget::Term, '$!where', $where);
+        nqp::bindattr(self,RakuAST::ParameterTarget::Term,'$!where',$where);
     }
 
     method set-bindable(Bool $bindable) {
-        nqp::bindattr(self, RakuAST::ParameterTarget::Term, '$!is-bindable', $bindable);
+        nqp::bindattr(self,RakuAST::ParameterTarget::Term,
+          '$!is-bindable', $bindable
+        );
     }
 
-    method can-be-bound-to() {
-        $!is-bindable
-    }
+    method can-be-bound-to() { $!is-bindable }
 
     # Generate a lookup of this parameter, already resolved to this declaration.
     method generate-lookup() {
@@ -2900,77 +2879,79 @@ class RakuAST::ParameterTarget::Term
         $lookup
     }
 
-    method PERFORM-BEGIN(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
+    method PERFORM-BEGIN(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
         # a type in conflict stays as written for the report
         if $!where && !$!conflicting-type {
             my $where := $!where;
-            # An unnamed subset reports as <anon> in a failed type check,
-            # matching the legacy frontend.
-            my $subset := RakuAST::Type::Subset.new: :name(RakuAST::Name.new), :of($!type), :$where;
+
+            # An unnamed subset reports as <anon> in a failed type check
+            my $subset := RakuAST::Type::Subset.new(
+              name  => RakuAST::Name.new,
+              of    => $!type,
+              where => $where
+            );
             $subset.to-begin-time($resolver, $context);
             self.set-type($subset, :replace);
         }
     }
 
-    method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        self.add-sorry(
-          $resolver.build-exception: 'X::Syntax::Variable::ConflictingTypes',
-            :outer($!conflicting-type.compile-time-value), :inner($!type.compile-time-value)
+    method PERFORM-CHECK(
+               RakuAST::Resolver $resolver,
+      RakuAST::IMPL::QASTContext $context
+    ) {
+        self.build-add-sorry($resolver, 'X::Syntax::Variable::ConflictingTypes',
+          :outer($!conflicting-type.compile-time-value),
+          :inner($!type.compile-time-value)
         ) if $!conflicting-type;
     }
 
     method PRODUCE-META-OBJECT(:$resolver, :$context) {
         my $of := self.IMPL-OF-TYPE;
         my $default := $of;
-        my $descriptor := self.IMPL-CONTAINER-DESCRIPTOR($default);
-        self.IMPL-CONTAINER($of, $descriptor);
+        self.IMPL-CONTAINER($of, self.IMPL-CONTAINER-DESCRIPTOR($default));
     }
 
-    method IMPL-OF-TYPE() {
-        $!type ?? $!type.meta-object !! Mu
-    }
-
-    method IMPL-SIGIL-TYPE() {
-        nqp::null
-    }
+    method IMPL-OF-TYPE() { $!type ?? $!type.meta-object !! Mu }
+    method IMPL-SIGIL-TYPE() { nqp::null }
 
     method IMPL-QAST-DECL(RakuAST::IMPL::QASTContext $context) {
         my str $name := $!name.canonicalize;
         my $returns  := self.IMPL-OF-TYPE;
 
-        if $!is-bindable {
-            QAST::Var.new(
-              :$name, :scope<lexical>, :decl<contvar>, :$returns,
-              :value($context.ensure-sc(self.meta-object))
-            )
-        }
-        else {
-            nqp::ifnull(
-              self.IMPL-LOWERED-QAST-DECL($context, $name, $returns),
-              QAST::Var.new(:$name, :scope<lexical>, :decl<var>, :$returns)
-            )
-        }
+        $!is-bindable
+          ?? QAST::Var.new(
+               :$name, :scope<lexical>, :decl<contvar>, :$returns,
+               :value($context.ensure-sc(self.meta-object))
+             )
+          !! nqp::ifnull(
+               self.IMPL-LOWERED-QAST-DECL($context, $name, $returns),
+               QAST::Var.new(:$name, :scope<lexical>, :decl<var>, :$returns)
+             )
     }
 
     method IMPL-BIND-QAST(RakuAST::IMPL::QASTContext $context, Mu $qast) {
-        my $var := (my str $name := self.IMPL-LOWERED-LOCAL-NAME)
-          ?? QAST::Var.new(:$name, :scope<local>, :returns(self.IMPL-OF-TYPE))
-          !! QAST::Var.new(:name($!name.canonicalize), :scope<lexical>);
-
-        QAST::Op.new(:op<bind>, $var, $qast)
+        QAST::Op.new(:op<bind>,
+          (my str $name := self.IMPL-LOWERED-LOCAL-NAME)
+            ?? QAST::Var.new(:$name, :scope<local>, :returns(self.IMPL-OF-TYPE))
+            !! QAST::Var.new(:name($!name.canonicalize), :scope<lexical>),
+          $qast
+        )
     }
 
     method IMPL-LOOKUP-QAST(RakuAST::IMPL::QASTContext $context) {
         my $returns := self.IMPL-OF-TYPE;
         (my str $name := self.IMPL-LOWERED-LOCAL-NAME)
           ?? QAST::Var.new(:$name, :scope<local>, :$returns)
-          !! QAST::Var.new(:name($!name.canonicalize),:scope<lexical>,:$returns)
+          !! QAST::Var.new(:name($!name.canonicalize), :scope<lexical>,
+               :$returns
+             )
     }
 
     method has-compile-time-value() { False }
-
     method default-scope() { 'my' }
-
     method ALLOWED-SCOPES() { ['my'] }
 
     method visit-children(Code $visitor) {
@@ -2980,22 +2961,27 @@ class RakuAST::ParameterTarget::Term
     }
 }
 
-# These nodes generate their own unique names by default but can be passed existing
-# names in order to reference existing RakuAST::ParamaterTarget::Whatever nodes.
+# These nodes generate their own unique names by default but can be passed
+# existing names in order to reference existing
+# RakuAST::ParamaterTarget::Whatever nodes.
 class RakuAST::ParameterTarget::Whatever
   is RakuAST::ParameterTarget::Term
 {
     method new(str $name) {
         my $obj := nqp::create(self);
-        nqp::bindattr($obj, RakuAST::ParameterTarget::Term, '$!name',
-            RakuAST::Name.from-identifier($name // QAST::Node.unique('$whatevercode_arg')));
+        nqp::bindattr($obj,RakuAST::ParameterTarget::Term,
+          '$!name',RakuAST::Name.from-identifier(
+                     $name // QAST::Node.unique('$whatevercode_arg')
+                   )
+        );
         $obj
     }
 
     # Generate a lookup of this parameter, already resolved to this declaration.
     method generate-lookup() {
-        my $name := nqp::getattr(self, RakuAST::ParameterTarget::Term, '$!name');
-        my $lookup := RakuAST::WhateverCode::Argument.new($name);
+        my $lookup := RakuAST::WhateverCode::Argument.new(
+          nqp::getattr(self,RakuAST::ParameterTarget::Term,'$!name')
+        );
         $lookup.set-resolution(self);
         $lookup
     }

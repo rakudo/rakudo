@@ -1822,57 +1822,72 @@ class RakuAST::Parameter
           && ($sigil eq '$' || $sigil eq '&');
     }
 
-    method IMPL-TO-QAST(RakuAST::IMPL::QASTContext $context, Mu :$invocant-decl) {
+    method IMPL-TO-QAST(
+      RakuAST::IMPL::QASTContext  $context,
+                              Mu :$invocant-decl
+    ) {
         nqp::die('RakuAST::Parameter::IMPL-TO-QAST reached for a sub-signature parameter. The owning routine must have custom-args True so dispatch routes through Signature::IMPL-QAST-BINDINGS.')
-            if $!sub-signature;
+          if $!sub-signature;
+
         # Flag constants we need to pay attention to.
-        my constant OPS := ['iscont', 'iscont_i', 'iscont_n', 'iscont_s', 'iscont_i', 'iscont_i', 'iscont_i', 'iscont_u', 'iscont_u', 'iscont_u', 'iscont_u'];
+        my constant OPS := [
+          'iscont',   'iscont_i', 'iscont_n', 'iscont_s',
+          'iscont_i', 'iscont_i', 'iscont_i',
+          'iscont_u', 'iscont_u', 'iscont_u', 'iscont_u'
+        ];
 
         # Get the parameter meta-object, since traits can change some things.
         my $param-obj := self.meta-object;
-        my int $flags := nqp::getattr_i($param-obj, Parameter, '$!flags');
+        my int $flags := nqp::getattr_i($param-obj,Parameter,'$!flags');
         my int $is-rw := $flags +& nqp::const::SIG_ELEM_IS_RW;
 
-        my $param-type := nqp::getattr($param-obj, Parameter, '$!type');
+        my $param-type       := nqp::getattr($param-obj,Parameter,'$!type');
         my $ptype-archetypes := $param-type.HOW.archetypes($param-type);
-        my int $is-generic  := $ptype-archetypes.generic;
-        my int $is-coercive := $ptype-archetypes.coercive;
-        my $nominal-type := !$is-generic && $ptype-archetypes.nominalizable
-                            ?? $param-type.HOW.nominalize($param-type)
-                            !! $param-type;
-        my int $spec  := nqp::objprimspec($nominal-type);
+        my int $is-generic   := $ptype-archetypes.generic;
+        my int $is-coercive  := $ptype-archetypes.coercive;
+        my $nominal-type := nqp::not_i($is-generic)
+          && $ptype-archetypes.nominalizable
+          ?? $param-type.HOW.nominalize($param-type)
+          !! $param-type;
+        my int $primspec := nqp::objprimspec($nominal-type);
 
         # Take the parameter into a temporary local.
-        my $name := QAST::Node.unique("__lowered_param");
-        my $param-qast := QAST::Var.new( :decl('param'), :scope('local'), :$name );
-        my $temp-qast-var := QAST::Var.new( :name($name), :scope('local') );
+        my str $name   := QAST::Node.unique("__lowered_param");
+        my $param-qast := QAST::Var.new(:$name, :scope<local>, :decl<param>);
+        my $temp-qast-var := QAST::Var.new(:$name, :scope<local>);
 
         # Deal with nameds and slurpies. An unused implicit slurpy hash
         # still accepts and discards stray nameds, but builds no hash.
-        my int $discard := nqp::isconcrete($!target)
-            && nqp::istype($!target, RakuAST::ParameterTarget::Var)
-            && nqp::isconcrete($!target.declaration)
-            && $!target.declaration.IMPL-UNUSED-SLURPY;
+        my $target := $!target;
+        my int $discard := nqp::isconcrete($target)
+          && nqp::istype($target,RakuAST::ParameterTarget::Var)
+          && nqp::isconcrete($target.declaration)
+          && $target.declaration.IMPL-UNUSED-SLURPY;
         my int $was-slurpy;
         my @prepend;
         if $!names {
-            $param-qast.named(nqp::elems($!names) == 1 ?? $!names[0] !! $!names);
+            $param-qast.named(nqp::elems($!names) == 1
+              ?? nqp::atpos($!names,0)
+              !! $!names
+            );
         }
-        elsif !($!slurpy =:= RakuAST::Parameter::Slurpy) {
-            $!slurpy.IMPL-TRANSFORM-PARAM-QAST($context, $param-qast, $temp-qast-var,
-                $!target.sigil, $flags, @prepend, :discard($discard));
+        elsif nqp::not_i(nqp::eqaddr($!slurpy,RakuAST::Parameter::Slurpy)) {
+            $!slurpy.IMPL-TRANSFORM-PARAM-QAST(
+              $context, $param-qast, $temp-qast-var,
+              $target.sigil, $flags, @prepend, :discard($discard)
+            );
             $was-slurpy := 1;
         }
 
         # HLLize before type checking unless it was a slurpy (in which
         # case we know full well what we produced) or it's a native type
-        if !$was-slurpy && ($is-generic || !$spec) {
-            $param-qast.push(QAST::Op.new(
-                :op('bind'),
-                $temp-qast-var,
-                QAST::Op.new( :op('hllize'), $temp-qast-var )
-            ));
-        }
+        $param-qast.push(
+          QAST::Op.new(:op<bind>,
+            $temp-qast-var,
+            QAST::Op.new(:op<hllize>, $temp-qast-var)
+          )
+        ) if nqp::not_i($was-slurpy)
+          && ($is-generic || nqp::not_i($primspec));
 
         # We may need to decontainerize it; produce that lazily if so. The
         # hllize above only maps a bare foreign value, so map the value taken
@@ -1882,23 +1897,25 @@ class RakuAST::Parameter
         my $get-decont-var := -> {
             unless $decont-qast-var {
                 my str $name := QAST::Node.unique("__decont_param");
-                $param-qast.push(QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :$name, :scope('local'), :decl('var') ),
-                    QAST::Op.new( :op('hllize'),
-                        QAST::Op.new( :op('decont'), $temp-qast-var ))
-                ));
-                $decont-qast-var := QAST::Var.new( :$name, :scope('local') );
+                $param-qast.push(
+                  QAST::Op.new(:op<bind>,
+                    QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                    QAST::Op.new(:op<hllize>,
+                      QAST::Op.new(:op<decont>, $temp-qast-var)
+                    )
+                  )
+                );
+                $decont-qast-var := QAST::Var.new(:$name, :scope<local>);
             }
             $decont-qast-var
         }
 
         # Add type checks.
-        if !$is-generic && $spec {
+        if !$is-generic && $primspec {
             $is-rw
               ?? $param-qast.push(
                     QAST::ParamTypeCheck.new(
-                      QAST::Op.new(:op(nqp::atpos(OPS,$spec)),
+                      QAST::Op.new(:op(nqp::atpos(OPS,$primspec)),
                       $temp-qast-var
                     )
                   )
@@ -1907,8 +1924,8 @@ class RakuAST::Parameter
         }
         elsif !$was-slurpy {
             # Type-check, unless it's Mu, in which case skip it.
-            if $is-generic && !$is-coercive
-              && nqp::istype($param-type.HOW, Metamodel::GenericHOW) {
+            if $is-generic && nqp::not_i($is-coercive)
+              && nqp::istype($param-type.HOW,Metamodel::GenericHOW) {
                 # True type capture (e.g. ::T in role R[::T]) resolves
                 # per-invocant-type at runtime. The implicit invocant is not
                 # checked. Its $?CLASS typevar names the caller's
@@ -1920,36 +1937,39 @@ class RakuAST::Parameter
                     # resolves to a native type, since the body treats the
                     # parameter as a boxed value. Accept what the
                     # instantiated signature accepts.
-                    my $genericname := $param-type.HOW.name($!package.stubbed-meta-object);
-                    $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                        :op('if'),
-                        QAST::Op.new(
-                            :op('istype_nd'),
+                    my $genericname :=
+                      $param-type.HOW.name($!package.stubbed-meta-object);
+                    $param-qast.push(
+                      QAST::ParamTypeCheck.new(
+                        QAST::Op.new(:op<if>,
+                          QAST::Op.new(:op<istype_nd>,
                             $get-decont-var(),
-                            QAST::Var.new( :name($genericname), :scope<typevar> )
-                        ),
-                        QAST::IVal.new( :value(1) ),
-                        QAST::Op.new(
-                            :op('istype_nd'),
+                            QAST::Var.new(:name($genericname), :scope<typevar>)
+                           ),
+                          QAST::IVal.new(:value(1)),
+                          QAST::Op.new(:op<istype_nd>,
                             $get-decont-var(),
-                            QAST::Op.new(
-                                :op('callmethod'), :name('box_or_self'),
-                                QAST::Op.new(
-                                    :op('gethllsym'),
-                                    QAST::SVal.new( :value('Raku') ),
-                                    QAST::SVal.new( :value('NativeInstantiation') )
-                                ),
-                                QAST::Var.new( :name($genericname), :scope<typevar> )
+                            QAST::Op.new(:op<callmethod>, :name<box_or_self>,
+                              QAST::Op.new(:op<gethllsym>,
+                                QAST::SVal.new(:value<Raku>),
+                                QAST::SVal.new(:value<NativeInstantiation>)
+                              ),
+                              QAST::Var.new(:name($genericname),
+                                :scope<typevar>
+                              )
                             )
+                          )
                         )
-                    )));
+                      )
+                    );
                 }
             }
-            elsif $is-generic && !$is-coercive {
-                # Archetypally generic but not a type capture (e.g. a class
-                # whose HOW reports generic because a user-defined is-generic
-                # method returned truthy). Bind against the static type
-                # directly; typevar scope would resolve to nothing.
+
+            # Archetypally generic but not a type capture (e.g. a class
+            # whose HOW reports generic because a user-defined is-generic
+            # method returned truthy). Bind against the static type
+            # directly; typevar scope would resolve to nothing.
+            elsif $is-generic && nqp::not_i(!$is-coercive) {
                 $param-qast.push(
                   QAST::ParamTypeCheck.new(
                     QAST::Op.new(:op<istype_nd>,
@@ -1959,36 +1979,41 @@ class RakuAST::Parameter
                   )
                 );
             }
-            elsif !($param-type =:= Mu) {
+            elsif nqp::not_i(nqp::eqaddr($param-type,Mu)) {
                 unless $ptype-archetypes.generic {
-                    my $implicit-lookups := self.get-implicit-lookups;
-                    if $param-type =:= $implicit-lookups[0].resolved-value {
-                        my $PositionalBindFailover := $implicit-lookups[1].resolved-value;
-                        $param-qast.push(QAST::Op.new(
-                            :op('if'),
-                            QAST::Op.new(
-                                :op('istype_nd'),
-                                $get-decont-var(),
-                                QAST::WVal.new( :value($PositionalBindFailover) )
+                    my $lookups := self.get-implicit-lookups;
+                    if nqp::eqaddr(
+                          $param-type,nqp::atpos($lookups,0).resolved-value
+                       ) {
+                        my $PositionalBindFailover :=
+                          nqp::atpos($lookups,1).resolved-value;
+                        $param-qast.push(
+                          QAST::Op.new(:op<if>,
+                            QAST::Op.new(:op<istype_nd>,
+                              $get-decont-var(),
+                              QAST::WVal.new(:value($PositionalBindFailover))
                             ),
-                            QAST::Op.new(
-                                :op('bind'),
-                                $get-decont-var(),
-                                QAST::Op.new(
-                                    :op('decont'),
-                                    QAST::Op.new(
-                                        :op('bind'),
-                                        $temp-qast-var,
-                                        QAST::Op.new(
-                                            :op('callmethod'), :name('cache'),
-                                            $get-decont-var()
-                                        ))))));
+                            QAST::Op.new(:op<bind>,
+                              $get-decont-var(),
+                              QAST::Op.new(:op<decont>,
+                                QAST::Op.new(:op<bind>,
+                                  $temp-qast-var,
+                                  QAST::Op.new(:op<callmethod>, :name<cache>,
+                                    $get-decont-var()
+                                  )
+                                )
+                              )
+                            )
+                          )
+                        );
                     }
 
-                    # Try to be smarter with coercions. We don't have to do full typecheck on them, which results in
-                    # additional call to a HOW method. Instead it's ok to check if value matches target or
-                    # constraint types.
-                    $param-qast.push($is-coercive && nqp::can($param-type.HOW,'target_type')
+                    # Try to be smarter with coercions. We don't have to do
+                    # full typecheck on them, which results in additional
+                    # call to a HOW method. Instead it's ok to check if the
+                    # value matches target or constraint types.
+                    $param-qast.push($is-coercive
+                      && nqp::can($param-type.HOW,'target_type')
                       ?? QAST::ParamTypeCheck.new(
                            QAST::Op.new(:op<unless>,
                              QAST::Op.new(:op<istype_nd>,
@@ -2011,9 +2036,10 @@ class RakuAST::Parameter
                              $context.WVal($param-type)
                            )
                          )
-                     );
+                    );
                 }
             }
+
             my $definite := nqp::istype($!type.IMPL-TARGET-TYPE, RakuAST::Type::Definedness)
               ?? $!type.IMPL-TARGET-TYPE.definite
               !! self.IMPL-CAPTURE-DEFINITE;
@@ -2180,11 +2206,11 @@ class RakuAST::Parameter
                     );
                 }
                 else {
-                    $param-qast.default($spec == 1 || $spec == 10
+                    $param-qast.default($primspec == 1 || $primspec == 10
                       ?? QAST::IVal.new
-                      !! $spec == 2
+                      !! $primspec == 2
                         ?? QAST::NVal.new
-                        !! $spec == 3
+                        !! $primspec == 3
                           ?? QAST::SVal.new(:value(''))
                           !! $context.WVal($nominal-type)
                     );
@@ -2250,7 +2276,7 @@ class RakuAST::Parameter
                 # straight through. The decont var would build
                 # hllize(decont(...)) around it, which the code generator
                 # can only satisfy by boxing the native first.
-                my $value := !$is-generic && !$is-coercive && $spec
+                my $value := !$is-generic && !$is-coercive && $primspec
                     ?? $temp-qast-var
                     !! $get-decont-var() // QAST::Op.new(:op('decont'), $temp-qast-var);
 

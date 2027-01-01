@@ -269,10 +269,8 @@ class RakuAST::MetaPostfix::Hyper
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context
     ) {
-        self.add-sorry(
-          $resolver.build-exception('X::AdHoc',
-            :payload("Cannot hyper this postfix")
-          )
+        self.build-add-sorry($resolver,'X::AdHoc',
+          :payload("Cannot hyper this postfix")
         ) unless $!postfix.can-be-used-with-hyper;
     }
 

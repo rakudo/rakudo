@@ -5295,13 +5295,17 @@ class Raku::Actions is HLL::Actions does Raku::CommonActions {
         }
         if $<param-var><name><sigterm> || $<param-var><sigterm> -> $sig {
             my $signature := $sig.ast;
-            if $parameter.type && $signature.signature.set-returns($parameter.type) {
-                $/.typed-panic('X::Redeclaration',
-                    what    => 'return type for',
-                    symbol  => ~$<param-var><declname>,
-                    postfix => "(previous return type was "
-                                ~ $parameter.type.name.canonicalize
-                                ~ ')');
+            if $parameter.type {
+                $signature.signature.returns
+                  ?? $/.typed-panic('X::Redeclaration',
+                       :what('return type for'),
+                       :symbol(~$<param-var><declname>),
+                       :postfix("(previous return type was "
+                         ~ $parameter.type.name.canonicalize
+                         ~ ')'
+                       )
+                     )
+                  !! $signature.signature.set-returns($parameter.type);
             }
             $parameter.set-signature-constraint($signature);
         }

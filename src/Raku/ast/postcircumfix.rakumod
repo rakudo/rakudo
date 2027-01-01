@@ -175,11 +175,9 @@ class RakuAST::Postcircumfix::ArrayIndex
         # Helper sub for -N usage as index
         my sub old-negative-literal($node) {
             my $literal := $node.operand.value;
-            self.add-sorry(
-              $resolver.build-exception('X::Obsolete',
-                :old("a negative -$literal subscript to index from the end"),
-                :replacement("a function such as *-$literal")
-              )
+            self.build-add-sorry($resolver,'X::Obsolete',
+              :old("a negative -$literal subscript to index from the end"),
+              :replacement("a function such as *-$literal")
             );
         }
 

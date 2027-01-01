@@ -786,19 +786,15 @@ class RakuAST::StatementList
         for $!code-statements {
             if nqp::istype($_,RakuAST::Statement::Catch) {
                 $catch-seen
-                  ?? self.add-sorry(
-                       $resolver.build-exception('X::Phaser::Multiple',
-                         :block<CATCH>
-                       )
+                  ?? self.build-add-sorry($resolver, 'X::Phaser::Multiple',
+                       :block<CATCH>
                      )
                   !! ($catch-seen := 1);
             }
             elsif nqp::istype($_,RakuAST::Statement::Control) {
                 $control-seen
-                  ?? self.add-sorry(
-                      $resolver.build-exception('X::Phaser::Multiple',
-                        :block<CONTROL>
-                      )
+                  ?? self.build-add-sorry($resolver, 'X::Phaser::Multiple',
+                      :block<CONTROL>
                     )
                   !! ($control-seen := 1)
             }
@@ -1281,20 +1277,16 @@ class RakuAST::Statement::Also
     ) {
         $!target
           ?? self.apply-traits($resolver, $context, $!target)
-          !! self.add-sorry(
-               $resolver.build-exception('X::AdHoc',
-                 :payload("Could not find target for 'also'")
-               )
-             )
+          !! self.build-add-sorry($resolver, 'X::AdHoc',
+               :payload("Could not find target for 'also'")
+             );
     }
 
     method PERFORM-CHECK(
                RakuAST::Resolver $resolver,
       RakuAST::IMPL::QASTContext $context) {
-        self.add-sorry(
-          $resolver.build-exception('X::AdHoc',
-            :payload("No valid trait found after 'also'")
-          )
+        self.build-add-sorry($resolver, 'X::AdHoc',
+          :payload("No valid trait found after 'also'")
         ) unless self.num-traits;
         self.add-trait-sorries;
 
@@ -1346,11 +1338,9 @@ class RakuAST::Statement::Trusts
     ) {
         $!target
           ?? $!trait.apply($resolver, $context, $!target)
-          !! self.add-sorry(
-               $resolver.build-exception('X::AdHoc',
-                 :payload("Could not find target for 'trusts'")
-               )
-             )
+          !! self.build-add-sorry($resolver, 'X::AdHoc',
+               :payload("Could not find target for 'trusts'")
+             );
     }
 
     method PERFORM-CHECK(  # XXX needed to prevent error in error handling
@@ -3448,10 +3438,8 @@ class RakuAST::Statement::LanguageVersion
                 my int $revision :=
                   nqp::getcomp('Raku').lvs.internal-from-p6($letter);
                 my int $unit := nqp::unbox_i($context.language-revision);
-                self.add-sorry(
-                  $resolver.build-exception('X::AdHoc',
-                    :payload("Cannot up language revision $unit to $revision in an EVAL")
-                  )
+                self.build-add-sorry($resolver, 'X::AdHoc',
+                  :payload("Cannot up language revision $unit to $revision in an EVAL")
                 ) if $revision > $unit;
             }
         }

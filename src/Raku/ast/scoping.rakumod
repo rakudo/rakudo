@@ -672,25 +672,23 @@ role RakuAST::LexicalScope
                             ) {
                                 # A method takes no placeholder parameter
                                 # other than the `%_` it always has.
-                                self.add-sorry(
-                                  $resolver.build-exception('X::Redeclaration',
-                                    # A placeholder is named as it is
-                                    # written, twigil and all.
-                                    :symbol($_.declared-name),
-                                    :what($_.declaration-kind),
-                                    :postfix('as a placeholder parameter')
-                                  )
+                                self.build-add-sorry($resolver,
+                                  'X::Redeclaration',
+                                  # A placeholder is named as it is
+                                  # written, twigil and all.
+                                  :symbol($_.declared-name),
+                                  :what($_.declaration-kind),
+                                  :postfix('as a placeholder parameter')
                                 ) if $shadower.report-redeclaration
                                   || nqp::istype(self,RakuAST::Method)
                                        && $_.lexical-name ne '%_';
                             }
                             else {
-                                self.add-sorry(
-                                  $resolver.build-exception('X::Redeclaration',
-                                    :symbol($_.declaration-name),
-                                    :what($_.declaration-kind),
-                                    :postfix('')
-                                  )
+                                self.build-add-sorry($resolver,
+                                  'X::Redeclaration',
+                                  :symbol($_.declaration-name),
+                                  :what($_.declaration-kind),
+                                  :postfix('')
                                 );
                             }
                         }
@@ -721,24 +719,17 @@ role RakuAST::LexicalScope
                   && nqp::existskey(%declarations,$var.name) {
                     my $decl := nqp::atkey(%declarations,$var.name);
 
-                    if nqp::istype($decl,RakuAST::VarDeclaration::Placeholder) {
-                        $decl.add-sorry(
-                          $resolver.build-exception(
-                            'X::Placeholder::NonPlaceholder',
-                            :placeholder($decl.declared-name),
-                            :variable_name($var.name),
-                            :decl(self.declarator // '')
-                          )
-                        )
-                    }
-                    else {
-                        $decl.add-sorry(
-                          $resolver.build-exception(
+                    nqp::istype($decl,RakuAST::VarDeclaration::Placeholder)
+                      ?? $decl.build-add-sorry($resolver,
+                           'X::Placeholder::NonPlaceholder',
+                           :placeholder($decl.declared-name),
+                           :variable_name($var.name),
+                           :decl(self.declarator // '')
+                         )
+                      !! $decl.build-add-sorry($resolver,
                             $var.postdeclaration-exception-name,
-                            :symbol($decl.lexical-name)
-                          )
-                        );
-                    }
+                           :symbol($decl.lexical-name)
+                         );
                     $resolver.add-node-with-check-time-problems($decl);
                 }
             }
@@ -1028,9 +1019,9 @@ role RakuAST::Declaration {
                 last;
             }
         }
-        self.add-sorry:
-            $resolver.build-exception: 'X::Declaration::Scope', :$scope, :$declaration
-            unless $ok;
+        self.build-add-sorry($resolver, 'X::Declaration::Scope',
+          :$scope, :$declaration
+        ) unless $ok;
 
         if $scope eq 'our'
                 && nqp::istype($resolver.find-attach-target('package'), RakuAST::Role) {
@@ -1046,10 +1037,9 @@ role RakuAST::Declaration {
                     && nqp::isconcrete($name)
                     && $name.is-installable);
             }
-            unless $anonymous-package {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Declaration::OurScopeInRole', :$declaration;
-            }
+            self.build-add-sorry($resolver, 'X::Declaration::OurScopeInRole',
+              :$declaration
+            ) unless $anonymous-package;
         }
     }
 
@@ -2397,11 +2387,9 @@ role RakuAST::PackageInstaller {
 
         my $illegal-pseudo-package :=
           $name.contains-pseudo-package-illegal-for-declaration;
-        $resolver.add-sorry(
-          $resolver.build-exception('X::PseudoPackage::InDeclaration',
-            :pseudo-package($illegal-pseudo-package),
-            :action(self.dba ~ ' name')
-          )
+        $resolver.build-add-sorry($resolver,'X::PseudoPackage::InDeclaration',
+          :pseudo-package($illegal-pseudo-package),
+          :action(self.dba ~ ' name')
         ) if $illegal-pseudo-package;
 
         if $name.is-identifier {
@@ -2449,10 +2437,8 @@ role RakuAST::PackageInstaller {
                 # An uncomposed existing type is an incomplete declaration
                 # (a stub, or one whose body failed to compile); the new one
                 # replaces it rather than colliding.
-                $resolver.add-sorry(
-                  $resolver.build-exception('X::Redeclaration',
-                    :symbol($final)
-                  )
+                $resolver.build-add-sorry($resolver,'X::Redeclaration',
+                  :symbol($final)
                 ) unless nqp::isnull($value)
                   || nqp::eqaddr($value,$type-object)
                   || nqp::istype($value.HOW,Metamodel::PackageHOW)
@@ -2666,10 +2652,8 @@ role RakuAST::PackageInstaller {
         # an augment body (augment opens a fresh lexical scope). A
         # prior `package` declarator is itself a silent-replace target,
         # so do not flag it here either.
-        $resolver.add-sorry(
-          $resolver.build-exception('X::Redeclaration',
-            :symbol($name.canonicalize(:colonpairs(0)))
-          )
+        $resolver.build-add-sorry($resolver,'X::Redeclaration',
+          :symbol($name.canonicalize(:colonpairs(0)))
         ) if ($orig-scope eq 'our' || $orig-scope eq 'unit')
           && (my $existed := $resolver.declare-our-package($target,$final,self))
           && (!$name.is-identifier || $resolver.in-augment-scope)
@@ -2705,10 +2689,8 @@ role RakuAST::PackageInstaller {
                     nqp::setwho($type-object,$existing.WHO);
                 }
                 else {
-                    $resolver.add-sorry(
-                      $resolver.build-exception('X::Redeclaration',
-                        :symbol($name.canonicalize)
-                      )
+                    $resolver.build-add-sorry($resolver, 'X::Redeclaration',
+                      :symbol($name.canonicalize)
                     );
                 }
             }

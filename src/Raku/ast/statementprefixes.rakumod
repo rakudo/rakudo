@@ -1105,10 +1105,8 @@ role RakuAST::StatementPrefix::Phaser::HoistsStatement {
                   && nqp::isconcrete($node.initializer)
                   && $node.initializer.is-binding {
                     my str $type := self.type;
-                    self.add-sorry(
-                      $resolver.build-exception('X::Comp::AdHoc',
-                        :payload("Cannot bind a list of variables in a $type statement, only in a $type block")
-                      )
+                    self.build-add-sorry($resolver,'X::Comp::AdHoc',
+                      :payload("Cannot bind a list of variables in a $type statement, only in a $type block")
                     );
                     0
                 }

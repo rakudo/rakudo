@@ -100,8 +100,9 @@ class RakuAST::Term::Name
             !! ! $name.is-package-lookup && ! $name.is-indirect-lookup && ! self.is-resolved
               && ! self.IMPL-HEREDOC-REPORT($resolver)
         {
-            self.add-sorry:
-                $resolver.build-exception: 'X::NoSuchSymbol', :symbol($!name.canonicalize);
+            self.build-add-sorry($resolver, 'X::NoSuchSymbol',
+              :symbol($!name.canonicalize)
+            );
         }
     }
 
@@ -224,11 +225,13 @@ class RakuAST::Term::Self
                 self.set-resolution($resolved);
             }
             else {
-                self.add-sorry(
-                    $!variable
-                        ?? $resolver.build-exception('X::Syntax::NoSelf', :variable($!variable.name))
-                        !! $resolver.build-exception('X::Syntax::Self::WithoutObject')
-                )
+                $!variable
+                  ?? self.build-add-sorry($resolver, 'X::Syntax::NoSelf',
+                       :variable($!variable.name)
+                     )
+                  !! self.build-add-sorry($resolver,
+                       'X::Syntax::Self::WithoutObject'
+                     )
             }
         }
     }
@@ -597,13 +600,11 @@ class RakuAST::Term::Reduce
       RakuAST::IMPL::QASTContext $context
     ) {
         (my $reason := self.properties.not-reducible)
-          ?? self.add-sorry(
-               $resolver.build-exception("X::Syntax::CannotMeta",
-                 meta     => "reduce",
-                 operator => self.infix.operator,
-                 dba      => self.properties.dba,
-                 reason   => $reason
-               )
+          ?? self.build-add-sorry($resolver, "X::Syntax::CannotMeta",
+               :meta<reduce>,
+               :operator(self.infix.operator),
+               :dba(self.properties.dba),
+               :$reason
              )
           !! True
     }

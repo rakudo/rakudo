@@ -78,9 +78,9 @@ class RakuAST::Var::Lexical
         }
         if self.is-resolved && nqp::istype(self.resolution, RakuAST::VarDeclaration::AttributeAlias) {
             my $self := RakuAST::Term::Self.new.to-begin-time($resolver, $context);
-            unless $self.is-resolved {
-                self.add-sorry($resolver.build-exception('X::Syntax::NoSelf', :variable(self.name)));
-            }
+            self.build-add-sorry($resolver, 'X::Syntax::NoSelf',
+              :variable(self.name)
+            ) unless $self.is-resolved;
         }
         self.add-sunk-worry($resolver, self.name) if self.sunk;
     }
@@ -219,10 +219,10 @@ class RakuAST::Var::Lexical::Constant
     # not a child of its node and never reaches this check.
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         nqp::findmethod(RakuAST::Var::Lexical, 'PERFORM-CHECK')(self, $resolver, $context);
-        if !self.is-resolved && nqp::eqat(self.name, '::?', 0) {
-            self.add-sorry:
-              $resolver.build-exception('X::NoSuchSymbol', :symbol(self.name));
-        }
+        self.build-add-sorry($resolver, 'X::NoSuchSymbol',
+          :symbol(self.name)
+        ) if !self.is-resolved
+          && nqp::eqat(self.name, '::?', 0);
     }
 }
 
@@ -271,14 +271,11 @@ class RakuAST::Var::Dynamic
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         unless self.is-resolved {
             my $resolved := $resolver.resolve-lexical($!name, :current-scope-only);
-            if $resolved {
-                self.set-resolution($resolved);
-            }
+            self.set-resolution($resolved) if $resolved;
         }
 
-        self.add-sorry(
-          $resolver.build-exception:
-            'X::Dynamic::Package', :symbol($!name)
+        self.build-add-sorry($resolver, 'X::Dynamic::Package',
+          :symbol($!name)
         ) if nqp::index($!name, '::') >= 0;
     }
 
@@ -388,10 +385,10 @@ class RakuAST::Var::Attribute
                 nqp::bindattr(self, RakuAST::Var::Attribute, '$!package', $package);
             }
             else {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Attribute::Package',
-                        package-kind => $package.parsed-declarator,
-                        name         => $!name;
+                self.build-add-sorry($resolver, 'X::Attribute::Package',
+                  :package-kind($package.parsed-declarator),
+                  :name($!name)
+                );
             }
         }
     }
@@ -401,10 +398,10 @@ class RakuAST::Var::Attribute
         if $!package {
             my $package := $!package.stubbed-meta-object;
 
-            self.add-sorry: $resolver.build-exception: 'X::Attribute::Undeclared',
-                :symbol($!name), :package-kind($!package.parsed-declarator),
-                :package-name($package.HOW.name), :what('attribute')
-                unless $package.HOW.has_attribute($package, $!name);
+            self.build-add-sorry($resolver, 'X::Attribute::Undeclared',
+              :symbol($!name), :package-kind($!package.parsed-declarator),
+              :package-name($package.HOW.name), :what('attribute')
+            ) unless $package.HOW.has_attribute($package, $!name);
         }
 
         # The self lookup fails at begin time when the access begins
@@ -416,8 +413,10 @@ class RakuAST::Var::Attribute
             my $resolved := $resolver.resolve-lexical('self');
             $self-lookup.set-resolution($resolved) if $resolved;
         }
-        self.add-sorry: $resolver.build-exception: 'X::Syntax::NoSelf', :variable($!name)
-            unless $self-lookup.is-resolved;
+
+        self.build-add-sorry($resolver, 'X::Syntax::NoSelf',
+          :variable($!name)
+        ) unless $self-lookup.is-resolved;
     }
 
     method PRODUCE-IMPLICIT-LOOKUPS() {
@@ -676,8 +675,9 @@ class RakuAST::Var::Attribute::Public
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
         my $block := $resolver.find-attach-target('block');
         if nqp::istype($block, RakuAST::Method::Initializer) {
-            self.add-sorry:
-                $resolver.build-exception: 'X::Syntax::VirtualCall', call => $!name;
+            self.build-add-sorry($resolver, 'X::Syntax::VirtualCall',
+              :call($!name)
+            );
             return False;
         }
     }
@@ -928,13 +928,11 @@ class RakuAST::Var::Compiler::Lookup
     # outside of a class, going unresolved is normal and check time never
     # reaches it, since implicit lookups are not children of their node.
     method PERFORM-CHECK(RakuAST::Resolver $resolver, RakuAST::IMPL::QASTContext $context) {
-        unless self.is-resolved {
-            self.add-sorry:
-              $resolver.build-exception: 'X::Undeclared',
-                symbol          => $!name,
-                suggestions     => $resolver.suggest-lexicals($!name),
-                is-compile-time => 1;
-        }
+        self.build-add-sorry($resolver, 'X::Undeclared',
+          :symbol($!name),
+          :suggestions($resolver.suggest-lexicals($!name)),
+          :is-compile-time(1)
+        ) unless self.is-resolved;
     }
 
     # An unresolved one reaches code generation only in code formed at BEGIN
@@ -1138,9 +1136,10 @@ class RakuAST::Var::Package
         # An indirect name is looked up at runtime, even when it is empty.
         if !self.is-resolved && !$!name.is-installable && !$!name.is-indirect-lookup {
             my $name := $!name.canonicalize;
-            self.add-sorry:
-                $resolver.build-exception: 'X::Undeclared', :symbol($!sigil ~ $!twigil ~ $name),
-                    :suggestions($resolver.suggest-lexicals($name));
+            self.build-add-sorry($resolver, 'X::Undeclared',
+              :symbol($!sigil ~ $!twigil ~ $name),
+               :suggestions($resolver.suggest-lexicals($name))
+            );
         }
     }
 
@@ -1284,9 +1283,8 @@ class RakuAST::Var::Slang
                     }
                 }
             }
-            self.add-sorry(
-              $resolver.build-exception: 'X::AdHoc',
-                payload => "No grammar is known for slang '$name'"
+            self.build-add-sorry($resolver, 'X::AdHoc',
+              :payload("No grammar is known for slang '$name'")
             ) if nqp::isnull($!grammar);
         }
     }

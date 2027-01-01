@@ -3752,12 +3752,11 @@ class RakuAST::Routine
 
             my $stash := $!package.stubbed-meta-object.WHO;
 
-            if nqp::existskey($stash, self.lexical-name) {
-                self.add-sorry:
-                    $resolver.build-exception: 'X::Redeclaration', :symbol(self.lexical-name);
-            }
+            self.build-add-sorry($resolver, 'X::Redeclaration',
+              :symbol(self.lexical-name)
+            ) if nqp::existskey($stash,self.lexical-name);
 
-            $stash{self.lexical-name} := $routine;
+            nqp::bindkey($stash,self.lexical-name,$routine);
         }
 
         if self.multiness eq 'multi' && self.name {
@@ -3838,10 +3837,8 @@ class RakuAST::Routine
         self.IMPL-CHECK-DECLARATIONS($resolver, $context);
 
         my str $multiness := $!multiness;
-        self.add-sorry(
-          $resolver.build-exception('X::Anon::Multi',
-            :$multiness, :routine-type(self.declaration-kind)
-          )
+        self.build-add-sorry($resolver, 'X::Anon::Multi',
+          :$multiness, :routine-type(self.declaration-kind)
         ) if $multiness && !$!name;
 
         if $multiness eq 'proto' {
@@ -5245,11 +5242,9 @@ class RakuAST::Methodish
                  ) {
                 my $stash := nqp::who($install-pkg.stubbed-meta-object);
                 nqp::existskey($stash,$name)
-                  ?? self.add-sorry(
-                       $resolver.build-exception('X::Redeclaration',
-                         :symbol(self.declaration-name),
-                         :what(self.declaration-kind)
-                       )
+                  ?? self.build-add-sorry($resolver, 'X::Redeclaration',
+                       :symbol(self.declaration-name),
+                       :what(self.declaration-kind)
                      )
                   !! nqp::bindkey($stash,$name,self.meta-object);
             }
@@ -6445,21 +6440,17 @@ class RakuAST::QuotedRegex
             my str $norm := self.IMPL-NORMALIZE-ADVERB($key);
             if self.IMPL-IS-COMPILATION-ADVERB($norm) {
                 # Compile-time adverbs must have a simple compile time value.
-                self.add-sorry(
-                  $resolver.build-exception('X::Value::Dynamic',
-                    :what("Adverb $key")
-                  )
+                self.build-add-sorry($resolver, 'X::Value::Dynamic',
+                  :what("Adverb $key")
                 ) unless nqp::isconcrete($_.simple-compile-time-quote-value);
             }
             elsif !($!match-immediately
                       && self.IMPL-IS-IMMEDIATE-MATCH-ADVERB($norm)
                    ) {
                 # Not applicable to the construct, so report.
-                self.add-sorry(
-                  $resolver.build-exception('X::Syntax::Regex::Adverb',
-                    :adverb($key),
-                    :construct($!match-immediately ?? 'm' !! 'rx')
-                  )
+                self.build-add-sorry($resolver, 'X::Syntax::Regex::Adverb',
+                  :adverb($key),
+                  :construct($!match-immediately ?? 'm' !! 'rx')
                 );
             }
         }
@@ -6624,19 +6615,15 @@ class RakuAST::Substitution
                  self.IMPL-SUBST-TO-MATCH-ADVERB($norm)
                ) {
                 # Compile-time adverbs must have a simple compile time value.
-                self.add-sorry(
-                  $resolver.build-exception('X::Value::Dynamic',
-                    :what("Adverb $key")
-                  )
+                self.build-add-sorry($resolver, 'X::Value::Dynamic',
+                  :what("Adverb $key")
                 ) unless nqp::isconcrete($_.simple-compile-time-quote-value);
             }
             elsif !self.IMPL-IS-SUBST-MATCH-ADVERB($norm) {
                 # Not applicable to the construct, so report.
-                self.add-sorry(
-                  $resolver.build-exception('X::Syntax::Regex::Adverb',
-                    :adverb($key),
-                    :construct($!immutable ?? 'S' !! 's')
-                  )
+                self.build-add-sorry($resolver, 'X::Syntax::Regex::Adverb',
+                  :adverb($key),
+                  :construct($!immutable ?? 'S' !! 's')
                 );
             }
         }

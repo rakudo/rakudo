@@ -539,12 +539,11 @@ class RakuAST::Call::Name
         my str $name := $!name.canonicalize;
         my $block    := $!block;
 
-        self.add-sorry(  # XXX check whether &CORE::return ???
-          $resolver.build-exception('X::Comp::AdHoc',
-            :payload("No return arguments allowed when return value "
-              ~ $block.signature.returns.DEPARSE
-              ~ " is already specified in the signature"
-            )
+        # XXX check whether &CORE::return ???
+        self.build-add-sorry($resolver, 'X::Comp::AdHoc',
+          :payload("No return arguments allowed when return value "
+            ~ $block.signature.returns.DEPARSE
+            ~ " is already specified in the signature"
           )
         ) if ($name eq 'return' || $name eq 'return-rw')
           && $block
@@ -574,10 +573,8 @@ class RakuAST::Call::Name
                  );
         }
 
-        self.add-sorry(
-          $resolver.build-exception('X::Undeclared',
-            :what<Variable>, :symbol($name)
-          )
+        self.build-add-sorry($resolver, 'X::Undeclared',
+          :what<Variable>, :symbol($name)
         ) if !self.is-resolved
           && ($name eq 'pi' || $name eq 'tau' || $name eq 'e');
 
@@ -680,13 +677,12 @@ class RakuAST::Call::Name
                           ?? self.IMPL-MULTI-SIG-LIST($routine)
                           !! [try $routine.signature.gist];
 
-                        self.add-sorry(
-                          $resolver.build-exception('X::TypeCheck::Argument',
-                            :objname($name),
-                            :$signature,
-                            :arguments(@arg_names),
-                            :$protoguilt
-                          )
+                        self.build-add-sorry($resolver,
+                          'X::TypeCheck::Argument',
+                          :objname($name),
+                          :$signature,
+                          :arguments(@arg_names),
+                          :$protoguilt
                         );
                     }
 
@@ -1340,18 +1336,14 @@ class RakuAST::Call::Method
       RakuAST::IMPL::QASTContext $context
     ) {
         if self.macroish {
-            self.add-sorry(
-              $resolver.build-exception('X::Syntax::Argument::MOPMacro',
-                :macro($!name.canonicalize)
-              )
+            self.build-add-sorry($resolver, 'X::Syntax::Argument::MOPMacro',
+              :macro($!name.canonicalize)
             ) if self.arglist.has-args;
 
-            self.add-sorry(
-              $resolver.build-exception('X::AdHoc',
-                :payload('Cannot use '
-                  ~ self.dispatch
-                  ~ ' on a non-identifier method call'
-                )
+            self.build-add-sorry($resolver, 'X::AdHoc',
+              :payload('Cannot use '
+                ~ self.dispatch
+                ~ ' on a non-identifier method call'
               )
             ) if self.dispatcher;
         }
@@ -1515,22 +1507,19 @@ class RakuAST::Call::PrivateMethod
 
         # Helper sub for adding a sorry for package not allowing private methods
         my sub maybe-sorry-for-package($package) {
-            self.add-sorry(
-              $resolver.build-exception('X::Method::Private::Unqualified',
-                :method($!name.canonicalize)
-              )
+            self.build-add-sorry($resolver, 'X::Method::Private::Unqualified',
+              :method($!name.canonicalize)
             ) unless nqp::can($package.HOW,'find_private_method')
         }
 
         if self.is-resolved {
             my $methpkg := self.resolved-value;
             if $!name.is-multi-part {
-                self.add-sorry(
-                  $resolver.build-exception('X::Method::Private::Permission',
-                    :method($!name.last-part.name),
-                    :source-package($methpkg.HOW.name($methpkg)),
-                    :calling-package($!package.HOW.name($!package))
-                  )
+                self.build-add-sorry($resolver,
+                  'X::Method::Private::Permission',
+                  :method($!name.last-part.name),
+                  :source-package($methpkg.HOW.name($methpkg)),
+                  :calling-package($!package.HOW.name($!package))
                 ) unless nqp::can($methpkg.HOW,'is_trusted')
                   && $methpkg.HOW.is_trusted($methpkg, $!package);
             }
@@ -1548,14 +1537,12 @@ class RakuAST::Call::PrivateMethod
 
             if self.IMPL-PRIVATE-RESOLVABLE-AT-COMPILE($package) {
                 my $meth := $package.HOW.find_private_method($package, $name);
-                self.add-sorry(
-                  $resolver.build-exception('X::Method::NotFound',
-                    :method($!name.canonicalize),
-                    :typename($package.HOW.name($package)),
-                    :private(True),
-                    :invocant($package),
-                    :in-class-call(True)
-                  )
+                self.build-add-sorry($resolver, 'X::Method::NotFound',
+                  :method($!name.canonicalize),
+                  :typename($package.HOW.name($package)),
+                  :private(True),
+                  :invocant($package),
+                  :in-class-call(True)
                 ) unless nqp::defined($meth) && $meth;
             }
         }

@@ -1853,7 +1853,7 @@ class RakuAST::Parameter
 
         # Take the parameter into a temporary local.
         my str $name   := QAST::Node.unique("__lowered_param");
-        my $param-qast := QAST::Var.new(:$name, :scope<local>, :decl<param>);
+        my $qast       := QAST::Var.new(:$name, :scope<local>, :decl<param>);
         my $temp-qast-var := QAST::Var.new(:$name, :scope<local>);
 
         # Deal with nameds and slurpies. An unused implicit slurpy hash
@@ -1866,14 +1866,14 @@ class RakuAST::Parameter
         my int $was-slurpy;
         my @prepend;
         if $!names {
-            $param-qast.named(nqp::elems($!names) == 1
+            $qast.named(nqp::elems($!names) == 1
               ?? nqp::atpos($!names,0)
               !! $!names
             );
         }
         elsif nqp::not_i(nqp::eqaddr($!slurpy,RakuAST::Parameter::Slurpy)) {
             $!slurpy.IMPL-TRANSFORM-PARAM-QAST(
-              $context, $param-qast, $temp-qast-var,
+              $context, $qast, $temp-qast-var,
               $target.sigil, $flags, @prepend, :discard($discard)
             );
             $was-slurpy := 1;
@@ -1881,7 +1881,7 @@ class RakuAST::Parameter
 
         # HLLize before type checking unless it was a slurpy (in which
         # case we know full well what we produced) or it's a native type
-        $param-qast.push(
+        $qast.push(
           QAST::Op.new(:op<bind>,
             $temp-qast-var,
             QAST::Op.new(:op<hllize>, $temp-qast-var)
@@ -1897,7 +1897,7 @@ class RakuAST::Parameter
         my $get-decont-var := -> {
             unless $decont-qast-var {
                 my str $name := QAST::Node.unique("__decont_param");
-                $param-qast.push(
+                $qast.push(
                   QAST::Op.new(:op<bind>,
                     QAST::Var.new(:$name, :scope<local>, :decl<var>),
                     QAST::Op.new(:op<hllize>,
@@ -1913,14 +1913,14 @@ class RakuAST::Parameter
         # Add type checks.
         if !$is-generic && $primspec {
             $is-rw
-              ?? $param-qast.push(
+              ?? $qast.push(
                     QAST::ParamTypeCheck.new(
                       QAST::Op.new(:op(nqp::atpos(OPS,$primspec)),
                       $temp-qast-var
                     )
                   )
                 )
-              !! $param-qast.returns($context.ensure-sc($param-type));
+              !! $qast.returns($context.ensure-sc($param-type));
         }
         elsif !$was-slurpy {
             # Type-check, unless it's Mu, in which case skip it.
@@ -1939,7 +1939,7 @@ class RakuAST::Parameter
                     # instantiated signature accepts.
                     my $genericname :=
                       $param-type.HOW.name($!package.stubbed-meta-object);
-                    $param-qast.push(
+                    $qast.push(
                       QAST::ParamTypeCheck.new(
                         QAST::Op.new(:op<if>,
                           QAST::Op.new(:op<istype_nd>,
@@ -1970,7 +1970,7 @@ class RakuAST::Parameter
             # method returned truthy). Bind against the static type
             # directly; typevar scope would resolve to nothing.
             elsif $is-generic && nqp::not_i(!$is-coercive) {
-                $param-qast.push(
+                $qast.push(
                   QAST::ParamTypeCheck.new(
                     QAST::Op.new(:op<istype_nd>,
                       $get-decont-var(),
@@ -1987,7 +1987,7 @@ class RakuAST::Parameter
                        ) {
                         my $PositionalBindFailover :=
                           nqp::atpos($lookups,1).resolved-value;
-                        $param-qast.push(
+                        $qast.push(
                           QAST::Op.new(:op<if>,
                             QAST::Op.new(:op<istype_nd>,
                               $get-decont-var(),
@@ -2012,7 +2012,7 @@ class RakuAST::Parameter
                     # full typecheck on them, which results in additional
                     # call to a HOW method. Instead it's ok to check if the
                     # value matches target or constraint types.
-                    $param-qast.push($is-coercive
+                    $qast.push($is-coercive
                       && nqp::can($param-type.HOW,'target_type')
                       ?? QAST::ParamTypeCheck.new(
                            QAST::Op.new(:op<unless>,
@@ -2040,117 +2040,121 @@ class RakuAST::Parameter
                 }
             }
 
-            my $definite := nqp::istype($!type.IMPL-TARGET-TYPE, RakuAST::Type::Definedness)
-              ?? $!type.IMPL-TARGET-TYPE.definite
+            my $definite := nqp::istype(
+              $!type.IMPL-TARGET-TYPE,RakuAST::Type::Definedness
+            ) ?? $!type.IMPL-TARGET-TYPE.definite
               !! self.IMPL-CAPTURE-DEFINITE;
-            if nqp::isconcrete($definite) {
-                if $definite {
-                    $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                        :op('isconcrete_nd'),
-                        $get-decont-var()
-                    )));
-                }
-                else {
-                    $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                        :op('not_i'),
-                        QAST::Op.new(
-                            :op('isconcrete_nd'),
-                            $get-decont-var()
-                        ))));
-                }
-            }
+
+            $qast.push($definite
+              ?? QAST::ParamTypeCheck.new(
+                   QAST::Op.new(:op<isconcrete_nd>,
+                     $get-decont-var()
+                   )
+                 )
+              !! QAST::ParamTypeCheck.new(
+                   QAST::Op.new(:op<not_i>,
+                     QAST::Op.new(:op<isconcrete_nd>,
+                       $get-decont-var()
+                     )
+                   )
+                 )
+            ) if nqp::isconcrete($definite);
+
             # If marked `is rw`, do rw check.
-            if $is-rw {
-                $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                    :op('isrwcont'),
-                    $temp-qast-var,
-                )));
-            }
-            if nqp::defined($!type) && nqp::isconcrete($!type.meta-object) {
-                $param-qast.push(QAST::ParamTypeCheck.new(QAST::Op.new(
-                    :op<istrue>,
-                    QAST::Op.new(
-                        :op<callmethod>,
-                        :name<ACCEPTS>,
-                        $!type.IMPL-EXPR-QAST($context),
-                        $get-decont-var(),
-                    )
-                )));
-            }
+            $qast.push(
+              QAST::ParamTypeCheck.new(
+                QAST::Op.new(:op<isrwcont>, $temp-qast-var)
+              )
+            ) if $is-rw;
+
+            $qast.push(
+              QAST::ParamTypeCheck.new(
+                QAST::Op.new(:op<istrue>,
+                  QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                    $!type.IMPL-EXPR-QAST($context),
+                    $get-decont-var(),
+                  )
+                )
+              )
+            ) if nqp::defined($!type)
+              && nqp::isconcrete($!type.meta-object);
         }
 
         my $inst-param;
-        # Make sure we have (possibly instantiated) parameter object ready when we need it
-        # An implicit invocant is generic on a role method, but its type is
-        # compiler-written and never a coercion, so it needs no runtime
-        # probing.
+        # Make sure we have (possibly instantiated) parameter object ready
+        # when we need it. An implicit invocant is generic on a role method,
+        # but its type is compiler-written and never a coercion, so it needs
+        # no runtime probing.
         if ($is-generic && !$!implicit-invocant) || $!signature-constraint {
-            my $inst-param-name := QAST::Node.unique('__lowered_param_obj_');
+            my str $name := QAST::Node.unique('__lowered_param_obj_');
             my $i := $!owner.signature.IMPL-PARAM-POSITION(self);
-            $param-qast.push( # Fetch instantiated Parameter object
-                QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :name($inst-param-name), :scope('local'), :decl('var') ),
-                    QAST::Op.new(
-                        :op('atpos'),
-                        $!owner.signature.IMPL-SIGNATURE-PARAMS($param-qast),
-                        QAST::IVal.new(:value($i)))));
-            $inst-param := QAST::Var.new(:name($inst-param-name), :scope<local>);
+            # Fetch instantiated Parameter object
+            $qast.push(
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                QAST::Op.new(:op<atpos>,
+                  $!owner.signature.IMPL-SIGNATURE-PARAMS($qast),
+                  QAST::IVal.new(:value($i))
+                )
+              )
+            );
+            $inst-param := QAST::Var.new(:$name, :scope<local>);
         }
 
         # Handle coercion.
-        # For a generic we can't know beforehand if it's going to be a coercive or any other nominalizable. Thus
-        # we have to fetch the instantiated parameter object and do run-time processing.
+        # For a generic we can't know beforehand if it's going to be a
+        # coercive or any other nominalizable. Thus we have to fetch the
+        # instantiated parameter object and do run-time processing.
         if $is-generic && !$!implicit-invocant {
-            # For a generic-typed parameter get its instantiated clone and see if its type is a coercion.
+            # For a generic-typed parameter get its instantiated clone and
+            # see if its type is a coercion.
             $get-decont-var := -> { NQPMu }
-            my $low-param-type := QAST::Node.unique('__lowered_param_type');
-            $param-qast.push( # Get actual parameter type
-                            QAST::Op.new(
-                                :op('bind'),
-                                QAST::Var.new(:name($low-param-type), :scope('local'), :decl('var')),
-                                QAST::Op.new(
-                                    :op('getattr'),
-                                    $inst-param,
-                                    QAST::WVal.new(:value(Parameter)),
-                                    QAST::SVal.new(:value('$!type')))));
-            $param-qast.push(
-                QAST::Op.new(
-                    :op('if'),
-                    QAST::Op.new(
-                        :op('istype'),
-                        $temp-qast-var,
-                        QAST::Var.new(:name($low-param-type), :scope('local'))
+            my str $name := QAST::Node.unique('__lowered_param_type');
+            $qast.push( # Get actual parameter type
+              QAST::Op.new(:op<bind>,
+                QAST::Var.new(:$name, :scope<local>, :decl<var>),
+                QAST::Op.new(:op<getattr>,
+                  $inst-param,
+                  QAST::WVal.new(:value(Parameter)),
+                  QAST::SVal.new(:value('$!type'))
+                )
+              )
+            );
+            $qast.push(
+              QAST::Op.new(:op<if>,
+                QAST::Op.new(:op<istype>,
+                  $temp-qast-var,
+                  QAST::Var.new(:$name, :scope<local>)
+                ),
+                QAST::Op.new(:op<if>,
+                  QAST::Op.new(:op<bitand_i>,
+                    QAST::Op.new(:op<getattr>,
+                      $inst-param,
+                      QAST::WVal.new(:value(Parameter)),
+                      QAST::SVal.new(:value('$!flags'))
                     ),
-                    QAST::Op.new(
-                        :op('if'),
-                        QAST::Op.new(
-                            :op('bitand_i'),
-                            QAST::Op.new(
-                                :op('getattr'),
-                                $inst-param,
-                                QAST::WVal.new(:value(Parameter)),
-                                QAST::SVal.new(:value('$!flags'))
-                            ),
-                            QAST::IVal.new(:value(nqp::const::SIG_ELEM_IS_COERCIVE))
-                        ),
-                        QAST::Op.new(
-                            :op('bind'),
-                            $temp-qast-var,
-                            QAST::Op.new(
-                                :op<dispatch>,
-                                QAST::SVal.new(:value<raku-coercion>),
-                                QAST::Var.new(:name($low-param-type), :scope<local>),
-                                $temp-qast-var)))));
+                    QAST::IVal.new(:value(nqp::const::SIG_ELEM_IS_COERCIVE))
+                  ),
+                  QAST::Op.new(:op<bind>,
+                    $temp-qast-var,
+                    QAST::Op.new(:op<dispatch>,
+                      QAST::SVal.new(:value<raku-coercion>),
+                      QAST::Var.new(:$name, :scope<local>),
+                      $temp-qast-var
+                    )
+                  )
+                )
+              )
+            );
         }
         elsif $is-coercive {
             $get-decont-var := -> { NQPMu }
-            my $coercion-type := $param-type.HOW.wrappee($param-type, :coercion);
-            $param-qast.push(
+            my $coer-type := $param-type.HOW.wrappee($param-type, :coercion);
+            $qast.push(
               QAST::Op.new(:op<unless>,
                 QAST::Op.new(:op<istype>,
                   $temp-qast-var,
-                  $context.WVal($coercion-type.HOW.target_type($coercion-type))
+                  $context.WVal($coer-type.HOW.target_type($coer-type))
                 ),
                 QAST::Op.new(:op<bind>,
                   $temp-qast-var,
@@ -2172,7 +2176,7 @@ class RakuAST::Parameter
             # at BEGIN time may have one by now, from a heredoc body or the
             # optimizer, so its thunk goes unused.
             if self.IMPL-DEFAULT-IS-LITERAL {
-                $param-qast.default($default.outer-most-thunk
+                $qast.default($default.outer-most-thunk
                   ?? $context.WVal($default.maybe-compile-time-value)
                   !! $!default.IMPL-TO-QAST($context)
                 );
@@ -2180,16 +2184,19 @@ class RakuAST::Parameter
 
             # Default has been thunked, so call the produced thunk.
             elsif $default {
-                $param-qast.default(
+                $qast.default(
                   QAST::Op.new(:op<call>,
                     $default.IMPL-TO-QAST($context)
                   )
                 );
             }
             else {
-                my $sigil := $!target.sigil;
+                my str $sigil := $!target.sigil;
                 if (my $is-array := $sigil eq '@') || $sigil eq '%' {
-                    my $role := self.get-implicit-lookups[$sigil eq '@' ?? 0 !! 3].resolved-value;
+                    my $role := nqp::atpos(
+                      self.get-implicit-lookups,
+                      $sigil eq '@' ?? 0 !! 3
+                    ).resolved-value;
                     my $base-type := $is-array ?? Array !! Hash;
                     my $value := nqp::istype($nominal-type,$role)
                       && nqp::can($nominal-type.HOW,'role_arguments')
@@ -2199,14 +2206,14 @@ class RakuAST::Parameter
                          )
                       !! $base-type;
 
-                    $param-qast.default(
+                    $qast.default(
                       QAST::Op.new(:op<create>,
                         $context.WVal($value)
                       )
                     );
                 }
                 else {
-                    $param-qast.default($primspec == 1 || $primspec == 10
+                    $qast.default($primspec == 1 || $primspec == 10
                       ?? QAST::IVal.new
                       !! $primspec == 2
                         ?? QAST::NVal.new
@@ -2221,55 +2228,73 @@ class RakuAST::Parameter
         if nqp::defined($!value) {
             my $wval := $context.WVal(my $value := $!value);
             my $type := $!type.name.canonicalize;
-            $param-qast.push: QAST::ParamTypeCheck.new:
+            $qast.push(
+              QAST::ParamTypeCheck.new(
                 $!type.is-known-to-be-exactly(Int)
+                  ?? QAST::Op.new(:op<if>,
+                       QAST::Op.new(:op<isconcrete>, $temp-qast-var),
+                       QAST::Op.new(:op<iseq_I>, $wval,
+                         QAST::Op.new: :op<decont>, $temp-qast-var))
+                  !! $!type.is-known-to-be-exactly(Num)
                     ?? QAST::Op.new(:op<if>,
-                        QAST::Op.new(:op<isconcrete>, $temp-qast-var),
-                        QAST::Op.new(:op<iseq_I>, $wval,
-                          QAST::Op.new: :op<decont>, $temp-qast-var))
-                    !! $!type.is-known-to-be-exactly(Num)
+                         QAST::Op.new(:op<isconcrete>, $temp-qast-var),
+                           QAST::Op.new(:op<unless>,
+                           # equal
+                           QAST::Op.new(:op<iseq_n>, $wval, $temp-qast-var),
+                           # or both are NaNs
+                           QAST::Op.new(:op<if>,
+                             QAST::Op.new(:op<isne_n>, $wval, $wval),
+                             QAST::Op.new(:op<isne_n>,
+                               $temp-qast-var, $temp-qast-var
+                             )
+                           )
+                         )
+                       )
+                    !! $!type.is-known-to-be-exactly(Str)
                       ?? QAST::Op.new(:op<if>,
-                          QAST::Op.new(:op<isconcrete>, $temp-qast-var),
-                          QAST::Op.new(:op<unless>,
-                            QAST::Op.new(:op<iseq_n>, $wval, $temp-qast-var), # equal
-                            QAST::Op.new(:op<if>, # or both are NaNs
-                              QAST::Op.new(:op<isne_n>, $wval, $wval),
-                              QAST::Op.new(:op<isne_n>, $temp-qast-var, $temp-qast-var))))
-                      !! $!type.is-known-to-be-exactly(Str)
-                        ?? QAST::Op.new(:op<if>,
-                            QAST::Op.new(:op<isconcrete>, $temp-qast-var),
-                            QAST::Op.new(:op<iseq_s>, $wval, $temp-qast-var))
-                        !! QAST::Op.new: :op<istrue>, QAST::Op.new: :op<callmethod>,
-                            :name<ACCEPTS>,
-                            nqp::istype($value, Code)
-                              ?? QAST::Op.new(:op<p6capturelex>,
-                                QAST::Op.new: :op<callmethod>, :name<clone>, QAST::WVal.new(:value($value)))
-                              !! QAST::WVal.new(:value($value)),
-                            $temp-qast-var
+                           QAST::Op.new(:op<isconcrete>, $temp-qast-var),
+                           QAST::Op.new(:op<iseq_s>, $wval, $temp-qast-var)
+                         )
+                      !! QAST::Op.new(:op<istrue>,
+                           QAST::Op.new(:op<callmethod>, :name<ACCEPTS>,
+                             nqp::istype($value, Code)
+                               ?? QAST::Op.new(:op<p6capturelex>,
+                                    QAST::Op.new(:op<callmethod>, :name<clone>,
+                                      $wval
+                                    )
+                                  )
+                               !! $wval,
+                             $temp-qast-var
+                           )
+                         )
+              )
+            );
         }
 
         my $container_descriptor := $param-obj.container_descriptor;
-        $context.ensure-sc($container_descriptor) unless nqp::isnull($container_descriptor);
+        $context.ensure-sc($container_descriptor)
+          unless nqp::isnull($container_descriptor);
 
         # Bind parameter into its target.
         if self.invocant {
-            my $invocant-value := $get-decont-var() // QAST::Op.new(
-                :op('decont'),
-                $temp-qast-var,
+            my $invocant-value := $get-decont-var()
+              // QAST::Op.new(:op<decont>,
+                   $temp-qast-var,
+                 );
+            $qast.push(nqp::isconcrete($invocant-decl)
+              ?? $invocant-decl.IMPL-BIND-QAST($context, $invocant-value)
+              !! QAST::Op.new(:op<bind>,
+                   QAST::Var.new(:name('self'), :scope<lexical>),
+                   $invocant-value
+                 )
             );
-            $param-qast.push(nqp::isconcrete($invocant-decl)
-                ?? $invocant-decl.IMPL-BIND-QAST($context, $invocant-value)
-                !! QAST::Op.new(
-                    :op('bind'),
-                    QAST::Var.new( :name('self'), :scope('lexical') ),
-                    $invocant-value));
         }
         if nqp::isconcrete($!target) && !$discard {
             if $flags +& (
               nqp::const::SIG_ELEM_IS_RW +| nqp::const::SIG_ELEM_IS_RAW
             ) {
                 # Don't do any decontainerization (rw or raw).
-                $param-qast.push($!target.IMPL-BIND-QAST($context, $temp-qast-var));
+                $qast.push($!target.IMPL-BIND-QAST($context, $temp-qast-var));
             }
             else {
                 # A native register holds no container, so the value binds
@@ -2298,7 +2323,7 @@ class RakuAST::Parameter
                     my $sigil := $!target.sigil;
                     if (my $is-array := $sigil eq '@') || $sigil eq '%' {
                         my $copy-var := $name ~ '_copy';
-                        $param-qast.push(
+                        $qast.push(
                             QAST::Op.new( :op<bind>,
                                 QAST::Var.new( :name($copy-var), :scope<local>, :decl<var> ),
                                 QAST::Op.new( :op<create>,
@@ -2306,7 +2331,7 @@ class RakuAST::Parameter
                                 )
                             )
                         );
-                        $param-qast.push(
+                        $qast.push(
                             QAST::Op.new( :op<callmethod>, :name<STORE>,
                                 QAST::Var.new( :name($copy-var), :scope<local> ),
                                 $value
@@ -2351,11 +2376,11 @@ class RakuAST::Parameter
                 }
 
                 # Give the decontainerized thing.
-                $param-qast.push($!target.IMPL-BIND-QAST($context, $value));
+                $qast.push($!target.IMPL-BIND-QAST($context, $value));
             }
         }
         for $!type-captures {
-            $param-qast.push($_.IMPL-BIND-QAST($context, $temp-qast-var));
+            $qast.push($_.IMPL-BIND-QAST($context, $temp-qast-var));
         }
 
         if $!signature-constraint {
@@ -2396,7 +2421,7 @@ class RakuAST::Parameter
                                 QAST::WVal.new(:value(Parameter)),
                                 QAST::SVal.new(:value('$!signature_constraint')));
             }
-            $param-qast.push(QAST::ParamTypeCheck.new(
+            $qast.push(QAST::ParamTypeCheck.new(
                 QAST::Op.new(
                     # If argument is a type object and is the same as parameter default then skip signature
                     # matching. So far, this is the best way I know to determine if corresponding argument was
@@ -2444,10 +2469,10 @@ class RakuAST::Parameter
                            $check
                          );
                 }
-                $param-qast.push(QAST::ParamTypeCheck.new($check));
+                $qast.push(QAST::ParamTypeCheck.new($check));
             }
             else {
-                $param-qast.push(
+                $qast.push(
                     QAST::ParamTypeCheck.new(
                         QAST::Op.new(
                             :op<istrue>,
@@ -2463,7 +2488,7 @@ class RakuAST::Parameter
         }
 
         if $!array-shape {
-            $param-qast.push(
+            $qast.push(
                 QAST::ParamTypeCheck.new(
                     QAST::Op.new(
                         :op<istrue>,
@@ -2491,7 +2516,7 @@ class RakuAST::Parameter
                 && !$archetypes.nominal && !$archetypes.coercive
                 && ! $archetypes.generic
             {
-                $param-qast.push(
+                $qast.push(
                     QAST::ParamTypeCheck.new(
                         QAST::Op.new(
                             :op<istrue>,
@@ -2506,7 +2531,7 @@ class RakuAST::Parameter
             }
         }
 
-        @prepend ?? QAST::Stmts.new( |@prepend, $param-qast ) !! $param-qast
+        @prepend ?? QAST::Stmts.new( |@prepend, $qast ) !! $qast
     }
 }
 

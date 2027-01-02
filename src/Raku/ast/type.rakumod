@@ -1342,10 +1342,8 @@ class RakuAST::Type::Enum
         unless self.meta-object.HOW.enum_value_list(self.meta-object) {
             for $!term.find-nodes(RakuAST::Var::Lexical, :dontwrap) {
                 my $var := $_.origin.Str;
-                self.add-worry(
-                  $resolver.build-exception('X::AdHoc', 
-                    :payload("No values supplied to enum (does $var need to be declared constant?)")
-                  )
+                self.build-add-worry($resolver, 'X::AdHoc', 
+                  :payload("No values supplied to enum (does $var need to be declared constant?)")
                 );
             }
         }
@@ -1364,9 +1362,7 @@ class RakuAST::Type::Enum
             else {
                 $symbol := @redeclared[0];
             }
-            self.add-worry(
-              $resolver.build-exception('X::Redeclaration', :$symbol)
-            )
+            self.build-add-worry($resolver, 'X::Redeclaration', :$symbol);
         }
     }
 

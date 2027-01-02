@@ -195,11 +195,9 @@ class RakuAST::CompUnit
     # any CHECK-time error checking. This may also produce information useful
     # during optimization, though will not do any transforms in and of itself.
     method check(RakuAST::Resolver $resolver) {
-        self.add-worry(
-          $resolver.build-exception(
-            'X::Syntax::Doc::Declarator::MissingDeclarand',
-            :position<leading>
-          )
+        self.build-add-worry($resolver,
+          'X::Syntax::Doc::Declarator::MissingDeclarand',
+          :position<leading>
         ) if @*LEADING-DOC;
 
         $!mainline.IMPL-CHECK($resolver, $!context);

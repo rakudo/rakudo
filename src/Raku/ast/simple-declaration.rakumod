@@ -986,16 +986,14 @@ class RakuAST::VarDeclaration::Simple
           && !self.is-attribute
           && !$!attribute-package {
             my $package := nqp::getlexdyn('$?PACKAGE');
-            self.add-worry(
-              $resolver.build-exception('X::AdHoc',
-                :payload("Useless generation of accessor method in "
-                          ~ (nqp::istype(
-                               $package.HOW,
-                               Metamodel::AttributeContainer
-                            ) ?? $package.HOW.name($package)
-                              !! "mainline"
-                            )
-                        )
+            self.build-add-worry($resolver, 'X::AdHoc',
+              :payload("Useless generation of accessor method in "
+                ~ (nqp::istype(
+                    $package.HOW,
+                    Metamodel::AttributeContainer
+                  ) ?? $package.HOW.name($package)
+                    !! "mainline"
+                  )
               )
             );
         }

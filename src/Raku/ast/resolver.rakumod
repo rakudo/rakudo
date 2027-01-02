@@ -1087,6 +1087,13 @@ class RakuAST::Resolver {
     }
     method has-sorries(--> Bool) { nqp::elems($!sorries) }
 
+    # Build exception with given resolver and args, and add as a rwsorry
+    method build-add-worry($resolver, Str $type-name, *%opts) {
+        self.add-worry(
+          $resolver.build-exception($type-name, |%opts)
+        )
+    }
+
     # Add a worry check-time problem produced by the compiler.
     method add-worry(Any $exception) {
         my $worries := self.find-scope-property(

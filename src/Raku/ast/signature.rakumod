@@ -1677,10 +1677,8 @@ class RakuAST::Parameter
                 for self.IMPL-TRAITS {
                     if nqp::istype($_,RakuAST::Trait::Is)
                       && $_.name.canonicalize eq 'rw' {
-                        self.add-worry(
-                          $resolver.build-exception('X::AdHoc',
-                            :payload("'is rw' on parameters of 'sub MAIN' usually cannot be satisfied.\nDid you mean 'is copy'?")
-                          )
+                        self.build-add-worry($resolver, 'X::AdHoc',
+                          :payload("'is rw' on parameters of 'sub MAIN' usually cannot be satisfied.\nDid you mean 'is copy'?")
                         );
                         last;
                     }
@@ -1765,13 +1763,11 @@ class RakuAST::Parameter
           && $type.is-known-to-be(Bool)
           && nqp::isconcrete($type.meta-object) {
             my $val := $!value.gist;
-            self.add-worry(
-              $resolver.build-exception('X::AdHoc',
-                :payload("Literal values in signatures are smartmatched"
-                  ~ "against and smartmatch with `$val` will always "
-                  ~ ($val eq 'True' ?? 'succeed' !! 'fail')
-                  ~ ". Use the `where` clause instead."
-                )
+            self.build-add-worry($resolver, 'X::AdHoc',
+              :payload("Literal values in signatures are smartmatched"
+                ~ "against and smartmatch with `$val` will always "
+                ~ ($val eq 'True' ?? 'succeed' !! 'fail')
+                ~ ". Use the `where` clause instead."
               )
             );
         }

@@ -2628,7 +2628,13 @@ role RakuAST::PackageInstaller {
             }
             else {
                 my $first-read := nqp::shift(@parts).name;
-                $target := Metamodel::PackageHOW.new_type(:name($first-read));
+                my str $longname := nqp::eqaddr(
+                  $current-package,$resolver.get-global
+                )
+                  ?? $first-read
+                  !! $current-package.HOW.name($current-package)
+                       ~ '::' ~ $first-read;
+                $target := Metamodel::PackageHOW.new_type(:name($longname));
                 $target.HOW.compose($target);
                 $resolver.current-scope.merge-generated-lexical-declaration(
                   :$resolver,
@@ -2648,7 +2654,6 @@ role RakuAST::PackageInstaller {
                 # Ensure we install the package into the generated stub
                 $scope := 'our';
 
-                my $longname := $first-read;
                 for @parts {
                     $longname := $longname ~ '::' ~ $_.name;
                     my $package :=
